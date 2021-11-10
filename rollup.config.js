@@ -1,4 +1,4 @@
-import typescript from "@wessberg/rollup-plugin-ts";
+import typescript from "@rollup/plugin-typescript";
 import commonjs from "@rollup/plugin-commonjs";
 import external from "rollup-plugin-peer-deps-external";
 import { camelCase } from "lodash";
@@ -38,7 +38,9 @@ export default {
     }),
     external(),
     resolve(),
-    typescript(),
+    typescript({
+      tsconfig: "./tsconfig.json",
+    }),
     uglify(),
     bundleSize(),
     commonjs({
