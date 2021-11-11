@@ -1,4 +1,4 @@
-<img alt="unom Logo" src="https://git.unom.io/unom/brand/raw/branch/master/logo/unom_Logo_Dark.png" width="200"/>
+<img alt="unom Logo" src="https://git.unom.io/unom/brand/raw/branch/master/logo/unom_Logo_Gradient.png" width="120"/>
 
 # unom - Style
 
