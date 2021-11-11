@@ -1,20 +1,33 @@
 import { countDecimals } from "Utils";
 import { fromString } from "css-color-converter";
 
+export interface ColorsInput {
+  [key: string]: string;
+}
+
+export interface ShadesOptions {
+  keys?: string[];
+  keyPrefix?: string;
+  keySuffix?: string;
+  opacities?: number[];
+  structure?: "flat" | "nested";
+  format?: "default" | "css-variable";
+}
+
 const DEFAULT_OPACITIES = [0.1, 0.25, 0.5, 0.75];
 const DEFAULT_STRUCTURE = "flat";
 
 const formatColor = ({
-  prefix,
+  key,
   rgb,
   opacity,
 }: {
-  prefix?: string;
+  key?: string;
   rgb: string;
   opacity?: number;
 }) => {
   return {
-    [`${prefix ? prefix + "-" : ""}${
+    [`${key ? key + "-" : ""}${
       opacity !== undefined
         ? countDecimals(opacity) === 1
           ? (opacity + "").split(".")[1] + "0"
@@ -24,16 +37,7 @@ const formatColor = ({
   };
 };
 
-const generateShades = (
-  colors: { [key: string]: string },
-  options?: {
-    keys?: string[];
-    keyPrefix?: string;
-    opacities?: number[];
-    structure?: "flat" | "nested";
-    format?: "default" | "css-variable";
-  }
-) => {
+const generateShades = (colors: ColorsInput, options?: ShadesOptions) => {
   const colorKeys = options?.keys
     ? Object.keys(colors).filter((key) => options.keys?.includes(key))
     : Object.keys(colors);
@@ -47,7 +51,7 @@ const generateShades = (
   const generatedColorShadesArr: object[] = [];
 
   colorKeys.forEach((_key) => {
-    const key = (options?.keyPrefix || "") + _key;
+    const key = (options?.keyPrefix || "") + _key + (options?.keySuffix || "");
     const colorString = colors[_key];
 
     const opacities = options?.opacities
@@ -57,9 +61,7 @@ const generateShades = (
     if (structure === "flat") {
       opacities.forEach((opacity) => {
         const rgba = fromString(colorString).toRgbaArray();
-        generatedColorShadesArr.push(
-          formatColor({ prefix: key, rgb: rgba, opacity })
-        );
+        generatedColorShadesArr.push(formatColor({ key, rgb: rgba, opacity }));
       });
     } else {
       generatedColorShadesArr.push({
