@@ -1,5 +1,5 @@
 import {
-  generateThemeOverrideClass,
+  generateThemeOverride,
   generateThemeRoot,
   generateTheme,
   ThemeInput,
@@ -23,18 +23,18 @@ const exampleThemes: ThemeInput[] = [
 ];
 
 test("it generates css based on input properties", () => {
-  const themeClass = generateThemeOverrideClass({
+  const themeClass = generateThemeOverride({
     properties: exampleProperties,
-    className: "dark-theme",
+    selector: ".dark-theme",
   });
 
   expect(themeClass).toBeDefined();
 });
 
 test("no input so it returns empty string", () => {
-  const themeClass = generateThemeOverrideClass({
+  const themeClass = generateThemeOverride({
     properties: {},
-    className: "dark-theme",
+    selector: ".dark-theme",
   });
 
   expect(themeClass).toBeDefined();

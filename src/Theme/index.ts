@@ -4,17 +4,18 @@ import { generateShades, ColorsInput, ShadesOptions } from "./Colors";
 export interface ThemeInput {
   name: string;
   colors: ColorsInput;
+  selector?: string;
 }
 
-const generateThemeOverrideClass = (input: {
+const generateThemeOverride = (input: {
   properties: any;
-  className: string;
+  selector: string;
 }) => {
   const propKeys = Object.keys(input.properties);
 
   if (propKeys.length > 0) {
     return ` 
-    .${input.className} {${propKeys
+    ${input.selector} {${propKeys
       .map((key) => `\t--${key}: ${input.properties[key]};`)
       .join("\n")}}`;
   } else return "";
@@ -65,9 +66,9 @@ const generateTheme = (options: {
     const themeOverrides = themes
       .slice(1)
       .map((theme) => {
-        const overrideClass = generateThemeOverrideClass({
+        const overrideClass = generateThemeOverride({
           properties: { ...theme.colors },
-          className: theme.name,
+          selector: theme.selector ? theme.selector : "." + theme.name,
         });
 
         return overrideClass;
@@ -78,10 +79,10 @@ const generateTheme = (options: {
   } else return themeRoot;
 };
 
-export { generateThemeOverrideClass, generateThemeRoot, generateTheme };
+export { generateThemeOverride, generateThemeRoot, generateTheme };
 export default {
   Colors,
-  generateThemeOverrideClass,
+  generateThemeOverride,
   generateThemeRoot,
   generateTheme,
 };
