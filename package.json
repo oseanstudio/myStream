@@ -1,6 +1,6 @@
 {
   "name": "@unom/unom-style",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "description": "The official unom-style library",
   "main": "build/unom-style.js",
   "module": "build/unom-style.es.js",
