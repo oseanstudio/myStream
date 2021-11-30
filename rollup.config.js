@@ -32,9 +32,7 @@ export default {
   ],
   plugins: [
     copy({
-      targets: [
-        { src: "static/easings.css", dest: "build/easings/easings.css" },
-      ],
+      targets: [{ src: "static/easings.css", dest: "build/" }],
     }),
     external(),
     resolve(),
