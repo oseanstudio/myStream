@@ -1,8 +1,9 @@
-import ease from ".";
+import ease from "./easings";
+import { expect, it } from "vitest";
 
 const DURATION = 2;
 
-test("returns correct ease quint out with 2 second duration", () => {
+it("returns correct ease quint out with 2 second duration", () => {
   const easing = ease.quint(DURATION).out;
 
   expect(easing).toEqual({
@@ -10,9 +11,10 @@ test("returns correct ease quint out with 2 second duration", () => {
     type: "tween",
     duration: DURATION,
   });
-});
+})
 
-test("returns correct ease circ in with 2 second duration", () => {
+
+it("returns correct ease circ in with 2 second duration", () => {
   const easing = ease.circ(DURATION).in;
 
   expect(easing).toEqual({
