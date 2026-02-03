@@ -1,4 +1,3 @@
-import { default as f } from "./easings.js";
-export {
-  f as ease
-};
+import easings_default from "./easings/easings.js";
+
+export { easings_default as ease };
