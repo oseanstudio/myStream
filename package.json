@@ -9,8 +9,8 @@
 	],
 	"types": "dist/unom-style.d.ts",
 	"exports": {
+		".": "./dist/index.js",
 		"./easings/easings": "./dist/easings/easings.js",
-		"./unom-style": "./dist/unom-style.js",
 		"./package.json": "./package.json"
 	},
 	"scripts": {
