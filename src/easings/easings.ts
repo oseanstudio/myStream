@@ -1,16 +1,11 @@
+import type { Transition } from "motion";
+
 type CubicBezierEase = [number, number, number, number];
 
-type TransitionConfig = {
-	type: string;
-	duration: number;
-	ease: CubicBezierEase;
-	delay?: number;
-};
-
 type EasingCollection = {
-	out: TransitionConfig;
-	in: TransitionConfig;
-	inOut: TransitionConfig;
+	out: Transition;
+	in: Transition;
+	inOut: Transition;
 };
 
 type EasingFunction = (duration: number, delay?: number) => EasingCollection;
