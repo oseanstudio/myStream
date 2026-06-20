@@ -1,0 +1,309 @@
+/* ============================================================================
+   @unom/ui material system — skeuomorphic "jelly" surfaces.
+   ----------------------------------------------------------------------------
+   OPT-IN: `@import "@unom/ui/styles/material.css"` in your globals.css AND
+   mount <MaterialProvider> (from "@unom/ui/material"). The provider is OFF by
+   default, so components only emit `.material` + `data-material` when a game
+   opts in — games that don't are unaffected.
+
+   THEMING: colours derive from your palette via color-mix off one `--mat-base`
+   (the components set it: solid buttons → --primary / --error, neutral surfaces
+   → --neutral / --neutral-accent). Override any `--mat-*` knob in your :root.
+
+   SAFARI: the specular is a blurred `.material-fx` layer where filter + clip-path
+   live on the SAME element (children are plain) — the only Safari-safe way to
+   clip a blur. Live blur has a WebKit partial-repaint bug under pointer movement,
+   so components gate pointer tracking via isWebkit() (see use-specular.ts).
+   ============================================================================ */
+
+@property --mx {
+	syntax: "<percentage>";
+	inherits: true;
+	initial-value: 50%;
+}
+@property --my {
+	syntax: "<percentage>";
+	inherits: true;
+	initial-value: 30%;
+}
+
+:root {
+	--mat-blur: 15px; /* specular softness                       */
+	--mat-glow: 0.67; /* solid-preset specular intensity         */
+	--mat-glow-hover: 0.92; /* solid intensity on hover/focus          */
+	--mat-rim: 0.25; /* bottom Fresnel rim                      */
+	--mat-sheen-opacity: 0.45; /* broad top sheen strength                */
+	--mat-spot-opacity: 0.9; /* tight hot-spot strength                 */
+	--mat-blend: screen; /* specular compositing                    */
+	--mat-spec-h: 320; /* specular hue                           */
+	--mat-neutral-glow: 0.5; /* neutral-preset specular intensity       */
+	--mat-neutral-glow-hover: 0.72;
+	--mat-card-glow: 0.28; /* cards are large → softer specular        */
+	--mat-card-glow-hover: 0.42;
+	--mat-card-ring: var(
+		--accent
+	); /* cards keep an accent ring (was ring-accent) */
+	--mat-card-tint: 50%; /* how far the card's shade side travels to accent */
+}
+
+/* surface host: derived colours + stacking context for the fx layer */
+.material {
+	--mat-base: var(--primary);
+	--mat-lit: color-mix(in oklch, var(--mat-base), white 30%);
+	--mat-shade: color-mix(in oklch, var(--mat-base), black 14%);
+	--mat-bevel: color-mix(in oklch, var(--mat-base), white 72%);
+	--mat-spec: oklch(0.97 0.03 var(--mat-spec-h));
+	--mat-rimcol: oklch(0.99 0.03 var(--mat-spec-h) / var(--mat-rim));
+	--mat-radius: 16px;
+	/* No `position` here: fx-bearing components add `relative` themselves, so a
+	   positioned host (e.g. a `fixed` dialog) is never overridden. */
+	isolation: isolate;
+}
+
+/* The single blurred specular layer. z-index:-1 keeps it BEHIND the element's
+   own content (so children need no wrapping) but ABOVE its background — the
+   isolation:isolate above contains the negative index. filter + clip-path on the
+   SAME element is the Safari-safe clip. */
+.material-fx {
+	position: absolute;
+	inset: 0;
+	z-index: -1;
+	border-radius: inherit;
+	pointer-events: none;
+	filter: blur(var(--mat-blur));
+	clip-path: inset(0 round var(--mat-radius));
+	mix-blend-mode: var(--mat-blend, screen);
+	opacity: var(--mat-glow);
+	transition: opacity 0.28s ease;
+	/* Promote to a GPU-backed layer so WebKit rasterises the (static) blur once
+	   into a cached texture instead of re-blurring on the CPU; only opacity
+	   animates (hover), which is cheap on a composited layer. `will-change:
+	   filter` is intentionally NOT set — hinting the filter changes defeats that
+	   cache and is what pushed Safari onto the CPU blur path. */
+	transform: translateZ(0);
+}
+.material-fx > i {
+	position: absolute;
+	display: block;
+	border-radius: 50%;
+}
+.material:hover > .material-fx,
+.material:focus-visible > .material-fx {
+	opacity: var(--mat-glow-hover);
+}
+
+/* broad, mostly-static top sheen (soft environment reflection).
+   Height is FIXED (not %) so it stays a top band on tall buttons instead of
+   stretching down with the element; width still grows with the button. Cards
+   override these with their own larger fixed band below. */
+.material-sheen {
+	left: 50%;
+	top: -28px;
+	transform: translateX(-50%);
+	width: 88%;
+	height: 64px;
+	background: var(--mat-spec);
+	opacity: var(--mat-sheen-opacity);
+}
+/* tight specular hot-spot — tracks the pointer near the top */
+.material-spot {
+	left: var(--mx, 50%);
+	top: -8px;
+	transform: translateX(-50%);
+	width: 26%;
+	height: 32px;
+	background: #fff;
+	opacity: var(--mat-spot-opacity);
+}
+
+/* ── PRESET: solid (filled colour — default/destructive buttons, checkbox) ── */
+[data-material="solid"] {
+	background: linear-gradient(
+		to bottom,
+		var(--mat-lit) 0%,
+		var(--mat-base) 50%,
+		var(--mat-shade) 100%
+	);
+	box-shadow:
+		inset 0 2px 0 var(--mat-bevel),
+		inset 0 0 0 1px oklch(0.99 0.03 var(--mat-spec-h) / 0.35),
+		inset 0 -3px 3px var(--mat-rimcol),
+		inset 0 -16px 22px -10px oklch(0 0 0 / 0.35),
+		inset 0 8px 18px -6px oklch(0.99 0.05 var(--mat-spec-h) / 0.25),
+		0 12px 26px -8px oklch(0 0 0 / 0.45),
+		0 2px 5px oklch(0 0 0 / 0.3);
+	text-shadow:
+		0 1px 1px oklch(0 0 0 / 0.32),
+		0 -0.5px 0 oklch(1 0 0 / 0.12);
+}
+
+/* ── PRESET: neutral (cards + outline/secondary buttons; keep ring/border) ── */
+[data-material="neutral"] {
+	background: linear-gradient(
+		to bottom,
+		color-mix(in oklch, var(--mat-base), white 10%) 0%,
+		var(--mat-base) 55%,
+		color-mix(in oklch, var(--mat-base), black 7%) 100%
+	);
+	box-shadow:
+		inset 0 1px 0 color-mix(in oklch, var(--mat-base), white 60%),
+		inset 0 -2px 3px var(--mat-rimcol),
+		inset 0 -10px 16px -10px oklch(0 0 0 / 0.14);
+}
+[data-material="neutral"] > .material-fx {
+	opacity: var(--mat-neutral-glow);
+}
+[data-material="neutral"]:hover > .material-fx,
+[data-material="neutral"]:focus-visible > .material-fx {
+	opacity: var(--mat-neutral-glow-hover);
+}
+
+/* Large surfaces (cards): the %-sized sheen/spot grow with the card while the
+   blur stays fixed, so on big cards they turn into hard blobs. Pin them to a
+   fixed-size, more-heavily-blurred top band so a card of any height reads as a
+   soft top sheen rather than a washed-out half. */
+.material-card {
+	/* Accent SHADING: the face stays a light neutral but shades into the accent
+	   toward the bottom, and the inner depth shadow is accent-coloured instead of
+	   grey — so the card reads as lit neutral with an accent-coloured shadow/ambient.
+	   Tinting the *whole* surface washes out (neutral ≈ accent hue here), so the
+	   accent lives on the shade side. --mat-card-tint = how far that shade travels. */
+	--mat-card-shade: color-mix(
+		in oklch,
+		var(--mat-base),
+		var(--accent) var(--mat-card-tint, 50%)
+	);
+	background: linear-gradient(
+		180deg,
+		color-mix(in oklch, var(--mat-base), white 12%) 0%,
+		var(--mat-base) 42%,
+		var(--mat-card-shade) 100%
+	);
+	box-shadow:
+		0 0 0 2px var(--mat-card-ring),
+		inset 0 1px 0 color-mix(in oklch, var(--mat-base), white 55%),
+		inset 0 -2px 3px var(--mat-rimcol),
+		inset 0 -16px 26px -14px color-mix(in oklch, var(--accent), black 8%);
+}
+.material-card > .material-fx {
+	filter: blur(calc(var(--mat-blur) * 1.8));
+	opacity: var(--mat-card-glow);
+}
+.material-card:hover > .material-fx,
+.material-card:focus-visible > .material-fx {
+	opacity: var(--mat-card-glow-hover);
+}
+.material-card .material-sheen {
+	top: -56px;
+	height: 200px;
+	width: 92%;
+}
+.material-card .material-spot {
+	top: -32px;
+	height: 130px;
+	width: 34%;
+}
+
+/* ── INPUTS: recessed/carved surface, no fx layer (inputs are void elements) ── */
+.material-input {
+	background: color-mix(in oklch, var(--neutral, oklch(0.95 0 0)), black 3%);
+	box-shadow:
+		inset 0 2px 4px oklch(0 0 0 / 0.12),
+		inset 0 1px 1px oklch(0 0 0 / 0.08),
+		0 1px 0 color-mix(in oklch, var(--neutral, oklch(1 0 0)), white 40%);
+	transition: box-shadow 0.2s ease;
+}
+.material-input:focus,
+.material-input:focus-visible {
+	box-shadow:
+		inset 0 2px 4px oklch(0 0 0 / 0.1),
+		0 0 0 3px
+		color-mix(in oklch, var(--primary, oklch(0.6 0.15 250)), transparent 62%);
+}
+
+/* ── small / stateful controls: surface only, no fx layer ──────────────────
+   These derive directly from the palette (no --mat-base needed) and only paint
+   their surface in the relevant state, so unchecked/inactive controls stay flat. */
+
+/* checkbox — glossy fill only when checked */
+.material-check[data-state="checked"],
+.material-check[data-state="indeterminate"] {
+	background: linear-gradient(
+		to bottom,
+		color-mix(in oklch, var(--primary), white 30%) 0%,
+		var(--primary) 55%,
+		color-mix(in oklch, var(--primary), black 14%) 100%
+	);
+	box-shadow:
+		inset 0 1px 0 color-mix(in oklch, var(--primary), white 60%),
+		inset 0 -1px 2px oklch(0 0 0 / 0.3),
+		0 1px 2px oklch(0 0 0 / 0.3);
+}
+
+/* tabs + toggle-group — recessed list, raised active item. Tabs mark the active
+   trigger with data-state="active"; radix ToggleGroup uses data-state="on". */
+.material-tablist {
+	box-shadow:
+		inset 0 1px 3px oklch(0 0 0 / 0.12),
+		inset 0 -1px 0 color-mix(in oklch, var(--neutral-accent), white 25%);
+}
+.material-tab[data-state="active"],
+.material-tab[data-state="on"] {
+	background: linear-gradient(
+		to bottom,
+		color-mix(in oklch, var(--neutral), white 14%) 0%,
+		var(--neutral) 60%,
+		color-mix(in oklch, var(--neutral), black 6%) 100%
+	);
+	box-shadow:
+		inset 0 1px 0 color-mix(in oklch, var(--neutral), white 70%),
+		inset 0 -1px 2px oklch(0 0 0 / 0.12),
+		0 1px 2px oklch(0 0 0 / 0.2);
+}
+
+/* toast — glossy neutral panel (class-based; Sonner is styled via classNames) */
+.material-toast {
+	background: linear-gradient(
+		to bottom,
+		color-mix(in oklch, var(--neutral), white 10%) 0%,
+		var(--neutral) 55%,
+		color-mix(in oklch, var(--neutral), black 7%) 100%
+	);
+	box-shadow:
+		inset 0 1px 0 color-mix(in oklch, var(--neutral), white 55%),
+		inset 0 -2px 3px
+		oklch(0.99 0.03 var(--mat-spec-h, 320) / var(--mat-rim, 0.25)),
+		0 12px 26px -8px oklch(0 0 0 / 0.4);
+}
+
+/* elastic slider material: a carved groove track + a glossy primary fill */
+.material-slider-track {
+	background: linear-gradient(
+		180deg,
+		color-mix(in oklch, var(--neutral), black 9%),
+		color-mix(in oklch, var(--neutral), black 2%)
+	);
+	box-shadow:
+		inset 0 2px 5px oklch(0 0 0 / 0.2),
+		inset 0 1px 1px oklch(0 0 0 / 0.12),
+		inset 0 -1px 0 color-mix(in oklch, var(--neutral), white 35%);
+}
+.material-slider-fill {
+	background: linear-gradient(
+		180deg,
+		color-mix(in oklch, var(--primary), white 32%) 0%,
+		var(--primary) 55%,
+		color-mix(in oklch, var(--primary), black 12%) 100%
+	);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.material-spot {
+		left: 50% !important;
+		top: -18% !important;
+	}
+	.material-fx,
+	.material-input {
+		transition: none;
+	}
+}

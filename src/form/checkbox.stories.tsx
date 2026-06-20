@@ -1,0 +1,77 @@
+import type { Meta, StoryObj } from "@storybook/react-vite";
+import { motion } from "motion/react";
+import { useState } from "react";
+import { Checkbox } from "./checkbox";
+
+const meta: Meta<typeof Checkbox> = {
+	title: "form/Checkbox",
+	component: Checkbox,
+	argTypes: {
+		disabled: { control: "boolean" },
+		defaultChecked: { control: "boolean" },
+	},
+};
+
+export default meta;
+
+type Story = StoryObj<typeof Checkbox>;
+
+export const Default: Story = {};
+
+export const DefaultChecked: Story = { args: { defaultChecked: true } };
+
+export const Disabled: Story = { args: { disabled: true } };
+
+export const Controlled: Story = {
+	render: () => {
+		const [checked, setChecked] = useState<boolean | "indeterminate">(false);
+		return (
+			<label className="flex items-center gap-2 text-sm">
+				<Checkbox checked={checked} onCheckedChange={setChecked} />
+				Toggle me — state: {String(checked)}
+			</label>
+		);
+	},
+};
+
+export const WithLabel: Story = {
+	render: () => (
+		<label className="flex items-center gap-2 text-sm">
+			<Checkbox defaultChecked />I agree to the terms
+		</label>
+	),
+};
+
+export const Indeterminate: Story = {
+	args: { checked: "indeterminate" },
+};
+
+export const EnterAnimation: Story = {
+	render: () => {
+		const [nonce, setNonce] = useState(0);
+		return (
+			<div className="flex flex-col items-start gap-3">
+				<button
+					type="button"
+					onClick={() => setNonce((n) => n + 1)}
+					className="rounded-button bg-primary px-3 py-1 text-sm text-neutral"
+				>
+					Replay enter
+				</button>
+				<motion.div
+					key={nonce}
+					initial="from"
+					animate="enter"
+					transition={{ delayChildren: 0.05, staggerChildren: 0.08 }}
+					className="flex items-center gap-3"
+				>
+					<Checkbox />
+					<Checkbox defaultChecked />
+					<Checkbox />
+					<Checkbox defaultChecked />
+					<Checkbox />
+				</motion.div>
+			</div>
+		);
+	},
+};

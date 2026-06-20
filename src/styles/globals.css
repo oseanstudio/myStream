@@ -1,0 +1,234 @@
+@import "./timing-functions.css" layer(base);
+@import "./page-transition.css" layer(base);
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+@source "./**/*.{js,mjs}";
+
+:root {
+  --main: oklch(0.26% 0 0);
+  --accent: oklch(0.73 0.2 350.45);
+  --primary: oklch(0.56 0.17 253.49);
+  --brand: oklch(0.56 0.17 253.49);
+  --neutral: oklch(0.9 0.07 346.02);
+  --neutral-accent: oklch(0.92% 0.13 152.01);
+  --neutral-highlight: oklch(0.7448% 0.1823 50.477);
+  --highlight: oklch(0.7 0.23 352.23);
+  --success: oklch(91.1% 0.1605 148.89);
+  --error: oklch(65.7% 0.22923 26.238);
+
+  --font-display: "Integral CF", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-mono:
+    Menlo, Monaco, Lucida Console, Liberation Mono, DejaVu Sans Mono,
+    Bitstream Vera Sans Mono, Courier New, monospace;
+
+  --radius: 0.625rem;
+  /* Floor for the nested-card border radius — see card.tsx. Each
+     theme can tune this independently of the base `--radius` to
+     keep deeply-nested cards visibly rounded. */
+  --radius-card-min: var(--radius);
+}
+
+@theme inline static {
+  --color-main: var(--main);
+  --color-secondary: var(--secondary);
+  --color-primary: var(--primary);
+  --color-accent: var(--accent);
+  --color-brand: var(--brand);
+  --color-neutral: var(--neutral);
+  --color-neutral-accent: var(--neutral-accent);
+  --color-neutral-highlight: var(--neutral-highlight);
+  --color-highlight: var(--highlight);
+  --color-success: var(--success);
+  --color-error: var(--error);
+
+  --font-display: var(--font-display);
+
+  --radius-card: calc(var(--radius) * 3);
+  --radius-button: 9999px;
+  --radius-main: calc(var(--radius) * 3);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --radius-2xl: calc(var(--radius) + 12px);
+}
+
+@theme {
+  --spacing-main: 15px;
+  --spacing-card: 1.5rem;
+
+  --spacing-section-main-x: 25px;
+  --spacing-section-main-y: 25px;
+
+  --spacing-input-height: 3rem;
+
+  --spacing-padding-card: 1.25rem;
+  --spacing-height-header: 80px;
+
+  --container-max-section: 100%;
+
+  --animate-collapsible-down: collapsible-down 0.6s var(--ease-out-quart);
+  --animate-collapsible-up: collapsible-up 0.6s var(--ease-out-quart);
+  --animate-accordion-down: accordion-down 0.6s var(--ease-out-quart);
+  --animate-accordion-up: accordion-up 0.6s var(--ease-out-quart);
+
+  @keyframes collapsible-down {
+    from {
+      height: 0;
+      opacity: 0;
+    }
+    to {
+      height: var(--radix-collapsible-content-height);
+      opacity: 1;
+    }
+  }
+
+  @keyframes collapsible-up {
+    from {
+      height: var(--radix-collapsible-content-height);
+      opacity: 1;
+    }
+    to {
+      height: 0;
+      opacity: 0;
+    }
+  }
+
+  @keyframes accordion-down {
+    from {
+      height: 0;
+    }
+    to {
+      height: var(--radix-accordion-content-height);
+    }
+  }
+
+  @keyframes accordion-up {
+    from {
+      height: var(--radix-accordion-content-height);
+    }
+    to {
+      height: 0;
+    }
+  }
+}
+
+@variant dark {
+  :root {
+    --main: oklch(1 0 0);
+    --accent: oklch(0.83 0.12 346.59);
+    --secondary: oklch(0.8 0 0);
+    --brand: oklch(0.73 0.2 350.45);
+    --primary: oklch(0.73 0.2 350.45);
+    --neutral: oklch(0.2 0.03 245.99);
+    --neutral-highlight: oklch(0.73 0.2 350.45);
+    --neutral-accent: oklch(0.17 0.02 236.04);
+    --highlight: oklch(66.39% 0.2398 3.2);
+    --success: oklch(91.1% 0.1605 148.89);
+    --error: oklch(67.36% 0.2339 0.92);
+  }
+}
+
+@variant lg {
+  :root {
+    --container-max-section: 1000px;
+
+    --spacing-height-header: 90px;
+  }
+}
+
+@variant xl {
+  :root {
+    --container-max-section: 1500px;
+
+    --spacing-section-main-x: 100px;
+    --spacing-section-main-y: 45px;
+    --spacing-height-header: 100px;
+  }
+}
+
+@layer base {
+  html {
+    @apply bg-neutral text-main font-sans;
+    scroll-behavior: smooth;
+  }
+
+  code {
+    @apply font-mono;
+  }
+
+  h1 {
+    @apply text-main font-display;
+  }
+
+  h1 {
+    @apply text-3xl font-bold;
+  }
+
+  h2 {
+    @apply text-2xl font-semibold;
+  }
+
+  h3 {
+    @apply text-xl font-medium;
+  }
+
+  h4 {
+    @apply text-lg;
+  }
+
+  a {
+    @apply underline;
+  }
+
+  a:hover {
+    @apply decoration-main text-main;
+  }
+
+  td {
+    @apply px-3 py-1 border;
+  }
+
+  article {
+    & h1,
+    h2,
+    h3,
+    h4,
+    h5 {
+      @apply mt-6;
+    }
+
+    & h1,
+    h2,
+    h3,
+    h4,
+    h5,
+    p,
+    ol,
+    ul {
+      @apply mb-4;
+    }
+  }
+
+  p,
+  li {
+    @apply max-w-150  text-base text-secondary;
+    line-height: 1.5;
+  }
+
+  .richtext {
+     & h1,
+    h2,
+    h3,
+    h4,
+    h5,
+    p,
+    ol,
+    ul {
+      @apply mb-4 mt-6;
+    }
+  }
+}
