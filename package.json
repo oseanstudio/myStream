@@ -1,7 +1,8 @@
 {
 	"name": "@unom/ui",
 	"type": "module",
-	"version": "0.8.16",
+	"version": "0.8.17",
+	"license": "MIT",
 	"description": "ui elements for unom",
 	"private": false,
 	"files": [
