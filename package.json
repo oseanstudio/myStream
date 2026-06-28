@@ -1,6 +1,7 @@
 {
 	"name": "@unom/app-ui",
-	"version": "0.1.0",
+	"version": "0.1.1",
+	"license": "MIT",
 	"type": "module",
 	"description": "Composite, app-level UI blocks shared across unom/punktfunk apps (marketing site + docs). One layer up from @unom/ui, which is primitives only.",
 	"files": [
