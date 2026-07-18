@@ -65,7 +65,7 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/out"
           cd exporter/bin/Release
           zip -j -X "$GITHUB_WORKSPACE/out/punktfunk-sync.pext" extension.yaml PunktfunkSync.dll
-          unzip -l "$GITHUB_WORKSPACE/out/punktfunk-sync.pext"
+          ls -l "$GITHUB_WORKSPACE/out/punktfunk-sync.pext"
       # v3: Gitea's API rejects upload-artifact@v4.
       - name: Upload .pext
         uses: actions/upload-artifact@v3
