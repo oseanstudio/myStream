@@ -4,10 +4,10 @@
 // non-loopback bind REQUIRES a password (a UI that can rewrite launch templates is host-user code).
 
 import * as nodePath from "node:path";
-import { fileURLToPath } from "node:url";
 import type { Config } from "../config.js";
 import type { Engine } from "../engine/index.js";
 import { log } from "../log.js";
+import { resolveUiDir } from "../paths.js";
 import { verifyPassword } from "./password.js";
 import { makeRouter } from "./router.js";
 
@@ -70,7 +70,7 @@ export const serveStandaloneUi = (
 	const authRequired = Boolean(passwordHash);
 	// A per-boot session token — any client presenting it in the cookie is authed until the plugin restarts.
 	const sessionToken = crypto.randomUUID().replace(/-/g, "");
-	const root = fileURLToPath(new URL("../../dist/ui", import.meta.url));
+	const root = resolveUiDir(import.meta.url);
 	const router = makeRouter(engine);
 
 	const authed = (req: Request) =>

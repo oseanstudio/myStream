@@ -11,12 +11,10 @@ import {
 } from "@punktfunk/host";
 import { PLUGIN_NAME, UI_ICON, UI_TITLE } from "../const.js";
 import type { Engine } from "../engine/index.js";
+import { resolveUiDir } from "../paths.js";
 import { makeRouter } from "./router.js";
 
-/**
- * Serve the UI through the console. `../../dist/ui` resolves to `<repo>/dist/ui` whether this module
- * runs from source (`src/server/index.ts`) or built (`dist/server/index.js`).
- */
+/** Serve the UI through the console. The SPA dir resolves whether we run bundled or from source. */
 export const serveConsoleUi = (
 	pf: Punktfunk,
 	engine: Engine,
@@ -27,6 +25,6 @@ export const serveConsoleUi = (
 		title: UI_TITLE,
 		icon: UI_ICON,
 		version: opts?.version,
-		staticDir: new URL("../../dist/ui", import.meta.url),
+		staticDir: resolveUiDir(import.meta.url),
 		fetch: makeRouter(engine),
 	});
