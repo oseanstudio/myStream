@@ -1,0 +1,25 @@
+{
+	"name": "punktfunk-plugin-playnite-ui",
+	"private": true,
+	"type": "module",
+	"description": "The Playnite plugin SPA — built into ../dist/ui and served by servePluginUi. Self-contained (Tailwind + the Punktfunk brand tokens) so it builds with no design-system registry auth.",
+	"scripts": {
+		"dev": "vite",
+		"build": "vite build",
+		"typecheck": "tsc --noEmit"
+	},
+	"dependencies": {
+		"lucide-react": "^0.469.0",
+		"react": "^19.2.0",
+		"react-dom": "^19.2.0"
+	},
+	"devDependencies": {
+		"@tailwindcss/vite": "^4.3.2",
+		"@types/react": "^19.2.0",
+		"@types/react-dom": "^19.2.0",
+		"@vitejs/plugin-react": "^5.0.0",
+		"tailwindcss": "^4.3.2",
+		"typescript": "^5.9.3",
+		"vite": "^7.0.0"
+	}
+}

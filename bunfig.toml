@@ -1,0 +1,5 @@
+# Resolve the `@punktfunk` scope from the Gitea npm registry (like `@punktfunk/host` itself), so
+# `bun add @punktfunk/plugin-playnite` pulls the shared `@punktfunk/host` + `effect` deps out of the
+# box. During local development the SDK is consumed via `bun link @punktfunk/host`.
+[install.scopes]
+"@punktfunk" = "https://git.unom.io/api/packages/unom/npm/"

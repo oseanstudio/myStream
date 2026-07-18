@@ -1,0 +1,11 @@
+node_modules
+dist
+ui/dist
+ui/node_modules
+*.log
+.DS_Store
+
+# C# exporter build output
+exporter/bin
+exporter/obj
+*.pext

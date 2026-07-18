@@ -1,0 +1,9 @@
+Id: Punktfunk_LibraryExporter
+Name: Punktfunk Sync
+Author: unom
+Version: 0.1.0
+Module: PunktfunkSync.dll
+Type: GenericPlugin
+Links:
+  - Name: Repository
+    Url: https://git.unom.io/unom/punktfunk-plugin-playnite
