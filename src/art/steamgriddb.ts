@@ -1,0 +1,132 @@
+// The preferred art provider: SteamGridDB (what Steam ROM Manager uses). Fuzzy-matches a title to a
+// SteamGridDB game, then pulls the four art types the host's `Artwork` wants: a 600x900 portrait
+// capsule (grid), a horizontal header (grid), a hero background, and a transparent logo.
+//
+// Auth is a Bearer API key (free, per-user, from steamgriddb.com profile preferences) — so, unlike
+// libretro, this is opt-in. The cache verdict is keyed on a hash of the key (`id` below), so changing
+// or adding a key re-resolves everything; a bad key fails fast (one 401), logs once, and short-circuits
+// the rest of the run instead of hammering the API.
+
+import { createHash } from "node:crypto";
+import type { ParsedTitle } from "../engine/titles.js";
+import { log } from "../log.js";
+import type { Platform } from "../platforms.js";
+import type { Artwork } from "../wire.js";
+import type { ArtProvider } from "./provider.js";
+
+const BASE = "https://www.steamgriddb.com/api/v2";
+
+interface SgdbGame {
+	id: number;
+	name: string;
+}
+interface SgdbImage {
+	url: string;
+	width: number;
+	height: number;
+}
+
+/** Injectable fetch (tests) — defaults to global fetch. */
+export type SgdbFetch = typeof fetch;
+
+export class SteamGridDbProvider implements ArtProvider {
+	readonly id: string;
+	readonly matcherVersion = 1;
+	private authFailed = false;
+
+	constructor(
+		private readonly apiKey: string,
+		private readonly fetchImpl: SgdbFetch = fetch,
+	) {
+		// The key fingerprint scopes cached verdicts to this key: change the key → re-resolve, without
+		// ever storing the key itself in the cache file.
+		const fp = createHash("sha256").update(apiKey).digest("hex").slice(0, 8);
+		this.id = `steamgriddb:${fp}`;
+	}
+
+	/** GET a SteamGridDB endpoint → its `data`. `null` = auth-disabled (skip); throws on transient errors. */
+	private async get(pathAndQuery: string): Promise<unknown[] | null> {
+		if (this.authFailed) return null;
+		const res = await this.fetchImpl(`${BASE}${pathAndQuery}`, {
+			headers: { authorization: `Bearer ${this.apiKey}` },
+		});
+		if (res.status === 401 || res.status === 403) {
+			this.authFailed = true;
+			log(
+				"art: SteamGridDB rejected the API key (401/403) — check art.steamGridDbKey",
+			);
+			return null;
+		}
+		if (!res.ok) throw new Error(`SteamGridDB HTTP ${res.status}`);
+		const body = (await res.json()) as { success?: boolean; data?: unknown };
+		return Array.isArray(body.data) ? body.data : [];
+	}
+
+	/** Like `get`, but a transient failure yields `[]` (used for the nice-to-have hero/logo fetches). */
+	private async getSafe(pathAndQuery: string): Promise<unknown[]> {
+		try {
+			return (await this.get(pathAndQuery)) ?? [];
+		} catch {
+			return [];
+		}
+	}
+
+	async resolve(
+		_platform: Platform,
+		parsed: ParsedTitle,
+	): Promise<Artwork | null> {
+		const term = (parsed.displayTitle || parsed.noIntroName).trim();
+		if (!term) return null;
+
+		const games = (await this.get(
+			`/search/autocomplete/${encodeURIComponent(term)}`,
+		)) as SgdbGame[] | null;
+		if (games === null) return null; // auth disabled
+		const game = games[0];
+		if (!game) return null; // definitive: no match
+
+		// Portrait + header both come from grids (classified by orientation); hero/logo are separate,
+		// best-effort endpoints. Grids failing transiently should retry, so it isn't wrapped in getSafe.
+		const grids = (await this.get(
+			`/grids/game/${game.id}?types=static&nsfw=false&humor=false`,
+		)) as SgdbImage[] | null;
+		if (grids === null) return null; // auth disabled mid-run
+		const [heroes, logos] = await Promise.all([
+			this.getSafe(`/heroes/game/${game.id}?types=static`) as Promise<
+				SgdbImage[]
+			>,
+			this.getSafe(`/logos/game/${game.id}`) as Promise<SgdbImage[]>,
+		]);
+
+		const art: Artwork = {};
+		const portrait = pickGrid(grids, (i) => i.height > i.width, [
+			[600, 900],
+			[660, 930],
+			[342, 482],
+		]);
+		const header = pickGrid(grids, (i) => i.width > i.height, [
+			[460, 215],
+			[920, 430],
+		]);
+		if (portrait) art.portrait = portrait;
+		if (header) art.header = header;
+		if (heroes[0]?.url) art.hero = heroes[0].url;
+		if (logos[0]?.url) art.logo = logos[0].url;
+
+		return Object.keys(art).length > 0 ? art : null;
+	}
+}
+
+/** Pick the best grid matching `orient`, preferring the listed exact dimensions, else the first match. */
+const pickGrid = (
+	grids: SgdbImage[],
+	orient: (i: SgdbImage) => boolean,
+	preferred: [number, number][],
+): string | undefined => {
+	const matching = grids.filter((g) => g?.url && orient(g));
+	for (const [w, h] of preferred) {
+		const exact = matching.find((g) => g.width === w && g.height === h);
+		if (exact) return exact.url;
+	}
+	return matching[0]?.url;
+};

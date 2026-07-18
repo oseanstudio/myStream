@@ -1,0 +1,38 @@
+{
+	"roots": [
+		{ "dir": "/mnt/roms/snes", "platform": "snes" },
+		{ "dir": "/mnt/roms/gba", "platform": "gba" },
+		{
+			"dir": "/mnt/roms/ps1",
+			"platform": "ps1",
+			"excludes": ["*.sav", "bios/**"]
+		}
+	],
+	"platformLaunch": {
+		"ps1": { "emulator": "duckstation" }
+	},
+	"gameOverrides": {
+		"snes/Weird Homebrew (USA).sfc": { "exclude": true },
+		"gba/Pokemon - Emerald Version (USA, Europe).gba": {
+			"title": "Pokémon Emerald"
+		}
+	},
+	"sync": {
+		"pollMinutes": 15,
+		"watch": true,
+		"debounceMs": 2000,
+		"dedupeRegions": ["snes"],
+		"maxEntries": 5000,
+		"closeOnEnd": false
+	},
+	"art": {
+		"enabled": true,
+		"provider": "auto",
+		"steamGridDbKey": ""
+	},
+	"ui": {
+		"standalone": false,
+		"port": 47993,
+		"bind": "127.0.0.1"
+	}
+}
