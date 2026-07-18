@@ -6,7 +6,7 @@
 		"excludeSources": ["Xbox"]
 	},
 	"art": {
-		"mode": "dataurl",
+		"mode": "host",
 		"maxBytes": 1500000,
 		"includeBackground": false
 	},

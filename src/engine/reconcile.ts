@@ -61,8 +61,9 @@ export interface ComputeResult {
 	report: SyncReport;
 }
 
-/** Warn above this many entries — every cover is an inlined `data:` URL, so a huge library makes a
- *  heavy library payload (see README "Box art"). */
+/** In `dataurl` art mode only: warn above this many entries, since each inlined cover adds to the
+ *  reconcile payload and a large library blows past the host's body limit (see README "Box art").
+ *  `host` mode (the default) sends paths, not bytes, so it has no such ceiling. */
 const WARN_ENTRIES = 3000;
 
 export const computeEntries = ({
@@ -128,9 +129,9 @@ export const computeEntries = ({
 	// Stable order (by title) so the reconcile fingerprint is deterministic across reads.
 	entries.sort((a, b) => a.title.localeCompare(b.title));
 
-	if (entries.length > WARN_ENTRIES) {
+	if (config.art.mode === "dataurl" && entries.length > WARN_ENTRIES) {
 		warnings.push(
-			`${entries.length} entries — large library; inlined covers make a heavy library payload. Consider art.mode "off" or a tighter source filter.`,
+			`${entries.length} entries with art.mode "dataurl" — inlined covers will exceed the host's reconcile body limit. Switch to art.mode "host" (the default), which serves covers by path.`,
 		);
 	}
 

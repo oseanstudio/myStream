@@ -25,10 +25,14 @@ export interface FilterOptions {
 	excludeSources: string[];
 }
 
-/** How cover art reaches the clients. Playnite art is local files on the host, and the host only
- *  proxies Steam art — so for a provider entry we inline the cover as a size-capped `data:` URL that
- *  clients render directly. `off` syncs titles with no art. */
-export type ArtMode = "dataurl" | "off";
+/** How cover art reaches the clients. Playnite art is local files on the host:
+ *  - `host` (default): send the local file PATH; the host serves the bytes through its art proxy
+ *    (`/library/art/…`, like Steam art). The reconcile payload carries no image data, so this scales
+ *    to libraries of any size — the recommended mode.
+ *  - `dataurl`: inline each cover as a size-capped `data:` URL. Self-contained but does NOT scale — a
+ *    large library blows past the host's reconcile body limit. Small libraries only.
+ *  - `off`: sync titles with no art. */
+export type ArtMode = "host" | "dataurl" | "off";
 
 export interface ArtOptions {
 	mode: ArtMode;
@@ -88,7 +92,7 @@ export const DEFAULT_FILTER: FilterOptions = {
 };
 
 export const DEFAULT_ART: ArtOptions = {
-	mode: "dataurl",
+	mode: "host",
 	maxBytes: 1_500_000,
 	includeBackground: false,
 };
