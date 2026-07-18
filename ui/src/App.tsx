@@ -1,5 +1,6 @@
+import { Gamepad2 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { ToastHost } from "./components.js";
+import { cn } from "./lib/utils.js";
 import { Emulators } from "./pages/Emulators.js";
 import { Games } from "./pages/Games.js";
 import { Setup } from "./pages/Setup.js";
@@ -42,29 +43,40 @@ export const App = () => {
 	const Page = TABS.find((t) => t.id === tab)?.Page ?? Setup;
 
 	return (
-		<ToastHost>
-			<div className="app">
-				<div className="topbar">
-					<span className="logo">🎮</span>
-					<h1>ROM Manager</h1>
-					<span className="subtle">
-						— scan ROMs into your punktfunk library
-					</span>
+		<div className="mx-auto max-w-5xl px-6 pb-16 pt-6">
+			<header className="flex items-center gap-3">
+				<span className="grid size-9 place-items-center rounded-card bg-primary/15 text-primary">
+					<Gamepad2 className="size-5" />
+				</span>
+				<div>
+					<h1 className="text-lg font-semibold leading-tight">ROM Manager</h1>
+					<p className="text-sm text-muted-foreground">
+						Scan ROMs into your Punktfunk library
+					</p>
 				</div>
-				<div className="tabs">
-					{TABS.map((t) => (
-						<button
-							type="button"
-							key={t.id}
-							className={`tab${t.id === tab ? " active" : ""}`}
-							onClick={() => go(t.id)}
-						>
-							{t.label}
-						</button>
-					))}
-				</div>
+			</header>
+
+			<nav className="mt-6 flex flex-wrap gap-1 border-b border-border">
+				{TABS.map((t) => (
+					<button
+						type="button"
+						key={t.id}
+						onClick={() => go(t.id)}
+						className={cn(
+							"-mb-px border-b-2 px-4 py-2 text-sm font-medium transition-colors",
+							t.id === tab
+								? "border-primary text-foreground"
+								: "border-transparent text-muted-foreground hover:text-foreground",
+						)}
+					>
+						{t.label}
+					</button>
+				))}
+			</nav>
+
+			<main className="mt-6 flex flex-col gap-6">
 				<Page />
-			</div>
-		</ToastHost>
+			</main>
+		</div>
 	);
 };

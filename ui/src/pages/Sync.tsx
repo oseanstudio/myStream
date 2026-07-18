@@ -1,90 +1,99 @@
+import { toast } from "@unom/ui/toast";
+import { RefreshCw } from "lucide-react";
+import type { ReactNode } from "react";
 import { useState } from "react";
 import { type Config, runSync, useStatusStream } from "../api.js";
-import { Badge, Button, Card, useToast } from "../components.js";
+import { Badge } from "../components/ui/badge.js";
+import { Button } from "../components/ui/button.js";
+import {
+	Card,
+	CardContent,
+	CardDescription,
+	CardHeader,
+	CardTitle,
+} from "../components/ui/card.js";
+import { Input, Select } from "../components/ui/input.js";
 import { useConfig } from "../hooks.js";
+
+const Stat = ({ n, label }: { n: ReactNode; label: string }) => (
+	<div className="rounded-card bg-secondary/40 px-4 py-3">
+		<div className="text-2xl font-semibold">{n}</div>
+		<div className="text-xs text-muted-foreground">{label}</div>
+	</div>
+);
 
 export const Sync = () => {
 	const status = useStatusStream();
 	const { config, setConfig, save, saving } = useConfig();
 	const [syncing, setSyncing] = useState(false);
-	const toast = useToast();
-
 	const report = status?.lastReport;
 
 	return (
 		<>
-			<Card
-				title="Status"
-				right={
+			<Card>
+				<CardHeader className="flex-row items-start justify-between gap-4">
+					<div className="space-y-1.5">
+						<CardTitle>Status</CardTitle>
+						<CardDescription>
+							{status?.lastSync
+								? `Last sync ${new Date(status.lastSync.at).toLocaleString()} · ${status.os}`
+								: "Not synced yet."}
+						</CardDescription>
+					</div>
 					<Button
-						primary
+						size="sm"
 						disabled={syncing || status?.syncing}
 						onClick={async () => {
 							setSyncing(true);
 							try {
 								await runSync();
-								toast("Synced");
+								toast.success("Synced");
 							} catch (e) {
-								toast(String(e));
+								toast.error(String(e));
 							} finally {
 								setSyncing(false);
 							}
 						}}
 					>
+						<RefreshCw className="size-4" />
 						{syncing || status?.syncing ? "Syncing…" : "Sync now"}
 					</Button>
-				}
-			>
-				<div className="stats">
-					<div className="stat">
-						<span className="n">{status?.rootsConfigured ?? "—"}</span>
-						<span className="l">ROM roots</span>
+				</CardHeader>
+				<CardContent className="space-y-3">
+					<div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+						<Stat n={status?.rootsConfigured ?? "—"} label="ROM roots" />
+						<Stat n={status?.lastSync?.count ?? "—"} label="in library" />
+						<Stat n={report?.skipped.length ?? "—"} label="skipped" />
+						<Stat
+							n={
+								status?.artProvider ? (
+									<Badge variant="brand">{status.artProvider}</Badge>
+								) : (
+									<span className="text-base text-muted-foreground">off</span>
+								)
+							}
+							label="art provider"
+						/>
 					</div>
-					<div className="stat">
-						<span className="n">{status?.lastSync?.count ?? "—"}</span>
-						<span className="l">titles in library</span>
-					</div>
-					<div className="stat">
-						<span className="n">{report?.skipped.length ?? "—"}</span>
-						<span className="l">skipped</span>
-					</div>
-					<div className="stat">
-						<span className="n" style={{ fontSize: 15, paddingTop: 6 }}>
-							{status?.artProvider ? (
-								<Badge tone="accent">{status.artProvider}</Badge>
-							) : (
-								"off"
-							)}
-						</span>
-						<span className="l">art provider</span>
-					</div>
-				</div>
-				{status?.lastSync && (
-					<p className="subtle" style={{ marginTop: 12 }}>
-						Last sync {new Date(status.lastSync.at).toLocaleString()} · OS{" "}
-						{status.os}
-					</p>
-				)}
-				{report?.overWarn && (
-					<p style={{ color: "var(--warn)", marginTop: 8 }}>
-						Large library ({report.included} entries) — reconcile is a single
-						full-body PUT; watch host memory.
-					</p>
-				)}
-				{report && report.warnings.length > 0 && (
-					<details style={{ marginTop: 8 }}>
-						<summary className="subtle">
-							{report.warnings.length} warning(s)
-						</summary>
-						<ul>
-							{report.warnings.slice(0, 20).map((w) => (
-								<li key={w} className="subtle">
-									{w}
-								</li>
-							))}
-						</ul>
-					</details>
-				)}
+					{report?.overWarn && (
+						<p className="text-sm text-amber-400">
+							Large library ({report.included} entries) — reconcile is one
+							full-body PUT; watch host memory.
+						</p>
+					)}
+					{report && report.warnings.length > 0 && (
+						<details>
+							<summary className="cursor-pointer text-sm text-muted-foreground">
+								{report.warnings.length} warning(s)
+							</summary>
+							<ul className="mt-1 list-disc pl-5 text-xs text-muted-foreground">
+								{report.warnings.slice(0, 20).map((w) => (
+									<li key={w}>{w}</li>
+								))}
+							</ul>
+						</details>
+					)}
+				</CardContent>
 			</Card>
 
 			{config && (
@@ -102,9 +111,15 @@ export const Sync = () => {
 						saving={saving}
 					/>
 					{status && (
-						<Card title="Files">
-							<p className="mono">{status.paths.config}</p>
-							<p className="mono">{status.paths.cache}</p>
+						<Card>
+							<CardHeader className="space-y-1.5">
+								<CardTitle>Files</CardTitle>
+								<CardDescription className="font-mono text-xs">
+									{status.paths.config}
+									<br />
+									{status.paths.cache}
+								</CardDescription>
+							</CardHeader>
 						</Card>
 					)}
 				</>
@@ -120,37 +135,48 @@ interface CardProps {
 	saving: boolean;
 }
 
+const Field = ({ label, children }: { label: string; children: ReactNode }) => (
+	<label className="space-y-1 text-xs text-muted-foreground">
+		<span>{label}</span>
+		{children}
+	</label>
+);
+
 const ArtCard = ({ config, setConfig, save, saving }: CardProps) => {
-	const toast = useToast();
 	const art = config.art;
 	const set = (patch: Partial<Config["art"]>) =>
 		setConfig({ ...config, art: { ...art, ...patch } });
 	return (
-		<Card
-			title="Box art"
-			hint="SteamGridDB (like Steam ROM Manager) gives portrait + hero + logo + header with a free API key. Without a key, the keyless libretro-thumbnails fallback provides box art only."
-			right={
+		<Card>
+			<CardHeader className="flex-row items-start justify-between gap-4">
+				<div className="space-y-1.5">
+					<CardTitle>Box art</CardTitle>
+					<CardDescription>
+						SteamGridDB (like Steam ROM Manager) gives portrait + hero + logo +
+						header with a free API key. Without a key, the keyless
+						libretro-thumbnails fallback provides box art only.
+					</CardDescription>
+				</div>
 				<Button
-					primary
+					size="sm"
 					disabled={saving}
-					onClick={async () => (await save(config)) && toast("Saved")}
+					onClick={async () => (await save(config)) && toast.success("Saved")}
 				>
 					{saving ? "Saving…" : "Save"}
 				</Button>
-			}
-		>
-			<div className="row wrap" style={{ gap: 16 }}>
-				<label className="field">
-					<span>Enabled</span>
+			</CardHeader>
+			<CardContent className="flex flex-wrap items-end gap-4">
+				<label className="flex items-center gap-2 text-sm">
 					<input
 						type="checkbox"
 						checked={art.enabled}
 						onChange={(e) => set({ enabled: e.target.checked })}
 					/>
+					Enabled
 				</label>
-				<label className="field">
-					<span>Provider</span>
-					<select
+				<Field label="Provider">
+					<Select
+						className="w-56"
 						value={art.provider}
 						onChange={(e) =>
 							set({ provider: e.target.value as Config["art"]["provider"] })
@@ -159,84 +185,82 @@ const ArtCard = ({ config, setConfig, save, saving }: CardProps) => {
 						<option value="auto">auto (SteamGridDB if key set)</option>
 						<option value="steamgriddb">SteamGridDB</option>
 						<option value="libretro">libretro-thumbnails</option>
-					</select>
-				</label>
-				<label className="field grow">
-					<span>SteamGridDB API key</span>
-					<input
+					</Select>
+				</Field>
+				<Field label="SteamGridDB API key">
+					<Input
+						className="w-80"
 						type="password"
 						value={art.steamGridDbKey ?? ""}
-						placeholder="from steamgriddb.com › profile › preferences"
+						placeholder="steamgriddb.com › profile › preferences"
 						onChange={(e) =>
 							set({ steamGridDbKey: e.target.value || undefined })
 						}
 					/>
-				</label>
-			</div>
+				</Field>
+			</CardContent>
 		</Card>
 	);
 };
 
 const SyncOptionsCard = ({ config, setConfig, save, saving }: CardProps) => {
-	const toast = useToast();
 	const sync = config.sync;
 	const set = (patch: Partial<Config["sync"]>) =>
 		setConfig({ ...config, sync: { ...sync, ...patch } });
 	return (
-		<Card
-			title="Sync options"
-			right={
+		<Card>
+			<CardHeader className="flex-row items-start justify-between gap-4">
+				<CardTitle>Sync options</CardTitle>
 				<Button
-					primary
+					size="sm"
 					disabled={saving}
-					onClick={async () => (await save(config)) && toast("Saved — syncing")}
+					onClick={async () =>
+						(await save(config)) && toast.success("Saved — syncing")
+					}
 				>
 					{saving ? "Saving…" : "Save & sync"}
 				</Button>
-			}
-		>
-			<div className="row wrap" style={{ gap: 16 }}>
-				<label className="field">
-					<span>Poll (minutes)</span>
-					<input
+			</CardHeader>
+			<CardContent className="flex flex-wrap items-end gap-4">
+				<Field label="Poll (minutes)">
+					<Input
+						className="w-24"
 						type="number"
 						min={1}
-						style={{ width: 90 }}
 						value={sync.pollMinutes}
 						onChange={(e) => set({ pollMinutes: Number(e.target.value) || 15 })}
 					/>
-				</label>
-				<label className="field">
-					<span>Watch filesystem</span>
-					<input
-						type="checkbox"
-						checked={sync.watch}
-						onChange={(e) => set({ watch: e.target.checked })}
-					/>
-				</label>
-				<label className="field">
-					<span>Max entries</span>
-					<input
+				</Field>
+				<Field label="Max entries">
+					<Input
+						className="w-28"
 						type="number"
 						min={1}
-						style={{ width: 110 }}
 						value={sync.maxEntries}
 						onChange={(e) =>
 							set({ maxEntries: Number(e.target.value) || 5000 })
 						}
 					/>
+				</Field>
+				<label className="flex items-center gap-2 pb-1.5 text-sm">
+					<input
+						type="checkbox"
+						checked={sync.watch}
+						onChange={(e) => set({ watch: e.target.checked })}
+					/>
+					Watch filesystem
 				</label>
-				<label className="field">
-					<span>Close emulator on stream end</span>
+				<label className="flex items-center gap-2 pb-1.5 text-sm">
 					<input
 						type="checkbox"
 						checked={sync.closeOnEnd}
 						onChange={(e) => set({ closeOnEnd: e.target.checked })}
 					/>
+					Close emulator on stream end
 				</label>
-				<label className="field grow">
-					<span>Region-dedupe platforms (comma-separated ids)</span>
-					<input
+				<Field label="Region-dedupe platforms (comma ids)">
+					<Input
+						className="w-64"
 						value={sync.dedupeRegions.join(", ")}
 						placeholder="snes, genesis"
 						onChange={(e) =>
@@ -248,8 +272,8 @@ const SyncOptionsCard = ({ config, setConfig, save, saving }: CardProps) => {
 							})
 						}
 					/>
-				</label>
-			</div>
+				</Field>
+			</CardContent>
 		</Card>
 	);
 };

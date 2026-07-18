@@ -1,0 +1,6 @@
+# The @unom design-system packages (@unom/ui, @unom/style) live on the Gitea registry. Auth comes
+# from your ~/.npmrc (`//git.unom.io/api/packages/unom/npm/:_authToken`); CI needs the same token as a
+# secret. These are BUILD-time only — the SPA compiles to static assets in ../dist/ui, so the published
+# plugin has no @unom runtime dependency.
+[install.scopes]
+"@unom" = "https://git.unom.io/api/packages/unom/npm/"

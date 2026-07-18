@@ -1,9 +1,9 @@
 {
-	"name": "punktfunk-plugin-rom-manager",
-	"version": "0.1.1",
+	"name": "@punktfunk/plugin-rom-manager",
+	"version": "0.2.0",
 	"private": false,
 	"type": "module",
-	"description": "punktfunk plugin: scans ROM directories, maps them to emulators, and reconciles them into the host game library as a provider — with a console-hosted web UI.",
+	"description": "Punktfunk plugin: scans ROM directories, maps them to emulators, and reconciles them into the host game library as a provider — with a console-hosted web UI.",
 	"license": "MIT OR Apache-2.0",
 	"homepage": "https://git.unom.io/unom/punktfunk-plugin-rom-manager",
 	"repository": {
@@ -20,6 +20,7 @@
 	],
 	"main": "./dist/index.js",
 	"module": "./dist/index.js",
+	"types": "./dist/index.d.ts",
 	"bin": {
 		"punktfunk-plugin-rom-manager": "./dist/cli.js"
 	},
@@ -32,7 +33,7 @@
 	"scripts": {
 		"typecheck": "tsc --noEmit",
 		"test": "bun test",
-		"build": "rm -rf dist && bun build src/index.ts src/cli.ts --target=bun --outdir dist --external undici",
+		"build": "tsc -p tsconfig.build.json",
 		"build:ui": "cd ui && bun install --silent && bun run build",
 		"build:all": "bun run build && bun run build:ui",
 		"sync": "bun src/cli.ts sync",
@@ -40,12 +41,13 @@
 		"detect": "bun src/cli.ts detect",
 		"prepublishOnly": "bun run build:all"
 	},
-	"dependencies": {},
+	"dependencies": {
+		"@punktfunk/host": "^0.1.0",
+		"effect": "^4.0.0-beta.98"
+	},
 	"devDependencies": {
 		"@biomejs/biome": "^2.5.2",
-		"@punktfunk/host": "^0.1.0",
 		"@types/bun": "^1.3.0",
-		"effect": "^4.0.0-beta.98",
 		"typescript": "^5.9.3"
 	}
 }

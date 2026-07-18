@@ -16,6 +16,7 @@ export interface EmulatorDef {
 	template: string;
 	supportsArchives: boolean;
 	contested?: boolean;
+	detect?: { linux: string[]; windows: string[] };
 }
 export interface Detected {
 	id: string;
@@ -46,6 +47,8 @@ export interface Config {
 		{ emulator: string; core?: string; extraArgs?: string }
 	>;
 	gameOverrides: Record<string, GameOverride>;
+	/** Operator-added / overriding emulator defs (custom launchers). */
+	emulators?: EmulatorDef[];
 	sync: {
 		pollMinutes: number;
 		watch: boolean;
