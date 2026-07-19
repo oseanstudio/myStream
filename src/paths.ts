@@ -19,8 +19,21 @@ export const hostConfigDir = (): string => {
 	return path.join(base, "punktfunk");
 };
 
-/** This plugin's private directory: `<config_dir>/rom-manager`. */
+/**
+ * This plugin's private directory: `<config_dir>/plugin-state/rom-manager`.
+ *
+ * The state lives under `plugin-state/`, not straight under the config dir, because the managed
+ * runner is de-privileged on Windows (`NT AUTHORITY\LocalService`) and the config dir is locked
+ * read-only there — `punktfunk-host plugins enable` grants the runner write on exactly
+ * `plugin-state`. (Mirrors `@punktfunk/host`'s `pluginStateDir`; reimplemented locally like
+ * `hostConfigDir`, since we don't want to gate on an SDK version bump.) On Linux the runner owns
+ * the config dir, so the same path is writable with no special step.
+ */
 export const pluginDir = (): string =>
+	path.join(hostConfigDir(), "plugin-state", "rom-manager");
+
+/** The pre-0.2.1 location (`<config_dir>/rom-manager`), migrated away from on first run (state.ts). */
+export const legacyPluginDir = (): string =>
 	path.join(hostConfigDir(), "rom-manager");
 
 /** `<config_dir>/rom-manager/config.json` — operator-editable, atomic-written. */

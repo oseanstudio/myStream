@@ -8,7 +8,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { type Config, type RawConfig, resolveConfig } from "./config.js";
 import type { DetectedEmulator } from "./emulators.js";
-import { cachePath, configPath, pluginDir } from "./paths.js";
+import { cachePath, configPath, legacyPluginDir, pluginDir } from "./paths.js";
 import type { Artwork } from "./wire.js";
 
 /** One cached art verdict: the resolved artwork (or `null` = nothing found), tagged with the provider
@@ -32,9 +32,30 @@ export interface Cache {
 
 export const emptyCache = (): Cache => ({ art: {} });
 
-/** Create the plugin dir 0700 if absent (idempotent). */
+/** Create the plugin dir 0700 if absent (idempotent), migrating pre-0.2.1 state on first run. */
 const ensureDir = (): void => {
 	fs.mkdirSync(pluginDir(), { recursive: true, mode: 0o700 });
+	migrateLegacyState();
+};
+
+/**
+ * One-time move from the pre-0.2.1 location (`<config_dir>/rom-manager`) to the runner-writable
+ * `<config_dir>/plugin-state/rom-manager`. The old path sat directly under the config dir, which
+ * the de-privileged Windows runner (LocalService) can read but not write. Copy (not move): the old
+ * dir may be unwritable, and leaving it is harmless. Guarded — only fills a file the new dir does
+ * not already have — and best-effort: a failed copy just means the plugin starts from defaults.
+ */
+const migrateLegacyState = (): void => {
+	const legacy = legacyPluginDir();
+	for (const name of ["config.json", "cache.json"]) {
+		const dst = path.join(pluginDir(), name);
+		const src = path.join(legacy, name);
+		try {
+			if (!fs.existsSync(dst) && fs.existsSync(src)) fs.copyFileSync(src, dst);
+		} catch {
+			// best-effort
+		}
+	}
 };
 
 /** Refuse a group/world-writable config file (POSIX only; Windows config dir is DACL'd). */
@@ -63,6 +84,13 @@ const atomicWrite = (file: string, data: string): void => {
 
 /** Load the authored config (defaults filled). A missing file yields the empty config. */
 export const loadConfig = (): Config => {
+	// Migrate the pre-0.2.1 location before the first read, or an existing operator config would
+	// look absent and silently reset to defaults. Best-effort — never block a load.
+	try {
+		ensureDir();
+	} catch {
+		// ignore — fall through to the read below
+	}
 	const file = configPath();
 	let raw = "";
 	try {
@@ -86,6 +114,11 @@ export const saveRawConfig = (raw: RawConfig): void => {
 };
 
 export const loadCache = (): Cache => {
+	try {
+		ensureDir(); // migrate pre-0.2.1 cache before the read (best-effort)
+	} catch {
+		// ignore
+	}
 	try {
 		const parsed = JSON.parse(fs.readFileSync(cachePath(), "utf8")) as Cache;
 		return { ...parsed, art: parsed.art ?? {} };
