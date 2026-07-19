@@ -32,11 +32,23 @@ export const hostConfigDir = (): string => {
 export const pluginDir = (): string =>
 	path.join(hostConfigDir(), "plugin-state", "playnite");
 
-/** `<config_dir>/playnite/config.json` — operator-editable, atomic-written. */
+/** `<config_dir>/plugin-state/playnite/config.json` — operator-editable, atomic-written. */
 export const configPath = (): string => path.join(pluginDir(), "config.json");
 
-/** `<config_dir>/playnite/cache.json` — disposable derived state (last reconcile fingerprint). */
+/** `<config_dir>/plugin-state/playnite/cache.json` — disposable derived state (last fingerprint). */
 export const cachePath = (): string => path.join(pluginDir(), "cache.json");
+
+/**
+ * The cross-account **ingest inbox** the Playnite exporter drops the library export into:
+ * `<config_dir>/ingest/playnite`. (Mirrors `@punktfunk/host`'s `pluginIngestDir`.)
+ *
+ * The exporter runs inside Playnite as the interactive user; the de-privileged LocalService runner
+ * cannot read that user's `%APPDATA%\Playnite\ExtensionsData\…`. `punktfunk-host plugins enable`
+ * makes `ingest` user-writable, so the exporter drops the file here for the runner to read. Read
+ * this BEFORE the ExtensionsData scan (which only works for a same-user/SYSTEM runner or on Linux).
+ */
+export const ingestDir = (): string =>
+	path.join(hostConfigDir(), "ingest", "playnite");
 
 /**
  * Locate the built SPA directory (`dist/ui`) at runtime. The package ships as ONE self-contained

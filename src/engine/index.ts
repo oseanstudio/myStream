@@ -12,6 +12,7 @@ import type { Config } from "../config.js";
 import type { ExportedGame } from "../export-schema.js";
 import { deleteProvider, reconcileProvider } from "../host.js";
 import { type Logger, makeLogger } from "../log.js";
+import { ingestDir } from "../paths.js";
 import {
 	ExportError,
 	type Location,
@@ -141,21 +142,30 @@ export class Engine {
 		const config = loadConfig();
 		if (!config.sync.watch) return;
 		const loc = locateExport(config);
-		if (!loc.dir) return;
-		// Prefer watching ExtensionsData (where the file lives); fall back to the Playnite dir if the
-		// exporter hasn't created it yet, so we notice it appearing.
-		const extData = path.join(loc.dir, "ExtensionsData");
-		const target = fs.existsSync(extData) ? extData : loc.dir;
-		try {
-			const watcher = fs.watch(target, { recursive: true }, () =>
-				this.debouncedSync(),
-			);
-			this.watchers.push(watcher);
-		} catch {
+
+		const targets = new Set<string>();
+		// Always watch the ingest inbox when present — the de-privileged runner's source, so an
+		// exporter drop reconciles within seconds even when `loc.dir` resolved elsewhere (or nowhere).
+		const inbox = ingestDir();
+		if (fs.existsSync(inbox)) targets.add(inbox);
+		// Plus the located Playnite dir: prefer its ExtensionsData (where the file lives), else the
+		// dir itself so we notice the export appearing (same-user/SYSTEM runner, or Linux).
+		if (loc.dir) {
+			const extData = path.join(loc.dir, "ExtensionsData");
+			targets.add(fs.existsSync(extData) ? extData : loc.dir);
+		}
+
+		for (const target of targets) {
 			try {
-				this.watchers.push(fs.watch(target, () => this.debouncedSync()));
+				this.watchers.push(
+					fs.watch(target, { recursive: true }, () => this.debouncedSync()),
+				);
 			} catch {
-				this.log(`watch: cannot watch ${target} (poll only)`);
+				try {
+					this.watchers.push(fs.watch(target, () => this.debouncedSync()));
+				} catch {
+					this.log(`watch: cannot watch ${target} (poll only)`);
+				}
 			}
 		}
 	}

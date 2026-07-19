@@ -44,6 +44,26 @@ describe("locateExport", () => {
 		expect(loc.dir).toBe(dir);
 		expect(loc.file).toBeNull();
 	});
+
+	test("reads the ingest inbox first — the de-privileged runner's source", () => {
+		const cfg = fs.mkdtempSync(path.join(os.tmpdir(), "pf-cfg-"));
+		const prev = process.env.PUNKTFUNK_CONFIG_DIR;
+		process.env.PUNKTFUNK_CONFIG_DIR = cfg;
+		try {
+			const inbox = path.join(cfg, "ingest", "playnite");
+			fs.mkdirSync(inbox, { recursive: true });
+			fs.writeFileSync(path.join(inbox, EXPORT_FILE), JSON.stringify(validDoc));
+			// Even with a Playnite ExtensionsData dir present, the ingest drop wins.
+			const pd = layout("with-ingest", validDoc);
+			const loc = locateExport(resolveConfig({ playniteDir: pd }));
+			expect(loc.dir).toBe(inbox);
+			expect(loc.file).toBe(path.join(inbox, EXPORT_FILE));
+		} finally {
+			if (prev === undefined) delete process.env.PUNKTFUNK_CONFIG_DIR;
+			else process.env.PUNKTFUNK_CONFIG_DIR = prev;
+			fs.rmSync(cfg, { recursive: true, force: true });
+		}
+	});
 });
 
 describe("readExport", () => {
