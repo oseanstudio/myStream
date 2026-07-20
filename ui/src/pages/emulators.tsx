@@ -174,14 +174,13 @@ const DetectedList = ({
 										contested
 									</Badge>
 								) : null}
-								{row.detected?.cores !== undefined &&
-								row.detected.cores.length > 0 ? (
+								{(row.detected?.cores?.length ?? 0) > 0 ? (
 									<Badge variant="outline" size="sm">
-										{row.detected.cores.length} cores
+										{row.detected?.cores?.length} cores
 									</Badge>
 								) : null}
 							</div>
-							{row.detected?.exePath !== undefined ? (
+							{row.detected?.exePath ? (
 								<p className="mt-0.5 truncate font-mono text-xs text-muted-foreground">
 									{row.detected.exePath}
 								</p>

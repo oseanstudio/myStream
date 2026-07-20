@@ -295,11 +295,16 @@ export const statusFor = (scenario: Scenario): EngineStatus => {
 	const report = reportFor(scenario, configFor(scenario));
 	switch (scenario) {
 		case "firstRun":
+			// Explicit nulls, exactly as the server sends them — a fixture that omitted
+			// these would no longer resemble the real wire shape.
 			return {
 				rootsConfigured: 0,
 				os: "linux",
 				artProvider: null,
 				syncing: false,
+				lastSync: null,
+				lastReport: null,
+				detectedAt: null,
 				paths: PATHS,
 			};
 		case "syncing":

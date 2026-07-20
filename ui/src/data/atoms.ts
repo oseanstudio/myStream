@@ -120,7 +120,7 @@ export const statusEventsAtom: Atom.Atom<ReadonlyArray<StatusEvent>> =
 					if (!prev.syncing && frame.syncing) push("Sync started");
 					if (prev.syncing && !frame.syncing) {
 						const report = frame.lastReport;
-						if (report === undefined) {
+						if (report === null) {
 							push("Sync finished");
 						} else {
 							push(
@@ -136,7 +136,7 @@ export const statusEventsAtom: Atom.Atom<ReadonlyArray<StatusEvent>> =
 						}
 					}
 					if (
-						frame.detectedAt !== undefined &&
+						frame.detectedAt !== null &&
 						frame.detectedAt !== prev.detectedAt
 					) {
 						push("Emulator detection finished");

@@ -1,6 +1,22 @@
 // Domain DTOs shared by the plugin server and the UI — Schemas are the source of truth,
 // the derived types keep the original domain names so the pure core reads unchanged.
+//
+// TRAP, measured (see plugin/test/wire.test.ts, which pins it): the HttpApi RESPONSE path
+// serialises a present-but-`undefined` key as `null`, where the plain Schema encoder omits
+// it. So a `Schema.optional(X)` field the server assembles as `{ k: undefined }` goes out
+// as `"k":null` — which `X | undefined` then REFUSES when the client decodes it. It fails
+// silently in the SSE feed (`sseAtom` drops schema-invalid frames, so the page just stops
+// updating) and loudly in the typed AtomHttpApi client.
+//
+// The rule here: **nothing on this wire is `undefined`.** Server-assembled fields are
+// `Schema.NullOr` with an explicit null; fields that also round-trip through cache.json use
+// `Schema.optional(Schema.NullOr(...))` so an older cache (absent keys) still decodes while
+// the wire's null is accepted too.
 import { Schema } from "effect";
+
+/** Absent | undefined | null on the way in, `null` on the way out — see the trap above. */
+const nullish = <S extends Schema.Top>(schema: S) =>
+	Schema.optional(Schema.NullOr(schema));
 
 /** Host OS as the launch/quoting domain sees it (macOS hosts use the linux lane). */
 export const Os = Schema.Literals(["linux", "windows"]);
@@ -51,13 +67,16 @@ export const DetectedEmulator = Schema.Struct({
 	name: Schema.String,
 	template: Schema.String,
 	supportsArchives: Schema.Boolean,
-	contested: Schema.optional(Schema.Boolean),
+	// `nullish`, not plain NullOr: these also live in cache.json, and a cache written by
+	// 0.3.1 has the keys ABSENT — requiring them would fail the whole cache decode and
+	// silently discard every art verdict on upgrade.
+	contested: nullish(Schema.Boolean),
 	exeToken: Schema.String,
-	exePath: Schema.optional(Schema.String),
-	appId: Schema.optional(Schema.String),
+	exePath: nullish(Schema.String),
+	appId: nullish(Schema.String),
 	via: Schema.Literals(["path", "file", "flatpak"]),
-	coresDir: Schema.optional(Schema.String),
-	cores: Schema.optional(Schema.Array(Schema.String)),
+	coresDir: nullish(Schema.String),
+	cores: nullish(Schema.Array(Schema.String)),
 });
 export type DetectedEmulator = typeof DetectedEmulator.Type;
 
@@ -97,9 +116,11 @@ export const EngineStatus = Schema.Struct({
 	os: Os,
 	artProvider: Schema.NullOr(Schema.String),
 	syncing: Schema.Boolean,
-	lastSync: Schema.optional(LastSync),
-	lastReport: Schema.optional(SyncReport),
-	detectedAt: Schema.optional(Schema.Number),
+	// Assembled fresh by the engine on every read and never persisted, so these can be
+	// strict: an explicit null on the wire, never an absent or undefined key.
+	lastSync: Schema.NullOr(LastSync),
+	lastReport: Schema.NullOr(SyncReport),
+	detectedAt: Schema.NullOr(Schema.Number),
 	paths: Schema.Struct({
 		dir: Schema.String,
 		config: Schema.String,

@@ -72,7 +72,7 @@ const FirstRun = ({ navigate }: PageProps) => (
 );
 
 const lastSyncHint = (status: EngineStatus): string => {
-	if (status.lastSync === undefined) return "never synced";
+	if (status.lastSync === null) return "never synced";
 	const minutes = Math.max(
 		0,
 		Math.round((Date.now() - status.lastSync.at) / 60_000),
@@ -117,7 +117,7 @@ const SyncButton = ({ status }: { status: EngineStatus }) => {
 
 const Warnings = ({ status }: { status: EngineStatus }) => {
 	const report = status.lastReport;
-	if (report === undefined) return null;
+	if (report === null) return null;
 	const count = report.warnings.length + (report.overWarn ? 1 : 0);
 	if (count === 0) return null;
 	return (

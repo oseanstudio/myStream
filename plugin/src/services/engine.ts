@@ -212,9 +212,10 @@ function make(): Effect.Effect<
 				os,
 				artProvider: selectArtProvider(config)?.id ?? null,
 				syncing: engineStatus.syncing,
-				lastSync: engineStatus.lastSync,
-				lastReport: engineStatus.lastReport,
-				detectedAt: c.detect?.at,
+				// Explicit nulls, never undefined — see the trap note in contract/domain.ts.
+				lastSync: engineStatus.lastSync ?? null,
+				lastReport: engineStatus.lastReport ?? null,
+				detectedAt: c.detect?.at ?? null,
 				paths: {
 					dir: nodePath.dirname(cfg.path),
 					config: cfg.path,
@@ -228,7 +229,14 @@ function make(): Effect.Effect<
 			preview: computeWith(false),
 			detect,
 			status,
-			statusChanges: engine.changes.pipe(Stream.mapEffect(() => status)),
+			// A fresh subscriber gets the CURRENT status immediately, then one frame per
+			// engine transition — so the console's live view is right the moment it
+			// connects, rather than stale until the next sync. Each frame is a full
+			// snapshot, so the sliver between the two stages costs nothing.
+			statusChanges: Stream.concat(
+				Stream.fromEffect(status),
+				engine.changes.pipe(Stream.mapEffect(() => status)),
+			),
 		} satisfies RomSyncService;
 	});
 }
