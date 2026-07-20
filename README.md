@@ -1,15 +1,21 @@
 # @unom/app-ui
 
 Composite, app-level UI blocks shared across the unom/punktfunk apps (the
-marketing site and the docs site). One layer up from
+marketing site, the docs site, plugin UIs). One layer up from
 [`@unom/ui`](https://git.unom.io/unom/-/packages), which is primitives only —
 this package hosts larger blocks/sections that more than one app renders, so
 they stay in sync instead of being hand-mirrored per repo.
 
 Components are themed entirely through `@unom/style`'s semantic tokens
-(`neutral-accent`, `main`, …). Each consumer maps those tokens to its own
-surfaces (the marketing site's blue theme, the docs' Fumadocs violet/dark
-chrome), so the markup is identical while each site keeps its palette.
+(`neutral-accent`, `main`, `brand`, …). Each consumer maps those tokens to
+its own surfaces (the marketing site's blue theme, the docs' Fumadocs
+violet/dark chrome, the console's translucent dark chrome), so the markup is
+identical while each site keeps its palette.
+
+The 0.2.0 blocks are the plugin-composite layer: the console design language
+(entry stagger, quint ease-out, brand hover-wash, translucent chrome) packaged
+for plugin UIs. They compose `@unom/ui` ≥ 0.9.1 primitives, are generic (zero
+punktfunk imports) and weightless — no sound or material providers required.
 
 ## Subpath exports
 
@@ -17,6 +23,22 @@ chrome), so the markup is identical while each site keeps its palette.
   socials, tagline). Presentational; data fetching stays in each app's route
   loader. Pass `resolveHref` to rebase root-relative links onto another origin
   (the docs do this so footer links target the marketing site).
+- `@unom/app-ui/plugin-shell` — `<PluginShell>`: the in-iframe app frame for
+  plugin UIs — staggered pill tab strip, Section-wrapped content column,
+  optional standalone header + toaster.
+- `@unom/app-ui/settings` — `<SettingsGroup>` + `<SettingsRow>`: a titled card
+  of divided label/control rows with a footer slot.
+- `@unom/app-ui/stat-card` — `<StatCard>`: one metric on translucent chrome;
+  numeric values roll through `AnimateNumber`, tones tint icon + value.
+- `@unom/app-ui/confirm-dialog` — `<ConfirmDialog>`: confirm/cancel over
+  `@unom/ui`'s dialog; an async `onConfirm` drives a pending state and the
+  dialog closes on resolve, stays open on reject.
+- `@unom/app-ui/path-list-editor` — `<PathListEditor<T>>`: generic editable
+  path row list (lens-style `get`/`set`, per-row extras slot, animated
+  add/remove).
+- `@unom/app-ui/event-feed` — `<EventFeed>`: live mono log column with
+  `HH:MM:SS` stamps and level dots; sticks to the bottom unless the user
+  scrolled up.
 
 ```tsx
 import { FooterView } from "@unom/app-ui/footer";
@@ -35,6 +57,8 @@ import { FooterView } from "@unom/app-ui/footer";
 bun install
 bun run build      # tsdown → dist/ (esm + d.ts)
 bun run typecheck
+bun run check      # biome
+bun run storybook  # dev catalog on port 6012 (@unom/ui uses 6011)
 ```
 
 `dist/` is published (not committed). Releases go to the private Gitea npm

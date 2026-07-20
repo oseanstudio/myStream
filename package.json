@@ -1,6 +1,6 @@
 {
 	"name": "@unom/app-ui",
-	"version": "0.1.1",
+	"version": "0.2.0",
 	"license": "MIT",
 	"type": "module",
 	"description": "Composite, app-level UI blocks shared across unom/punktfunk apps (marketing site + docs). One layer up from @unom/ui, which is primitives only.",
@@ -8,28 +8,73 @@
 		"dist"
 	],
 	"exports": {
+		"./confirm-dialog": {
+			"types": "./dist/confirm-dialog/index.d.mts",
+			"default": "./dist/confirm-dialog/index.mjs"
+		},
+		"./event-feed": {
+			"types": "./dist/event-feed/index.d.mts",
+			"default": "./dist/event-feed/index.mjs"
+		},
 		"./footer": {
 			"types": "./dist/footer/index.d.mts",
 			"default": "./dist/footer/index.mjs"
+		},
+		"./path-list-editor": {
+			"types": "./dist/path-list-editor/index.d.mts",
+			"default": "./dist/path-list-editor/index.mjs"
+		},
+		"./plugin-shell": {
+			"types": "./dist/plugin-shell/index.d.mts",
+			"default": "./dist/plugin-shell/index.mjs"
+		},
+		"./settings": {
+			"types": "./dist/settings/index.d.mts",
+			"default": "./dist/settings/index.mjs"
+		},
+		"./stat-card": {
+			"types": "./dist/stat-card/index.d.mts",
+			"default": "./dist/stat-card/index.mjs"
 		},
 		"./package.json": "./package.json"
 	},
 	"scripts": {
 		"build": "tsdown",
-		"typecheck": "tsc --noEmit"
+		"dev": "tsdown --watch",
+		"typecheck": "tsc --noEmit",
+		"check": "biome check .",
+		"storybook": "storybook dev -p 6012",
+		"build-storybook": "storybook build"
 	},
 	"dependencies": {
 		"@icons-pack/react-simple-icons": "^13.13.0"
 	},
 	"peerDependencies": {
 		"@unom/style": "^0.4.4",
+		"@unom/ui": "^0.9.1",
+		"class-variance-authority": "^0.7.1",
+		"lucide-react": "^1.17.0",
+		"motion": "^12.40.0",
 		"react": "^19.0.0"
 	},
 	"devDependencies": {
 		"@biomejs/biome": "2.4.15",
+		"@storybook/react-vite": "^10.4.2",
+		"@tailwindcss/vite": "^4.3.0",
 		"@types/react": "^19.2.15",
+		"@unom/style": "^0.4.4",
+		"@unom/ui": "^0.9.1",
+		"@vitejs/plugin-react": "^6.0.2",
+		"class-variance-authority": "^0.7.1",
+		"lucide-react": "^1.17.0",
+		"motion": "^12.40.0",
 		"react": "^19.2.6",
+		"react-dom": "^19.2.6",
+		"storybook": "^10.4.2",
+		"tailwindcss": "^4.3.0",
 		"tsdown": "^0.22.3",
-		"typescript": "^6.0.3"
+		"tw-animate-css": "^1.4.0",
+		"typescript": "^6.0.3",
+		"vite": "^8.0.16"
 	}
 }

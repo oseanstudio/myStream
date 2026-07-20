@@ -1,0 +1,17 @@
+/*
+ * Storybook-only stylesheet. @unom/ui deliberately does not export its
+ * isolated-environment theme as a package subpath (consumers ship their own
+ * globals.css with their palette), so we import the built copy straight out
+ * of node_modules — the same "reach the css file directly" pattern
+ * @unom/ui's own .storybook/preview.tsx uses on its source css.
+ *
+ * theme.css's own `@source` glob does NOT survive the import — Tailwind
+ * resolves it against this (entry) stylesheet, where it lands outside
+ * node_modules and gets pruned — so @unom/ui's dist is whitelisted
+ * explicitly below. Without it, classes only used inside @unom/ui's
+ * components (sr-only, h-input-height, the badge dot …) are never emitted.
+ */
+@import "../node_modules/@unom/ui/dist/theme.css";
+
+@source "../src/**/*.{ts,tsx}";
+@source "../node_modules/@unom/ui/dist";
