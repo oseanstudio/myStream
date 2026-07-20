@@ -1,0 +1,27 @@
+/* The plugin UI's single stylesheet entry. The kit theme.css carries the console's
+ * violet identity (shadcn + @unom token vocabularies, Penner easings, `.dark` palette)
+ * so the embedded iframe is indistinguishable from the console around it. Do NOT import
+ * @unom/ui/styles/theme.css — that is the library's own neutral palette. */
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "@punktfunk/plugin-kit/theme.css";
+@import "@fontsource-variable/geist";
+
+@custom-variant dark (&:is(.dark *));
+
+/* Scan the design system's built output so its class names survive Tailwind's purge.
+ * Bare directory globs on purpose — rebased file globs proved flaky. */
+@source "../node_modules/@unom/ui/dist";
+@source "../node_modules/@unom/app-ui/dist";
+
+body {
+	@apply bg-background font-sans text-foreground antialiased;
+}
+
+/* @unom/ui uses `text-secondary` as muted TEXT (EmptyState captions, badge text);
+ * the console palette maps --secondary to a dark SURFACE, which renders that text
+ * unreadable on dark. Re-point the text utility at the muted foreground until the
+ * console/theme unification resolves the vocabulary collision upstream. */
+.text-secondary {
+	color: var(--muted-foreground);
+}

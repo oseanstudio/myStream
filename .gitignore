@@ -2,5 +2,7 @@ node_modules
 dist
 ui/dist
 ui/node_modules
+ui/storybook-static
+ui/screenshots
 *.log
 .DS_Store
