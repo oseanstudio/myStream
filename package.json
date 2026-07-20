@@ -8,9 +8,33 @@
 		"dist"
 	],
 	"exports": {
+		"./confirm-dialog": {
+			"types": "./dist/confirm-dialog/index.d.mts",
+			"default": "./dist/confirm-dialog/index.mjs"
+		},
+		"./event-feed": {
+			"types": "./dist/event-feed/index.d.mts",
+			"default": "./dist/event-feed/index.mjs"
+		},
 		"./footer": {
 			"types": "./dist/footer/index.d.mts",
 			"default": "./dist/footer/index.mjs"
+		},
+		"./path-list-editor": {
+			"types": "./dist/path-list-editor/index.d.mts",
+			"default": "./dist/path-list-editor/index.mjs"
+		},
+		"./plugin-shell": {
+			"types": "./dist/plugin-shell/index.d.mts",
+			"default": "./dist/plugin-shell/index.mjs"
+		},
+		"./settings": {
+			"types": "./dist/settings/index.d.mts",
+			"default": "./dist/settings/index.mjs"
+		},
+		"./stat-card": {
+			"types": "./dist/stat-card/index.d.mts",
+			"default": "./dist/stat-card/index.mjs"
 		},
 		"./package.json": "./package.json"
 	},
@@ -27,6 +51,10 @@
 	},
 	"peerDependencies": {
 		"@unom/style": "^0.4.4",
+		"@unom/ui": "^0.9.1",
+		"class-variance-authority": "^0.7.1",
+		"lucide-react": "^1.17.0",
+		"motion": "^12.40.0",
 		"react": "^19.0.0"
 	},
 	"devDependencies": {
