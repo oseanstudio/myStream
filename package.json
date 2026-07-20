@@ -2,7 +2,11 @@
 	"name": "rom-manager-workspace",
 	"private": true,
 	"type": "module",
-	"workspaces": ["contract", "plugin", "ui"],
+	"workspaces": [
+		"contract",
+		"plugin",
+		"ui"
+	],
 	"scripts": {
 		"typecheck": "cd contract && bun run typecheck && cd ../plugin && bun run typecheck && cd ../ui && bun run typecheck",
 		"test": "cd plugin && bun test",
