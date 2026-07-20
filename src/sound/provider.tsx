@@ -8,9 +8,14 @@ import {
 	useRef,
 	useState,
 } from "react";
-import { defaultSoundTheme } from "./defaults";
 import { mergeTheme } from "./merge";
-import { getUrlHowl, playDef, stopAll as stopAllPlayers, stopDef } from "./player";
+import {
+	getUrlHowl,
+	playDef,
+	stopAll as stopAllPlayers,
+	stopDef,
+} from "./player";
+import { silentSoundTheme } from "./silent";
 import type {
 	AnySoundKey,
 	CoreSoundKey,
@@ -22,7 +27,10 @@ import type {
 	SoundTheme,
 } from "./types";
 
-const SoundContext = createContext<SoundTheme>(defaultSoundTheme);
+// Silent by default: the default theme (and its audio assets) must only ever
+// be pulled in through the `@unom/ui/sound/default-theme` subpath, never by
+// merely importing a sound-aware component.
+const SoundContext = createContext<SoundTheme>(silentSoundTheme);
 const ControllerContext = createContext<SoundController | null>(null);
 
 type PersistedSettings = { volume?: number; muted?: boolean };
@@ -50,7 +58,22 @@ function writePersisted(key: string, value: PersistedSettings) {
 }
 
 export type SoundProviderProps = {
-	theme: PartialSoundTheme;
+	theme?: PartialSoundTheme;
+	/**
+	 * Lazily loaded theme, resolved once after mount and merged OVER `theme`.
+	 * Lets apps defer even the theme's JS (and its audio asset references):
+	 *
+	 * ```tsx
+	 * <SoundProvider
+	 *   loadTheme={() =>
+	 *     import("@unom/ui/sound/default-theme").then((m) => m.defaultSoundTheme)
+	 *   }
+	 * >
+	 * ```
+	 *
+	 * Read once on mount, so an inline arrow function is fine.
+	 */
+	loadTheme?: () => Promise<PartialSoundTheme>;
 	/** When set, volume/mute persist to localStorage under this key. */
 	persistKey?: string;
 	children: ReactNode;
@@ -58,6 +81,7 @@ export type SoundProviderProps = {
 
 export function SoundProvider({
 	theme,
+	loadTheme,
 	persistKey,
 	children,
 }: SoundProviderProps) {
@@ -72,6 +96,30 @@ export function SoundProvider({
 		Pick<PartialSoundTheme, "volume" | "muted">
 	>({});
 	const [hydrated, setHydrated] = useState(false);
+	const [loadedTheme, setLoadedTheme] = useState<PartialSoundTheme | null>(
+		null,
+	);
+
+	// `loadTheme` is intentionally read once on mount (via ref) so consumers can
+	// pass an inline arrow without re-triggering the load on every render.
+	const loadThemeRef = useRef(loadTheme);
+	loadThemeRef.current = loadTheme;
+
+	useEffect(() => {
+		const load = loadThemeRef.current;
+		if (!load) return;
+		let cancelled = false;
+		load()
+			.then((t) => {
+				if (!cancelled) setLoadedTheme(t);
+			})
+			.catch(() => {
+				// Failed/aborted chunk load — stay silent rather than crash.
+			});
+		return () => {
+			cancelled = true;
+		};
+	}, []);
 
 	useEffect(() => {
 		if (persistKey) {
@@ -90,10 +138,12 @@ export function SoundProvider({
 		});
 	}, [persistKey, hydrated, overrides.volume, overrides.muted]);
 
-	const merged = useMemo(
-		() => mergeTheme(parent, { ...theme, ...overrides }),
-		[parent, theme, overrides],
-	);
+	const merged = useMemo(() => {
+		// parent ← theme ← loadTheme() result ← persisted volume/mute overrides
+		let next = mergeTheme(parent, theme ?? {});
+		if (loadedTheme) next = mergeTheme(next, loadedTheme);
+		return mergeTheme(next, overrides);
+	}, [parent, theme, loadedTheme, overrides]);
 
 	// Stable themeRef so controller callbacks never need to re-create.
 	const themeRef = useRef(merged);
@@ -102,7 +152,8 @@ export function SoundProvider({
 	const controller = useMemo<SoundController>(() => {
 		const resolve = (key: string): SoundDef | null => {
 			const t = themeRef.current;
-			if (key in t.tokens) return t.tokens[key as CoreSoundKey];
+			// Sparse tokens: a missing key falls through to `custom`, then silence.
+			if (key in t.tokens) return t.tokens[key as CoreSoundKey] ?? null;
 			return t.custom[key] ?? null;
 		};
 		return {

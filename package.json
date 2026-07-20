@@ -68,6 +68,7 @@
 		"./lib/utils": "./dist/lib/utils.js",
 		"./preload-reload": "./dist/preload-reload.js",
 		"./sound": "./dist/sound/index.js",
+		"./sound/default-theme": "./dist/sound/default-theme.js",
 		"./richtext": "./dist/richtext/index.js",
 		"./richtext/converters": "./dist/richtext/converters/index.js",
 		"./richtext/converters/headings": "./dist/richtext/converters/headings.js",

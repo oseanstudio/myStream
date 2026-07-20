@@ -33,11 +33,13 @@ export type CoreSoundKey =
 	| "vote";
 
 /** Games augment this via `declare module "@unom/ui/sound"` to register custom token names. */
+// biome-ignore lint/suspicious/noEmptyInterface: must stay an interface — consumers extend it via declaration merging.
 export interface SoundCustomTokens {}
 export type CustomSoundKey = Extract<keyof SoundCustomTokens, string>;
 
 export type SoundTheme = {
-	tokens: Record<CoreSoundKey, SoundDef | null>;
+	/** Sparse: missing keys are simply silent. `null` explicitly silences a token. */
+	tokens: Partial<Record<CoreSoundKey, SoundDef | null>>;
 	volume: number;
 	muted: boolean;
 	custom: Record<string, SoundDef | null>;

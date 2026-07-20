@@ -1,4 +1,6 @@
-export { defaultSoundTheme } from "./defaults";
+// NOTE: `defaultSoundTheme` is deliberately NOT re-exported here — it is the
+// only module referencing the (multi-MB) audio assets and must stay behind the
+// `@unom/ui/sound/default-theme` subpath so component imports stay asset-free.
 export { mergeTheme } from "./merge";
 export {
 	SoundProvider,
@@ -8,6 +10,7 @@ export {
 	useSoundSettings,
 	useSoundTheme,
 } from "./provider";
+export { silentSoundTheme } from "./silent";
 export {
 	type AnySoundKey,
 	type CoreSoundKey,
