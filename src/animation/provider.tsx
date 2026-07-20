@@ -1,10 +1,5 @@
 "use client";
-import {
-	createContext,
-	type ReactNode,
-	useContext,
-	useMemo,
-} from "react";
+import { createContext, type ReactNode, useContext, useMemo } from "react";
 import { defaultAnimationTheme } from "./defaults";
 import { mergeTheme } from "./merge";
 import type { AnimationTheme, PartialAnimationTheme } from "./types";
@@ -16,10 +11,7 @@ export type AnimationProviderProps = {
 	children: ReactNode;
 };
 
-export function AnimationProvider({
-	theme,
-	children,
-}: AnimationProviderProps) {
+export function AnimationProvider({ theme, children }: AnimationProviderProps) {
 	const parent = useContext(AnimationContext);
 	const merged = useMemo(() => mergeTheme(parent, theme), [parent, theme]);
 	return (

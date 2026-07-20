@@ -24,9 +24,7 @@ export function getHowl(def: SoundDef): Promise<HowlType> {
 		({ Howl }) =>
 			new Howl({
 				src: typeof def.src === "string" ? [def.src] : def.src,
-				sprite: def.spriteMap as
-					| Record<string, [number, number]>
-					| undefined,
+				sprite: def.spriteMap as Record<string, [number, number]> | undefined,
 				preload: true,
 				pool: def.pool ?? 1,
 			}),

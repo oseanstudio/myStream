@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { Button } from "./button";
-import { toast, Toaster } from "./toast";
+import { Toaster, toast } from "./toast";
 
 const meta: Meta<typeof Toaster> = {
 	title: "toast/Toast",
@@ -87,8 +87,7 @@ export const Promise: Story = {
 						),
 						{
 							loading: "Uploading...",
-							success: (data) =>
-								`${(data as { name: string }).name} uploaded`,
+							success: (data) => `${(data as { name: string }).name} uploaded`,
 							error: "Upload failed",
 						},
 					)

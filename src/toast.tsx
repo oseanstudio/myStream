@@ -71,14 +71,17 @@ function invoke(method: string | null, args: unknown[]): void {
 	if (!p) return;
 	void p.then((m) => {
 		const target =
-			method === null ? m.toast : (m.toast as unknown as Record<string, unknown>)[method];
+			method === null
+				? m.toast
+				: (m.toast as unknown as Record<string, unknown>)[method];
 		if (typeof target === "function") {
 			(target as (...a: unknown[]) => unknown)(...args);
 		}
 	});
 }
 
-const toastImpl = ((...args: unknown[]) => invoke(null, args)) as unknown as ToastFn;
+const toastImpl = ((...args: unknown[]) =>
+	invoke(null, args)) as unknown as ToastFn;
 for (const method of [
 	"success",
 	"error",
@@ -90,8 +93,9 @@ for (const method of [
 	"custom",
 	"promise",
 ] as const) {
-	(toastImpl as unknown as Record<string, unknown>)[method] = (...args: unknown[]) =>
-		invoke(method, args);
+	(toastImpl as unknown as Record<string, unknown>)[method] = (
+		...args: unknown[]
+	) => invoke(method, args);
 }
 
 const toast = toastImpl;

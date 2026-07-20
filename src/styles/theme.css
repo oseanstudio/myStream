@@ -28,8 +28,9 @@
 	--font-display: "Inter", ui-sans-serif, system-ui, sans-serif;
 	--font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
 	--font-serif: ui-serif, Georgia, Cambria, "Times New Roman", Times, serif;
-	--font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
-		"Courier New", monospace;
+	--font-mono:
+		ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Courier New",
+		monospace;
 
 	--radius: 0.625rem;
 	/* Floor for the nested-card border radius — see card.tsx. Each

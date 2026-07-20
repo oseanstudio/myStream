@@ -284,8 +284,7 @@ export const AnimateNumber: FC<AnimateNumberProps> = ({
 	// Compare to previous render's value to derive scroll direction. Updated
 	// in an effect so Strict Mode's double-render doesn't desync the ref.
 	const prevValueRef = useRef(children);
-	const direction: Direction =
-		children >= prevValueRef.current ? "up" : "down";
+	const direction: Direction = children >= prevValueRef.current ? "up" : "down";
 	useEffect(() => {
 		prevValueRef.current = children;
 	}, [children]);

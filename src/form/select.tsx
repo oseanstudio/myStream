@@ -56,7 +56,10 @@ function SelectTrigger({
 			data-material={mat.enabled ? "neutral" : undefined}
 			style={
 				mat.enabled
-					? ({ "--mat-base": "var(--neutral)", ...style } as React.CSSProperties)
+					? ({
+							"--mat-base": "var(--neutral)",
+							...style,
+						} as React.CSSProperties)
 					: style
 			}
 			className={cn(
@@ -96,7 +99,10 @@ function SelectContent({
 				data-material={mat.enabled ? "neutral" : undefined}
 				style={
 					mat.enabled
-						? ({ "--mat-base": "var(--neutral)", ...style } as React.CSSProperties)
+						? ({
+								"--mat-base": "var(--neutral)",
+								...style,
+							} as React.CSSProperties)
 						: style
 				}
 				className={cn(

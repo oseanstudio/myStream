@@ -2,8 +2,8 @@
 
 import { motion } from "motion/react";
 import { Checkbox as CheckboxPrimitive } from "radix-ui";
-import { forwardRef } from "react";
 import type * as React from "react";
+import { forwardRef } from "react";
 import { useAnimation } from "@/animation/provider";
 import { useControllableState } from "@/hooks/useControllableState";
 import { cn } from "@/lib/utils";

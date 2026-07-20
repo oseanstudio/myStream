@@ -11,11 +11,7 @@ export function useResponsiveHover<T extends HTMLElement = HTMLElement>(
 	useLayoutEffect(() => {
 		const node = ref.current;
 		if (!config || !node || typeof ResizeObserver === "undefined") return;
-		const {
-			minScale = 1.01,
-			maxScale = 1.05,
-			referenceWidth = 80,
-		} = config;
+		const { minScale = 1.01, maxScale = 1.05, referenceWidth = 80 } = config;
 		const maxDelta = maxScale - 1;
 		const minDelta = minScale - 1;
 

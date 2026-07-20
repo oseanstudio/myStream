@@ -2,10 +2,7 @@ import { defineConfig } from "tsdown";
 
 export default defineConfig({
 	fixedExtension: false,
-	entry: [
-		"./src/**/*.(ts|tsx)",
-		"!./src/**/*.stories.(ts|tsx)",
-	],
+	entry: ["./src/**/*.(ts|tsx)", "!./src/**/*.stories.(ts|tsx)"],
 	format: "esm",
 	copy: [
 		{
