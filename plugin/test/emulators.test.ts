@@ -3,8 +3,8 @@ import {
 	type DetectEnv,
 	detectEmulator,
 	emulatorById,
-} from "../src/emulators.js";
-import type { Os } from "../src/quote.js";
+} from "../src/domain/emulators.js";
+import type { Os } from "../src/domain/quote.js";
 
 const env = (o: {
 	os?: Os;

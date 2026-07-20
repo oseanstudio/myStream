@@ -1,6 +1,5 @@
-# Resolve the `@punktfunk` scope from the Gitea npm registry (like `@punktfunk/host` itself).
-# During local development the SDK is consumed via `bun link @punktfunk/host` (the `link:` in
-# package.json) so this only matters once the plugin is installed from the registry — but it's
-# committed so `bun add punktfunk-plugin-rom-manager` resolves the dependency out of the box.
+# Resolve the @punktfunk and @unom scopes from the Gitea npm registry for the whole
+# workspace (plugin deps + UI design system).
 [install.scopes]
 "@punktfunk" = "https://git.unom.io/api/packages/unom/npm/"
+"@unom" = "https://git.unom.io/api/packages/unom/npm/"

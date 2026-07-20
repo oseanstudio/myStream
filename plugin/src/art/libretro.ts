@@ -3,9 +3,9 @@
 // files are named after the No-Intro name with a documented character-substitution set; we walk a
 // fallback ladder (exact → region-swap → bare title) and verify each candidate with one probe.
 
-import type { ParsedTitle } from "../engine/titles.js";
-import type { Platform } from "../platforms.js";
-import type { Artwork } from "../wire.js";
+import type { ParsedTitle } from "../domain/titles.js";
+import type { Platform } from "../domain/platforms.js";
+import type { Artwork } from "@punktfunk/plugin-kit/wire";
 import type { ArtProvider } from "./provider.js";
 
 const BASE = "https://thumbnails.libretro.com";

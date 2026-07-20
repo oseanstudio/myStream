@@ -122,7 +122,7 @@ export const dedupeKey = (parsed: ParsedTitle): string =>
  */
 export const pickBestRelease = <T extends { parsed: ParsedTitle }>(
 	candidates: T[],
-	regionPriority: string[],
+	regionPriority: ReadonlyArray<string>,
 ): T => {
 	const rank = (c: T): number => {
 		const idx = c.parsed.regions

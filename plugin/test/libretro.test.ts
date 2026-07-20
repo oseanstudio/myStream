@@ -5,8 +5,8 @@ import {
 	LibretroProvider,
 	sanitizeName,
 } from "../src/art/libretro.js";
-import { parseTitle } from "../src/engine/titles.js";
-import { platformById } from "../src/platforms.js";
+import { parseTitle } from "../src/domain/titles.js";
+import { platformById } from "../src/domain/platforms.js";
 
 const snes = platformById("snes")!;
 const nswitch = platformById("switch")!;

@@ -4,8 +4,8 @@ import {
 	makeExcluder,
 	type ScanFs,
 	scanRoot,
-} from "../src/engine/scanner.js";
-import { platformById } from "../src/platforms.js";
+} from "../src/domain/scanner.js";
+import { platformById } from "../src/domain/platforms.js";
 
 /** A synthetic filesystem from a flat `{ absPath: contents }` map (dirs inferred). */
 const synthFs = (files: Record<string, string>): ScanFs => {

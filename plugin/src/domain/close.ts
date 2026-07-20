@@ -5,9 +5,9 @@
 // stretch item.
 
 import * as nodePath from "node:path";
-import type { DetectedEmulator } from "../emulators.js";
-import { type Os, quoteFor } from "../quote.js";
-import type { PrepCmd } from "../wire.js";
+import type { DetectedEmulator } from "./emulators.js";
+import { type Os, quoteFor } from "./quote.js";
+import type { PrepStep } from "@punktfunk/plugin-kit/wire";
 
 /** A command that always exits 0, for `prep.do`. */
 const noop = (os: Os): string => (os === "windows" ? "cd ." : "true");
@@ -20,7 +20,7 @@ const noop = (os: Os): string => (os === "windows" ? "cd ." : "true");
 export const killPrep = (
 	det: DetectedEmulator | undefined,
 	os: Os,
-): PrepCmd | null => {
+): PrepStep | null => {
 	if (!det) return null;
 	if (det.via === "flatpak" && det.appId) {
 		return { do: noop(os), undo: `flatpak kill ${det.appId}` };

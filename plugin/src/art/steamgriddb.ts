@@ -8,10 +8,10 @@
 // the rest of the run instead of hammering the API.
 
 import { createHash } from "node:crypto";
-import type { ParsedTitle } from "../engine/titles.js";
-import { log } from "../log.js";
-import type { Platform } from "../platforms.js";
-import type { Artwork } from "../wire.js";
+import type { ParsedTitle } from "../domain/titles.js";
+
+import type { Platform } from "../domain/platforms.js";
+import type { Artwork } from "@punktfunk/plugin-kit/wire";
 import type { ArtProvider } from "./provider.js";
 
 const BASE = "https://www.steamgriddb.com/api/v2";
@@ -37,6 +37,7 @@ export class SteamGridDbProvider implements ArtProvider {
 	constructor(
 		private readonly apiKey: string,
 		private readonly fetchImpl: SgdbFetch = fetch,
+		private readonly log: (line: string) => void = () => {},
 	) {
 		// The key fingerprint scopes cached verdicts to this key: change the key → re-resolve, without
 		// ever storing the key itself in the cache file.
@@ -52,7 +53,7 @@ export class SteamGridDbProvider implements ArtProvider {
 		});
 		if (res.status === 401 || res.status === 403) {
 			this.authFailed = true;
-			log(
+			this.log(
 				"art: SteamGridDB rejected the API key (401/403) — check art.steamGridDbKey",
 			);
 			return null;
@@ -98,7 +99,13 @@ export class SteamGridDbProvider implements ArtProvider {
 			this.getSafe(`/logos/game/${game.id}`) as Promise<SgdbImage[]>,
 		]);
 
-		const art: Artwork = {};
+		// Built mutable, returned as the (readonly) wire type.
+		const art: {
+			portrait?: string;
+			hero?: string;
+			logo?: string;
+			header?: string;
+		} = {};
 		const portrait = pickGrid(grids, (i) => i.height > i.width, [
 			[600, 900],
 			[660, 930],

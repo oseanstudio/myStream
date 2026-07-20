@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { resolveConfig } from "../src/config.js";
-import type { DetectedEmulator } from "../src/emulators.js";
-import { computeDesired } from "../src/engine/reconcile.js";
-import type { RomCandidate } from "../src/engine/scanner.js";
-import type { ArtVerdict } from "../src/state.js";
+import { resolveConfig } from "@rom-manager/contract";
+import type { DetectedEmulator } from "../src/domain/emulators.js";
+import { computeDesired } from "../src/domain/reconcile.js";
+import type { RomCandidate } from "../src/domain/scanner.js";
+import type { ArtVerdict } from "../src/art/provider.js";
 
 const RA: DetectedEmulator = {
 	id: "retroarch",
@@ -29,7 +29,7 @@ const cand = (rel: string, over: Partial<RomCandidate> = {}): RomCandidate => ({
 
 const base = { roots: [{ dir: "/roms/snes", platform: "snes" }] };
 const run = (
-	raw: Parameters<typeof resolveConfig>[0],
+	raw: Record<string, unknown>,
 	scan: RomCandidate[],
 	art: Record<string, ArtVerdict> = {},
 	detected = [RA],

@@ -1,16 +1,16 @@
 // The desired-state compute (design §8) — a **pure function** of `config × scan results × detection ×
-// art cache → ProviderEntryInput[]`, unit-testable with no host and no filesystem. The engine
+// art cache → ProviderEntry[]`, unit-testable with no host and no filesystem. The engine
 // orchestrator (index.ts / cli.ts) does the I/O (scan, detect, art-probe) and hands the results here.
 //
 // `enumerateTitles` is factored out so the orchestrator can learn which titles need art (and warm the
 // cache) BEFORE the final `computeDesired`, without re-implementing the exclude/dedupe rules.
 
-import type { Config, GameOverride } from "../config.js";
-import { type DetectedEmulator, resolveEmulators } from "../emulators.js";
-import { type Platform, resolvePlatforms } from "../platforms.js";
-import type { Os } from "../quote.js";
-import type { ArtVerdict } from "../state.js";
-import type { Artwork, ProviderEntryInput } from "../wire.js";
+import type { Config, GameOverride } from "@rom-manager/contract";
+import { type DetectedEmulator, resolveEmulators } from "./emulators.js";
+import { type Platform, resolvePlatforms } from "./platforms.js";
+import type { Os } from "./quote.js";
+import type { ArtVerdict } from "../art/provider.js";
+import type { Artwork, ProviderEntry } from "@punktfunk/plugin-kit/wire";
 import { killPrep } from "./close.js";
 import { type EffectiveLaunch, resolveLaunch } from "./launch.js";
 import type { RomCandidate } from "./scanner.js";
@@ -56,7 +56,7 @@ export interface SyncReport {
 }
 
 export interface DesiredResult {
-	entries: ProviderEntryInput[];
+	entries: ProviderEntry[];
 	report: SyncReport;
 }
 
@@ -209,7 +209,7 @@ export const computeDesired = (params: {
 	const { survivors, skipped, excluded } = enumerateTitles(config, scan);
 	const warnings: string[] = [];
 
-	const entries: ProviderEntryInput[] = [];
+	const entries: ProviderEntry[] = [];
 	const perPlatform: Record<string, number> = {};
 	for (const p of survivors) {
 		const launch = effectiveLaunch(p.platform, config, p.override);
@@ -232,7 +232,10 @@ export const computeDesired = (params: {
 		}
 		for (const w of resolution.warnings) warnings.push(`${title}: ${w}`);
 
-		const entry: ProviderEntryInput = {
+		// Built mutable, collected as the (readonly) wire type.
+		const entry: {
+			-readonly [K in keyof ProviderEntry]: ProviderEntry[K];
+		} = {
 			external_id: p.externalId,
 			title,
 			launch: { kind: "command", value: resolution.value },

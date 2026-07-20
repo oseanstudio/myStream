@@ -6,28 +6,10 @@
 // scanner's unit of work being a **ROM root** `(directory, platform)`: a `.iso` under a `gamecube`
 // root is a GameCube disc, under a `ps2` root a PS2 disc. Extensions here are lowercase, dot-prefixed.
 
-import type { DefaultLaunch } from "./emulators.js";
+// The Platform TYPE is contract-owned (shared with the UI); this module owns the DATA.
+import type { Platform } from "@rom-manager/contract";
 
-export interface Platform {
-	/** Stable kebab-case id — the first segment of every `external_id` (`snes/Chrono Trigger.sfc`). */
-	id: string;
-	/** Human-readable name (console nav, UI). */
-	name: string;
-	/** Lowercase, dot-prefixed extensions that mark a file as this platform's ROM. */
-	extensions: string[];
-	/**
-	 * The libretro-thumbnails system directory name (design §7) — the box-art source key. `undefined`
-	 * for platforms libretro has no thumbnail set for (Switch, Xbox), which simply get no cover in v1.
-	 */
-	libretroSystem?: string;
-	/** Default emulator + core for this platform (operator-overridable per platform / per game). */
-	defaultLaunch: DefaultLaunch;
-	/**
-	 * Disc-based platform: `.cue`/`.gdi`/`.m3u` folding applies and loose `.bin` track files are
-	 * hidden behind their sheet (design §5, M2). Cartridge platforms leave this false.
-	 */
-	disc?: boolean;
-}
+export type { Platform };
 
 /** The built-in platform set (~25 at launch). Arcade (MAME/FBNeo romset versioning) is deferred (D6). */
 export const PLATFORMS: Platform[] = [
@@ -244,7 +226,7 @@ export const platformById = (id: string): Platform | undefined => BY_ID.get(id);
 
 /** Merge the built-in registry with operator-defined platforms (config `platforms[]` override by id). */
 export const resolvePlatforms = (
-	overrides?: Platform[],
+	overrides?: ReadonlyArray<Platform>,
 ): Map<string, Platform> => {
 	const merged = new Map(BY_ID);
 	for (const p of overrides ?? []) merged.set(p.id, p);

@@ -3,9 +3,9 @@
 // either succeeds (a command string) or is skipped with a reason the UI/CLI surfaces; `warnings`
 // carries non-fatal notes (e.g. the RetroArch core isn't installed yet).
 
-import type { DetectedEmulator, EmulatorDef } from "../emulators.js";
-import type { Platform } from "../platforms.js";
-import { type Os, renderCommand } from "../quote.js";
+import type { DetectedEmulator, EmulatorDef } from "./emulators.js";
+import type { Platform } from "./platforms.js";
+import { type Os, renderCommand } from "./quote.js";
 import type { RomCandidate } from "./scanner.js";
 
 /** The effective emulator choice for a title after layering platform default → override → per-game. */

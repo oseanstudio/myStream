@@ -4,14 +4,23 @@
 // reconcile/warm code is provider-agnostic; the choice is `config.art.provider` (default `auto` =
 // SteamGridDB when an API key is set, else libretro).
 
-import type { Config } from "../config.js";
-import type { ParsedTitle } from "../engine/titles.js";
-import { log } from "../log.js";
-import type { Platform } from "../platforms.js";
-import type { ArtVerdict } from "../state.js";
-import type { Artwork } from "../wire.js";
+import type { Artwork } from "@punktfunk/plugin-kit/wire";
+import type { Config } from "@rom-manager/contract";
+import type { Platform } from "../domain/platforms.js";
+import type { ParsedTitle } from "../domain/titles.js";
 import { LibretroProvider } from "./libretro.js";
 import { SteamGridDbProvider } from "./steamgriddb.js";
+
+export type ArtLog = (line: string) => void;
+const noopLog: ArtLog = () => {};
+
+/** One cached art verdict: the resolved artwork (or `null` = nothing found), tagged with
+ *  the provider and its matcher version so a provider switch or algorithm bump re-resolves. */
+export interface ArtVerdict {
+	art: Artwork | null;
+	provider: string;
+	matcher: number;
+}
 
 export interface ArtProvider {
 	/** Stable id, stored in the cache verdict so a provider switch re-resolves. */
@@ -23,20 +32,25 @@ export interface ArtProvider {
 }
 
 /** Pick the active provider for a config, or `null` when art is disabled / unavailable. */
-export const selectArtProvider = (config: Config): ArtProvider | null => {
+export const selectArtProvider = (
+	config: Config,
+	log: ArtLog = noopLog,
+): ArtProvider | null => {
 	if (!config.art.enabled) return null;
 	const key = config.art.steamGridDbKey?.trim();
 	switch (config.art.provider) {
 		case "libretro":
 			return new LibretroProvider();
 		case "steamgriddb":
-			if (key) return new SteamGridDbProvider(key);
+			if (key) return new SteamGridDbProvider(key, fetch, log);
 			log(
 				"art: provider=steamgriddb but no API key set — no art will be fetched (set art.steamGridDbKey or use provider=auto)",
 			);
 			return null;
 		default: // "auto"
-			return key ? new SteamGridDbProvider(key) : new LibretroProvider();
+			return key
+				? new SteamGridDbProvider(key, fetch, log)
+				: new LibretroProvider();
 	}
 };
 
@@ -76,8 +90,9 @@ export const warmArt = async (
 	provider: ArtProvider,
 	targets: ArtTarget[],
 	cache: { art: Record<string, ArtVerdict> },
-	opts?: { concurrency?: number },
+	opts?: { concurrency?: number; log?: ArtLog },
 ): Promise<number> => {
+	const log = opts?.log ?? noopLog;
 	const stale = targets.filter((t) => {
 		const v = cache.art[t.externalId];
 		return (

@@ -3,7 +3,7 @@ import {
 	dedupeKey,
 	parseTitle,
 	pickBestRelease,
-} from "../src/engine/titles.js";
+} from "../src/domain/titles.js";
 
 describe("parseTitle", () => {
 	test("strips No-Intro tags and keeps region + revision metadata", () => {

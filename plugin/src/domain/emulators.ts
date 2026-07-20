@@ -6,35 +6,17 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+// The DefaultLaunch/EmulatorDef/DetectedEmulator TYPES are contract-owned (shared with
+// the UI); this module owns the DATA and the detection logic (DetectEnv stays an
+// injectable IO seam local to the plugin).
+import type {
+	DefaultLaunch,
+	DetectedEmulator,
+	EmulatorDef,
+} from "@rom-manager/contract";
 import { type Os, quoteFor } from "./quote.js";
 
-/** A platform's default (or a per-platform/per-game override) launcher choice. */
-export interface DefaultLaunch {
-	/** Emulator id (`retroarch`, `dolphin`, …) — a key into {@link EMULATORS} or a `custom-*` template. */
-	emulator: string;
-	/** RetroArch core base name (`snes9x`) — required for `retroarch`, ignored otherwise. */
-	core?: string;
-	/** Operator-typed extra args, appended verbatim (trusted). */
-	extraArgs?: string;
-}
-
-export interface EmulatorDef {
-	id: string;
-	name: string;
-	/**
-	 * How to find the emulator, tried in order. An entry is one of: `"flatpak:<app-id>"`, a path
-	 * (contains a separator, `~`, or an env var like `%APPDATA%`), or a bare PATH command.
-	 */
-	detect: { linux: string[]; windows: string[] };
-	/** RetroArch cores directories to scan for available cores (per-OS), first existing wins. */
-	coresDir?: { linux: string[]; windows: string[] };
-	/** Launch template — `{exe}` (verbatim launcher), `{core}`/`{rom}` (quoted). */
-	template: string;
-	/** Whether the emulator can load `.zip`/`.7z` directly (archive gating, design §5). */
-	supportsArchives: boolean;
-	/** Contested legal status (design Q4): shipped as a built-in def but flagged in the UI. */
-	contested?: boolean;
-}
+export type { DefaultLaunch, DetectedEmulator, EmulatorDef };
 
 export const EMULATORS: EmulatorDef[] = [
 	{
@@ -186,7 +168,7 @@ export const emulatorById = (id: string): EmulatorDef | undefined =>
 
 /** Merge built-in emulators with operator-defined ones (config `emulators[]`, `custom-*` templates). */
 export const resolveEmulators = (
-	overrides?: EmulatorDef[],
+	overrides?: ReadonlyArray<EmulatorDef>,
 ): Map<string, EmulatorDef> => {
 	const merged = new Map(BY_ID);
 	for (const e of overrides ?? []) merged.set(e.id, e);
@@ -210,25 +192,6 @@ export interface DetectEnv {
 	expandPath(p: string): string;
 }
 
-export interface DetectedEmulator {
-	id: string;
-	name: string;
-	template: string;
-	supportsArchives: boolean;
-	contested?: boolean;
-	/** The `{exe}` token, verbatim: a per-OS-quoted absolute path, or `flatpak run <app-id>`. */
-	exeToken: string;
-	/** Raw absolute executable path (path/file detection) — for deriving a kill target ("close on end"). */
-	exePath?: string;
-	/** Flatpak app id (flatpak detection) — for `flatpak kill <appId>`. */
-	appId?: string;
-	/** How it was located (UI). */
-	via: "path" | "file" | "flatpak";
-	/** RetroArch cores dir that exists, and the core base names found in it. */
-	coresDir?: string;
-	cores?: string[];
-}
-
 const FLATPAK_ID_RE = /^[A-Za-z][A-Za-z0-9._-]+$/;
 
 const looksLikePath = (s: string): boolean =>
@@ -250,7 +213,7 @@ const coreSuffix = (o: Os): string => (o === "windows" ? ".dll" : ".so");
 /** Scan cores directories for `<name>_libretro.<ext>` files → sorted core base names. */
 const scanCores = (
 	env: DetectEnv,
-	dirs: string[],
+	dirs: ReadonlyArray<string>,
 ): { coresDir?: string; cores: string[] } => {
 	const suffix = `_libretro${coreSuffix(env.os)}`;
 	for (const raw of dirs) {
@@ -313,7 +276,10 @@ export const detectEmulator = (
 	}
 	if (!exeToken || !via) return null;
 
-	const found: DetectedEmulator = {
+	// Built mutable, returned as the (readonly) contract type.
+	const found: {
+		-readonly [K in keyof DetectedEmulator]: DetectedEmulator[K];
+	} = {
 		id: def.id,
 		name: def.name,
 		template: def.template,
