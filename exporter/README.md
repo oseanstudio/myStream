@@ -17,7 +17,7 @@ On startup, on every `OnLibraryUpdated`, and (debounced) on any per-game add/upd
 %APPDATA%\Playnite\ExtensionsData\<plugin-guid>\punktfunk-library.json
 ```
 
-Shape (kept in lockstep with `../src/export-schema.ts`):
+Shape (kept in lockstep with `../contract/src/export.ts`):
 
 ```jsonc
 {

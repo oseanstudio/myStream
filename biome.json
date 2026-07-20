@@ -7,7 +7,14 @@
 	},
 	"files": {
 		"ignoreUnknown": false,
-		"includes": ["**", "!dist", "!ui/dist", "!**/node_modules", "!exporter"]
+		"includes": [
+			"**",
+			"!**/dist",
+			"!**/node_modules",
+			"!exporter",
+			"!ui/storybook-static",
+			"!ui/screenshots"
+		]
 	},
 	"formatter": {
 		"enabled": true,
