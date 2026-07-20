@@ -5,14 +5,14 @@
 // `enumerateTitles` is factored out so the orchestrator can learn which titles need art (and warm the
 // cache) BEFORE the final `computeDesired`, without re-implementing the exclude/dedupe rules.
 
+import type { Artwork, ProviderEntry } from "@punktfunk/plugin-kit/wire";
 import type { Config, GameOverride } from "@rom-manager/contract";
+import type { ArtVerdict } from "../art/provider.js";
+import { killPrep } from "./close.js";
 import { type DetectedEmulator, resolveEmulators } from "./emulators.js";
+import { type EffectiveLaunch, resolveLaunch } from "./launch.js";
 import { type Platform, resolvePlatforms } from "./platforms.js";
 import type { Os } from "./quote.js";
-import type { ArtVerdict } from "../art/provider.js";
-import type { Artwork, ProviderEntry } from "@punktfunk/plugin-kit/wire";
-import { killPrep } from "./close.js";
-import { type EffectiveLaunch, resolveLaunch } from "./launch.js";
 import type { RomCandidate } from "./scanner.js";
 import {
 	dedupeKey,

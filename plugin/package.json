@@ -24,7 +24,10 @@
 	"bin": {
 		"punktfunk-plugin-rom-manager": "./dist/cli.js"
 	},
-	"files": ["dist", "types"],
+	"files": [
+		"dist",
+		"types"
+	],
 	"publishConfig": {
 		"registry": "https://git.unom.io/api/packages/unom/npm/"
 	},

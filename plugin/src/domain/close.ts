@@ -5,9 +5,9 @@
 // stretch item.
 
 import * as nodePath from "node:path";
+import type { PrepStep } from "@punktfunk/plugin-kit/wire";
 import type { DetectedEmulator } from "./emulators.js";
 import { type Os, quoteFor } from "./quote.js";
-import type { PrepStep } from "@punktfunk/plugin-kit/wire";
 
 /** A command that always exits 0, for `prep.do`. */
 const noop = (os: Os): string => (os === "windows" ? "cd ." : "true");

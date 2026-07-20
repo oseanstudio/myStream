@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { SteamGridDbProvider } from "../src/art/steamgriddb.js";
-import { parseTitle } from "../src/domain/titles.js";
 import { platformById } from "../src/domain/platforms.js";
+import { parseTitle } from "../src/domain/titles.js";
 
 const snes = platformById("snes")!;
 

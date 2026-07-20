@@ -9,10 +9,7 @@
 import { Effect, Schema } from "effect";
 import { EmulatorDef, Platform } from "./domain.js";
 
-const withDefault = <S extends Schema.Top>(
-	schema: S,
-	value: S["Encoded"],
-) =>
+const withDefault = <S extends Schema.Top>(schema: S, value: S["Encoded"]) =>
 	schema.pipe(
 		Schema.withDecodingDefaultKey(Effect.succeed(value), {
 			encodingStrategy: "omit",

@@ -8,10 +8,10 @@
 // the rest of the run instead of hammering the API.
 
 import { createHash } from "node:crypto";
-import type { ParsedTitle } from "../domain/titles.js";
+import type { Artwork } from "@punktfunk/plugin-kit/wire";
 
 import type { Platform } from "../domain/platforms.js";
-import type { Artwork } from "@punktfunk/plugin-kit/wire";
+import type { ParsedTitle } from "../domain/titles.js";
 import type { ArtProvider } from "./provider.js";
 
 const BASE = "https://www.steamgriddb.com/api/v2";

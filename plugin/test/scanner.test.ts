@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
+import { platformById } from "../src/domain/platforms.js";
 import {
 	type DirEnt,
 	makeExcluder,
 	type ScanFs,
 	scanRoot,
 } from "../src/domain/scanner.js";
-import { platformById } from "../src/domain/platforms.js";
 
 /** A synthetic filesystem from a flat `{ absPath: contents }` map (dirs inferred). */
 const synthFs = (files: Record<string, string>): ScanFs => {

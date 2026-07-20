@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { resolveConfig } from "@rom-manager/contract";
+import type { ArtVerdict } from "../src/art/provider.js";
 import type { DetectedEmulator } from "../src/domain/emulators.js";
 import { computeDesired } from "../src/domain/reconcile.js";
 import type { RomCandidate } from "../src/domain/scanner.js";
-import type { ArtVerdict } from "../src/art/provider.js";
 
 const RA: DetectedEmulator = {
 	id: "retroarch",

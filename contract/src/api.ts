@@ -1,5 +1,7 @@
 // The one HttpApi contract — HttpApiBuilder implements it server-side, AtomHttpApi
 // derives the UI's typed client + atoms from it. No hand-mirrored types anywhere.
+
+import { ProviderEntry } from "@punktfunk/plugin-kit/wire";
 import { Schema } from "effect";
 import {
 	HttpApi,
@@ -7,9 +9,18 @@ import {
 	HttpApiGroup,
 	HttpApiSchema,
 } from "effect/unstable/httpapi";
-import { ProviderEntry } from "@punktfunk/plugin-kit/wire";
-import { DetectedEmulator, EngineStatus, Platform, SyncReport } from "./domain.js";
-import { ConfigInvalid, DetectFailed, ScanFailed, SyncInProgress } from "./errors.js";
+import {
+	DetectedEmulator,
+	EngineStatus,
+	Platform,
+	SyncReport,
+} from "./domain.js";
+import {
+	ConfigInvalid,
+	DetectFailed,
+	ScanFailed,
+	SyncInProgress,
+} from "./errors.js";
 
 /** GET /api/config + PUT /api/config response: the authored raw shape, verbatim.
  *  The UI resolves it locally by decoding through the SHARED RomConfigSchema. */
@@ -29,55 +40,60 @@ export const EmulatorsPayload = Schema.Struct({
 });
 export type EmulatorsPayload = typeof EmulatorsPayload.Type;
 
-export const RomManagerApi = HttpApi.make("rom-manager").add(
-	HttpApiGroup.make("status").add(
-		HttpApiEndpoint.get("get", "/api/status", { success: EngineStatus }),
-	),
-).add(
-	HttpApiGroup.make("config")
-		.add(
-			HttpApiEndpoint.get("get", "/api/config", { success: ConfigPayload }),
-		)
-		.add(
-			HttpApiEndpoint.put("put", "/api/config", {
-				payload: Schema.Unknown,
-				success: ConfigPayload,
-				error: ConfigInvalid.pipe(HttpApiSchema.status(400)),
+export const RomManagerApi = HttpApi.make("rom-manager")
+	.add(
+		HttpApiGroup.make("status").add(
+			HttpApiEndpoint.get("get", "/api/status", { success: EngineStatus }),
+		),
+	)
+	.add(
+		HttpApiGroup.make("config")
+			.add(
+				HttpApiEndpoint.get("get", "/api/config", { success: ConfigPayload }),
+			)
+			.add(
+				HttpApiEndpoint.put("put", "/api/config", {
+					payload: Schema.Unknown,
+					success: ConfigPayload,
+					error: ConfigInvalid.pipe(HttpApiSchema.status(400)),
+				}),
+			),
+	)
+	.add(
+		HttpApiGroup.make("library").add(
+			HttpApiEndpoint.get("preview", "/api/preview", {
+				success: PreviewResult,
+				error: ScanFailed.pipe(HttpApiSchema.status(500)),
 			}),
 		),
-).add(
-	HttpApiGroup.make("library").add(
-		HttpApiEndpoint.get("preview", "/api/preview", {
-			success: PreviewResult,
-			error: ScanFailed.pipe(HttpApiSchema.status(500)),
-		}),
-	),
-).add(
-	HttpApiGroup.make("catalog")
-		.add(
-			HttpApiEndpoint.get("platforms", "/api/platforms", {
-				success: Schema.Array(Platform),
-			}),
-		)
-		.add(
-			HttpApiEndpoint.get("emulators", "/api/emulators", {
-				success: EmulatorsPayload,
-			}),
-		)
-		.add(
-			HttpApiEndpoint.post("detect", "/api/detect", {
-				success: EmulatorsPayload,
-				error: DetectFailed.pipe(HttpApiSchema.status(500)),
+	)
+	.add(
+		HttpApiGroup.make("catalog")
+			.add(
+				HttpApiEndpoint.get("platforms", "/api/platforms", {
+					success: Schema.Array(Platform),
+				}),
+			)
+			.add(
+				HttpApiEndpoint.get("emulators", "/api/emulators", {
+					success: EmulatorsPayload,
+				}),
+			)
+			.add(
+				HttpApiEndpoint.post("detect", "/api/detect", {
+					success: EmulatorsPayload,
+					error: DetectFailed.pipe(HttpApiSchema.status(500)),
+				}),
+			),
+	)
+	.add(
+		HttpApiGroup.make("sync").add(
+			HttpApiEndpoint.post("run", "/api/sync", {
+				success: SyncReport,
+				error: SyncInProgress.pipe(HttpApiSchema.status(409)),
 			}),
 		),
-).add(
-	HttpApiGroup.make("sync").add(
-		HttpApiEndpoint.post("run", "/api/sync", {
-			success: SyncReport,
-			error: SyncInProgress.pipe(HttpApiSchema.status(409)),
-		}),
-	),
-);
+	);
 
 /** The SSE status feed — outside the HttpApi (no event-stream media type in httpapi).
  *  Frames: `event: status`, data = EngineStatus JSON. */
