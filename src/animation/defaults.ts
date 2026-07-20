@@ -50,6 +50,13 @@ export const defaultAnimationTheme: AnimationTheme = {
 		},
 		transition: ease.quint(2.5).out,
 	},
+	emptyStateIcon: {
+		variants: {
+			enter: { scale: 1, y: 0, opacity: 1 },
+			from: { scale: 0, y: 10, opacity: 0 },
+		},
+		transition: ease.quint(0.8).out,
+	},
 	section: {
 		transition: { delayChildren: stagger(0.1) },
 		variants: {

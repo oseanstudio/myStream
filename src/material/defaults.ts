@@ -14,5 +14,6 @@ export const defaultMaterialTheme: MaterialTheme = {
 	select: {},
 	input: {},
 	checkbox: {},
+	switch: {},
 	toast: {},
 };

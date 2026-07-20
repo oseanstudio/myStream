@@ -25,6 +25,7 @@ export type MaterialTheme = {
 	select: MaterialToken;
 	input: MaterialToken;
 	checkbox: MaterialToken;
+	switch: MaterialToken;
 	toast: MaterialToken;
 };
 

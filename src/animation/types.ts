@@ -30,6 +30,7 @@ export type AnimationTheme = {
 	text: AnimationToken;
 	fieldContainer: AnimationToken;
 	headingIcon: AnimationToken;
+	emptyStateIcon: AnimationToken;
 	section: SectionAnimationToken;
 	dialog: AnimationToken;
 };

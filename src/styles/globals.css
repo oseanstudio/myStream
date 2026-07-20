@@ -11,11 +11,15 @@
 	--accent: oklch(0.73 0.2 350.45);
 	--primary: oklch(0.56 0.17 253.49);
 	--brand: oklch(0.56 0.17 253.49);
+	/* Lighter companion of --brand (e.g. the Spinner's second lobe). Tracks
+	   dark mode automatically because --brand is redefined there. */
+	--brand-light: color-mix(in oklch, var(--brand), white 35%);
 	--neutral: oklch(0.9 0.07 346.02);
 	--neutral-accent: oklch(0.92% 0.13 152.01);
 	--neutral-highlight: oklch(0.7448% 0.1823 50.477);
 	--highlight: oklch(0.7 0.23 352.23);
 	--success: oklch(91.1% 0.1605 148.89);
+	--warn: oklch(0.84 0.16 84);
 	--error: oklch(65.7% 0.22923 26.238);
 
 	--font-display: "Integral CF", ui-sans-serif, system-ui, sans-serif;
@@ -37,11 +41,13 @@
   --color-primary: var(--primary);
   --color-accent: var(--accent);
   --color-brand: var(--brand);
+  --color-brand-light: var(--brand-light);
   --color-neutral: var(--neutral);
   --color-neutral-accent: var(--neutral-accent);
   --color-neutral-highlight: var(--neutral-highlight);
   --color-highlight: var(--highlight);
   --color-success: var(--success);
+  --color-warn: var(--warn);
   --color-error: var(--error);
 
   --font-display: var(--font-display);
