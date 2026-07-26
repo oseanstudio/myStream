@@ -72,6 +72,20 @@ runs that in the interactive Windows session, so **Playnite** owns the actual la
 store client or emulator, exactly as if you'd hit Play in Playnite. No per-store launch mapping to
 maintain.
 
+### Knowing when the game ends
+
+That handoff has a cost: the launch command is gone within a second, so the host has nothing left to
+watch and can't tell that the *game* ended. Each title therefore also syncs its **install directory**
+(as the entry's `detect` hint), which is what lets the host recognize the game's own process.
+
+With it, quitting a Playnite-launched game behaves like any other title's: your client returns to its
+library instead of showing the host's desktop, and an operator who opted into ending games when a
+session ends has something to act on. Games Playnite has no install directory for — anything
+uninstalled — simply sync without the hint and behave as they did before.
+
+Needs the **0.2.0 exporter** (it added the field) and a host on the release that shipped `detect`;
+older combinations degrade quietly rather than breaking.
+
 ## Box art
 
 Playnite stores cover art as **local files** on the host. Rather than shipping image bytes in the
