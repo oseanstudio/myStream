@@ -17,6 +17,7 @@ export const PLATFORMS: Platform[] = [
 	{
 		id: "nes",
 		name: "Nintendo Entertainment System",
+		shortName: "NES",
 		extensions: [".nes", ".unf", ".unif", ".fds"],
 		libretroSystem: "Nintendo - Nintendo Entertainment System",
 		defaultLaunch: { emulator: "retroarch", core: "mesen" },
@@ -24,6 +25,7 @@ export const PLATFORMS: Platform[] = [
 	{
 		id: "snes",
 		name: "Super Nintendo",
+		shortName: "SNES",
 		extensions: [".sfc", ".smc", ".bs"],
 		libretroSystem: "Nintendo - Super Nintendo Entertainment System",
 		defaultLaunch: { emulator: "retroarch", core: "snes9x" },
@@ -31,6 +33,7 @@ export const PLATFORMS: Platform[] = [
 	{
 		id: "n64",
 		name: "Nintendo 64",
+		shortName: "N64",
 		extensions: [".n64", ".z64", ".v64"],
 		libretroSystem: "Nintendo - Nintendo 64",
 		defaultLaunch: { emulator: "retroarch", core: "mupen64plus_next" },
@@ -54,6 +57,7 @@ export const PLATFORMS: Platform[] = [
 	{
 		id: "switch",
 		name: "Nintendo Switch",
+		shortName: "Switch",
 		extensions: [".nsp", ".xci", ".nca"],
 		// libretro has no thumbnail set for Switch — no cover in v1.
 		defaultLaunch: { emulator: "ryujinx" },
@@ -68,6 +72,7 @@ export const PLATFORMS: Platform[] = [
 	{
 		id: "gbc",
 		name: "Game Boy Color",
+		shortName: "GBC",
 		extensions: [".gbc"],
 		libretroSystem: "Nintendo - Game Boy Color",
 		defaultLaunch: { emulator: "retroarch", core: "gambatte" },
@@ -75,6 +80,7 @@ export const PLATFORMS: Platform[] = [
 	{
 		id: "gba",
 		name: "Game Boy Advance",
+		shortName: "GBA",
 		extensions: [".gba", ".srl"],
 		libretroSystem: "Nintendo - Game Boy Advance",
 		defaultLaunch: { emulator: "retroarch", core: "mgba" },
@@ -82,6 +88,7 @@ export const PLATFORMS: Platform[] = [
 	{
 		id: "nds",
 		name: "Nintendo DS",
+		shortName: "DS",
 		extensions: [".nds", ".dsi"],
 		libretroSystem: "Nintendo - Nintendo DS",
 		defaultLaunch: { emulator: "retroarch", core: "melonds" },
@@ -89,6 +96,7 @@ export const PLATFORMS: Platform[] = [
 	{
 		id: "3ds",
 		name: "Nintendo 3DS",
+		shortName: "3DS",
 		extensions: [".3ds", ".cci", ".cxi", ".cia"],
 		libretroSystem: "Nintendo - Nintendo 3DS",
 		defaultLaunch: { emulator: "azahar" },
@@ -97,6 +105,7 @@ export const PLATFORMS: Platform[] = [
 	{
 		id: "ps1",
 		name: "PlayStation",
+		shortName: "PS1",
 		extensions: [
 			".cue",
 			".bin",
@@ -114,6 +123,7 @@ export const PLATFORMS: Platform[] = [
 	{
 		id: "ps2",
 		name: "PlayStation 2",
+		shortName: "PS2",
 		extensions: [".iso", ".chd", ".cso", ".gz", ".cue", ".bin", ".m3u"],
 		libretroSystem: "Sony - PlayStation 2",
 		defaultLaunch: { emulator: "pcsx2" },
@@ -122,6 +132,7 @@ export const PLATFORMS: Platform[] = [
 	{
 		id: "psp",
 		name: "PlayStation Portable",
+		shortName: "PSP",
 		extensions: [".iso", ".cso", ".pbp", ".chd"],
 		libretroSystem: "Sony - PlayStation Portable",
 		defaultLaunch: { emulator: "ppsspp" },
@@ -131,6 +142,7 @@ export const PLATFORMS: Platform[] = [
 	{
 		id: "genesis",
 		name: "Genesis / Mega Drive",
+		shortName: "Genesis",
 		extensions: [".md", ".gen", ".smd", ".bin", ".sgd"],
 		libretroSystem: "Sega - Mega Drive - Genesis",
 		defaultLaunch: { emulator: "retroarch", core: "genesis_plus_gx" },
@@ -169,6 +181,7 @@ export const PLATFORMS: Platform[] = [
 	{
 		id: "pcengine",
 		name: "PC Engine / TurboGrafx-16",
+		shortName: "PC Engine",
 		extensions: [".pce", ".sgx", ".cue", ".chd", ".ccd", ".m3u"],
 		libretroSystem: "NEC - PC Engine - TurboGrafx 16",
 		defaultLaunch: { emulator: "retroarch", core: "mednafen_pce" },
@@ -191,6 +204,7 @@ export const PLATFORMS: Platform[] = [
 	{
 		id: "lynx",
 		name: "Atari Lynx",
+		shortName: "Lynx",
 		extensions: [".lnx"],
 		libretroSystem: "Atari - Lynx",
 		defaultLaunch: { emulator: "retroarch", core: "mednafen_lynx" },

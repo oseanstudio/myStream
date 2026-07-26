@@ -239,7 +239,14 @@ export const computeDesired = (params: {
 			external_id: p.externalId,
 			title,
 			launch: { kind: "command", value: resolution.value },
+			// Library metadata (host GameMeta, flat on the wire): the two fields a ROM
+			// scan actually knows. Platform drives the console's badge + `?platform=`
+			// filter; region comes verbatim from the No-Intro tags ("USA, Europe").
+			platform: p.platform.shortName ?? p.platform.name,
 		};
+		if (p.parsed.regions.length > 0) {
+			entry.region = p.parsed.regions.join(", ");
+		}
 
 		const artwork = resolveArtwork(art[p.externalId], p.override);
 		if (artwork && Object.keys(artwork).length > 0) entry.art = artwork;

@@ -34,6 +34,9 @@ export type DefaultLaunch = typeof DefaultLaunch.Type;
 export const Platform = Schema.Struct({
 	id: Schema.String,
 	name: Schema.String,
+	/** Badge-length display name ("SNES", "PS2") — what library entries carry as their
+	 * `platform`; falls back to `name` when absent. */
+	shortName: Schema.optionalKey(Schema.String),
 	extensions: Schema.Array(Schema.String),
 	libretroSystem: Schema.optionalKey(Schema.String),
 	defaultLaunch: DefaultLaunch,

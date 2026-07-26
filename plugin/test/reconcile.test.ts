@@ -57,6 +57,28 @@ describe("computeDesired", () => {
 		});
 	});
 
+	test("entries carry library metadata: platform badge name + No-Intro region", () => {
+		const { entries } = run({}, [
+			cand("Chrono Trigger (USA).sfc"),
+			cand("Terranigma (Europe) (Rev 1).sfc"),
+			cand("Homebrew Thing.sfc"),
+		]);
+		// The platform is the badge-length shortName ("SNES", not "Super Nintendo").
+		expect(entries.map((e) => e.platform)).toEqual(["SNES", "SNES", "SNES"]);
+		expect(entries.map((e) => [e.external_id, e.region ?? null])).toEqual([
+			["snes/Chrono Trigger (USA).sfc", "USA"],
+			["snes/Homebrew Thing.sfc", null], // no region tag → field omitted, not ""
+			["snes/Terranigma (Europe) (Rev 1).sfc", "Europe"],
+		]);
+		// Absent means absent on the wire (the host omits absent fields too).
+		expect("region" in (entries[1] ?? {})).toBe(false);
+	});
+
+	test("a multi-region cart carries the full No-Intro tag, comma-joined", () => {
+		const { entries } = run({}, [cand("Aladdin (USA, Europe).sfc")]);
+		expect(entries[0]?.region).toBe("USA, Europe");
+	});
+
 	test("per-game exclude drops the entry", () => {
 		const { entries } = run(
 			{ gameOverrides: { "snes/A.sfc": { exclude: true } } },
