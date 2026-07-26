@@ -29,6 +29,7 @@ const game = (over: Partial<ExportedGame>): ExportedGame => ({
 	cover: null,
 	background: null,
 	icon: null,
+	installDir: null,
 	...over,
 });
 

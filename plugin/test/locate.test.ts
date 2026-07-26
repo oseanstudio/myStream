@@ -93,6 +93,8 @@ describe("readExport", () => {
 			cover: null,
 			background: null,
 			icon: null,
+			// An exporter predating the detect hint omits this entirely; it must still decode.
+			installDir: null,
 		});
 	});
 

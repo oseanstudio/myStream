@@ -255,6 +255,8 @@ describe("detect hint", () => {
 			platform: "win32",
 			artFor: noArt,
 		});
-		expect("detect" in entries[0]).toBe(false);
+		const entry = entries[0];
+		expect(entry).toBeDefined();
+		expect("detect" in (entry ?? {})).toBe(false);
 	});
 });
