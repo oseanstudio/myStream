@@ -40,6 +40,13 @@ namespace PunktfunkSync
 
         [SerializationPropertyName("icon")]
         public string Icon { get; set; }
+
+        // Where the game is installed, absolute, or null when Playnite doesn't know (an uninstalled
+        // game, or a library plugin that never sets it). Lets the host recognize the game's own
+        // process once Playnite has handed off and exited — without it, quitting a Playnite-launched
+        // game can't end the streaming session.
+        [SerializationPropertyName("installDir")]
+        public string InstallDir { get; set; }
     }
 
     public class PlayniteInfo

@@ -45,6 +45,12 @@ export const ExportedGame = Schema.Struct({
 	cover: withDefault(Schema.NullOr(Schema.String), null),
 	background: withDefault(Schema.NullOr(Schema.String), null),
 	icon: withDefault(Schema.NullOr(Schema.String), null),
+	/** Absolute install directory on the host box, or null when Playnite doesn't know one.
+	 *  Becomes the reconcile entry's `detect.install_dir`, which is how the host recognizes the
+	 *  game's own process after Playnite has handed off and exited. Added after the initial
+	 *  release, hence the default: an older exporter simply reports no install dirs, and the
+	 *  entries behave exactly as they did before. */
+	installDir: withDefault(Schema.NullOr(Schema.String), null),
 });
 export type ExportedGame = typeof ExportedGame.Type;
 

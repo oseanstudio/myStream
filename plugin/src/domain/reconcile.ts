@@ -110,12 +110,18 @@ export const computeEntries = ({
 		}
 
 		const art = artFor(g);
+		// Where the game lives, when Playnite knows. Every launch here goes through `playnite://`,
+		// which hands off to Playnite and exits — so without this the host has nothing left to watch
+		// and cannot tell that the GAME ended, only that the launch command did. With it, quitting a
+		// Playnite-launched game ends the streaming session like any other title's.
+		const installDir = g.installDir?.trim();
 		entries.push({
 			external_id: g.id,
 			title,
 			launch: launchCommand(g.id, platform),
-			// `art` is an optionalKey — omit it, never set it to undefined.
+			// `art` and `detect` are optionalKeys — omit them, never set them to undefined.
 			...(art ? { art } : {}),
+			...(installDir ? { detect: { install_dir: installDir } } : {}),
 		});
 		const key = sourceKey(g);
 		perSource[key] = (perSource[key] ?? 0) + 1;

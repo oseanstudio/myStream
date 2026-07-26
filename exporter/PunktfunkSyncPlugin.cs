@@ -95,6 +95,25 @@ namespace PunktfunkSync
             }
         }
 
+        /// <summary>The game's install directory as an absolute path, or null when Playnite has none
+        /// (an uninstalled game) or the recorded one is gone. Playnite stores it already-expanded for
+        /// most library plugins, but some record it with its own `{PlayniteDir}`-style variables — so
+        /// expand before checking, or a perfectly good path reads as missing.</summary>
+        private string ResolveInstallDir(Game game)
+        {
+            if (string.IsNullOrEmpty(game.InstallDirectory)) return null;
+            try
+            {
+                var full = PlayniteApi.ExpandGameVariables(game, game.InstallDirectory);
+                return Directory.Exists(full) ? Path.GetFullPath(full) : null;
+            }
+            catch (Exception ex)
+            {
+                logger.Warn(ex, $"Punktfunk Sync: could not resolve install dir for '{game.Name}'");
+                return null;
+            }
+        }
+
         private void Export(string reason)
         {
             try
@@ -110,6 +129,7 @@ namespace PunktfunkSync
                     Cover = ResolveArt(g.CoverImage),
                     Background = ResolveArt(g.BackgroundImage),
                     Icon = ResolveArt(g.Icon),
+                    InstallDir = ResolveInstallDir(g),
                 }).ToList();
 
                 var export = new LibraryExport

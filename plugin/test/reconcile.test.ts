@@ -20,6 +20,7 @@ const game = (over: Partial<ExportedGame>): ExportedGame => ({
 	cover: null,
 	background: null,
 	icon: null,
+	installDir: null,
 	...over,
 });
 
@@ -222,5 +223,38 @@ describe("dataurl guard rail", () => {
 			artFor: noArt,
 		});
 		expect(report.warnings).toEqual([]);
+	});
+});
+
+describe("detect hint", () => {
+	// Every Playnite launch goes through `playnite://`, which hands off and exits — so the install
+	// dir is the only thing that lets the host recognize the game itself. Without it the entry must
+	// carry no `detect` AT ALL rather than an empty one: an empty install dir would match every
+	// process on the box, and the host acts on these matches.
+	test("rides along when Playnite knows the install dir, and is absent otherwise", () => {
+		const config = resolveConfig({});
+		const { entries } = computeEntries({
+			exp: exp([
+				game({ id: G1, name: "Known", installDir: "  D:\\Games\\Hades  " }),
+				game({ id: G2, name: "Unknown", installDir: null }),
+			]),
+			config,
+			platform: "win32",
+			artFor: noArt,
+		});
+		const known = entries.find((e) => e.title === "Known");
+		const unknown = entries.find((e) => e.title === "Unknown");
+		expect(known?.detect).toEqual({ install_dir: "D:\\Games\\Hades" });
+		expect("detect" in (unknown ?? {})).toBe(false);
+	});
+
+	test("a blank install dir is treated as no install dir", () => {
+		const { entries } = computeEntries({
+			exp: exp([game({ id: G1, installDir: "   " })]),
+			config: resolveConfig({}),
+			platform: "win32",
+			artFor: noArt,
+		});
+		expect("detect" in entries[0]).toBe(false);
 	});
 });
