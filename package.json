@@ -4,12 +4,13 @@
 	"type": "module",
 	"workspaces": [
 		"contract",
-		"plugin"
+		"plugin",
+		"ui"
 	],
 	"scripts": {
-		"typecheck": "cd contract && bun run typecheck && cd ../plugin && bun run typecheck",
+		"typecheck": "cd contract && bun run typecheck && cd ../plugin && bun run typecheck && cd ../ui && bun run typecheck",
 		"test": "cd plugin && bun test",
-		"build": "cd plugin && bun run build",
+		"build": "cd plugin && bun run build:all",
 		"check": "bunx biome check ."
 	},
 	"devDependencies": {

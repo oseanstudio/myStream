@@ -27,8 +27,12 @@ That is this plugin:
 - **It gives the device back.** A journal written *before* every mount, an unconditional
   reconcile on startup, a watchdog, an idle sweep, and a release on clean shutdown. If this
   plugin is killed mid-stream, the device comes home on the next runner restart.
-- **It tells you why it isn't working.** `doctor` walks the whole two-sided setup and prints
-  a remedy for the first thing that's wrong.
+- **It tells you why it isn't working.** A Diagnostics panel (and the `doctor` CLI command —
+  the same ladder, the same wording) walks the whole two-sided setup and prints a remedy for
+  each thing that's wrong.
+- **A console page.** Live status over SSE, a browse of what the couch is sharing, and a rule
+  editor. Adding a rule from the Devices tab writes a *name*-based one, which survives the
+  couch rebooting.
 
 ## Requirements
 
@@ -114,9 +118,14 @@ bun test
 bun run build
 ```
 
-Layout: `contract/` is the shared schema + DTOs, `plugin/` is the runner-side plugin built on
-[`@punktfunk/plugin-kit`](https://git.unom.io/unom/punktfunk/src/branch/main/plugin-kit).
-A console UI is planned but not yet built.
+Layout: `contract/` is the shared schema, DTOs and the HttpApi contract; `plugin/` is the
+runner-side plugin built on
+[`@punktfunk/plugin-kit`](https://git.unom.io/unom/punktfunk/src/branch/main/plugin-kit);
+`ui/` is the console SPA, whose typed client is derived from the same contract.
+
+`cd ui && bun run dev` serves the SPA against a running plugin (set `VIRTUALHERE_URL` to its
+loopback port). There is no fixture mode — this plugin's whole subject is a live two-sided USB
+setup, so a mocked device list would mostly prove that the mock works.
 
 ## Licence
 

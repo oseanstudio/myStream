@@ -14,7 +14,7 @@ import type {
 	VhDevice,
 	VhRule,
 } from "@virtualhere/contract";
-import { Context, Effect, Layer, Ref } from "effect";
+import { Context, Effect, Layer, PubSub, Ref, Stream } from "effect";
 import { describeMatch, resolveMatch } from "../domain/match.js";
 import { parseDeviceList } from "../domain/parse.js";
 import { VhIpc } from "../ipc/index.js";
@@ -28,6 +28,11 @@ export interface BindOutcome {
 export interface BinderService {
 	readonly held: Effect.Effect<Held[]>;
 	readonly devices: Effect.Effect<VhDevice[]>;
+	/**
+	 * Fires once per state change. The SSE feed is driven by this rather than a poll, so
+	 * the UI reflects a bind the instant it happens and costs nothing while idle.
+	 */
+	readonly changes: Stream.Stream<void>;
 	/** Resolve + `USE` + journal. Idempotent per rule id. */
 	readonly bind: (
 		rule: VhRule,
@@ -56,6 +61,7 @@ export class VhBinder extends Context.Service<VhBinder, BinderService>()(
 				// in-memory mirror. Every mutation writes the file first, then the Ref.
 				const initial = yield* journal.read;
 				const state = yield* Ref.make<Held[]>(initial);
+				const signal = yield* PubSub.unbounded<void>();
 
 				const persist = (next: Held[]) =>
 					journal.write(next).pipe(
@@ -67,6 +73,10 @@ export class VhBinder extends Context.Service<VhBinder, BinderService>()(
 							),
 						),
 						Effect.andThen(() => Ref.set(state, next)),
+						// Publish AFTER the state is durable, so a subscriber never sees a change
+						// that a crash could un-do.
+						Effect.andThen(() => PubSub.publish(signal, undefined)),
+						Effect.asVoid,
 					);
 
 				// `LIST` is the cheapest full view of the world VirtualHere offers. A client we
@@ -220,6 +230,7 @@ export class VhBinder extends Context.Service<VhBinder, BinderService>()(
 				return {
 					held: Ref.get(state),
 					devices,
+					changes: Stream.fromPubSub(signal),
 					bind,
 					release,
 					releaseAll,

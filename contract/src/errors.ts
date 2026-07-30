@@ -21,17 +21,7 @@ export class RuleNotFound extends Schema.TaggedErrorClass<RuleNotFound>()(
 	{ ruleId: Schema.String },
 ) {}
 
-/**
- * A name match selected more than one visible device. Binding the wrong one is worse than
- * binding nothing, so this is an error rather than a coin flip (design §6). → 409
- */
-export class DeviceAmbiguous extends Schema.TaggedErrorClass<DeviceAmbiguous>()(
-	"DeviceAmbiguous",
-	{ ruleId: Schema.String, candidates: Schema.Array(Schema.String) },
-) {}
-
-/** VirtualHere refused the verb (`FAILED` / `ERROR: …`). → 502 */
-export class VerbFailed extends Schema.TaggedErrorClass<VerbFailed>()(
-	"VerbFailed",
-	{ verb: Schema.String, reply: Schema.String },
-) {}
+// Deliberately NOT errors here: an ambiguous name match, a device the couch is not
+// sharing, and a `USE` VirtualHere refuses. Those are ordinary outcomes of asking to bind —
+// the binder reports them as `ActionResult { ok: false, detail }` with a sentence the
+// operator can act on. Only "that rule does not exist" is a genuine client mistake.

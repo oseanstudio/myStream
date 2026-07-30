@@ -5,13 +5,12 @@
 import { type CliCommand, runPluginCli } from "@punktfunk/plugin-kit";
 import { Effect } from "effect";
 import pkg from "../package.json" with { type: "json" };
-import { describeMatch, resolveMatch } from "./domain/match.js";
-import { listSaysNotAService } from "./domain/parse.js";
 import { PLUGIN_NAME } from "./index.js";
 import { VhIpc } from "./ipc/index.js";
 import { type VhServices, vhLayer } from "./layer.js";
 import { ruleById, VhBinder } from "./services/binder.js";
 import { VhConfig } from "./services/config.js";
+import { runDiagnostics } from "./services/diagnostics.js";
 
 const print = (line: string) => Effect.sync(() => console.log(line));
 
@@ -85,64 +84,30 @@ const commands: Record<string, CliCommand<VhServices>> = {
 	},
 	doctor: {
 		summary:
-			"Run the precondition ladder — exits non-zero on the first failure",
+			"Run the precondition ladder — exits non-zero if anything is wrong",
 		offline: true,
 		run: () =>
 			Effect.gen(function* () {
 				const ipc = yield* VhIpc;
 				const config = yield* VhConfig;
-				const binder = yield* VhBinder;
-				const current = yield* config.load;
+				// The SAME ladder the console's Diagnostics panel renders — a support thread
+				// and the UI must never disagree about what is wrong.
+				const checks = yield* runDiagnostics(ipc, yield* config.load);
 
-				yield* print(`transport: ${ipc.kind} (${process.platform})`);
-
-				const reply = yield* ipc
-					.send("LIST")
-					.pipe(
-						Effect.catch((e) =>
-							print(`FAIL  client unreachable — ${e.message}`).pipe(
-								Effect.andThen(() => Effect.fail(e)),
-							),
-						),
-					);
-				yield* print("ok    VirtualHere client responds");
-
-				if (listSaysNotAService(reply)) {
+				for (const c of checks) {
 					yield* print(
-						"warn  the client is NOT running as a service — it will die with the desktop session,",
+						`${c.ok ? "ok  " : "FAIL"}  ${c.label.padEnd(22)} ${c.detail}`,
 					);
-					yield* print(
-						"      which shows up as random mid-session strands. Install it as a service.",
-					);
+					if (c.remedy !== undefined) yield* print(`        → ${c.remedy}`);
 				}
 
-				const devices = yield* binder.devices;
-				yield* print(`ok    ${devices.length} device(s) visible`);
-				if (devices.length === 0) {
-					yield* print(
-						"      no server found: same-LAN servers auto-discover; otherwise add one with",
-					);
-					yield* print(
-						"      MANUAL HUB ADD,<couch-ip>:7575 (or use EasyFind for an off-LAN couch)",
-					);
+				const failed = checks.filter((c) => !c.ok).length;
+				yield* print("");
+				if (failed > 0) {
+					yield* print(`${failed} check(s) need attention`);
+					return yield* Effect.fail(new Error(`${failed} check(s) failed`));
 				}
-
-				const enabled = current.rules.filter((r) => r.enabled);
-				if (enabled.length === 0)
-					yield* print("warn  no enabled rules configured");
-				for (const rule of enabled) {
-					const res = resolveMatch(rule.match, devices);
-					const label = `${rule.id} (${describeMatch(rule.match)})`;
-					yield* print(
-						res.kind === "resolved"
-							? `ok    ${label} → ${res.device.name} [${res.device.address}]`
-							: res.kind === "address"
-								? `ok    ${label} → ${res.address} (not currently visible)`
-								: res.kind === "ambiguous"
-									? `FAIL  ${label} matches ${res.candidates.length} devices — narrow it`
-									: `FAIL  ${label}: ${res.detail}`,
-					);
-				}
+				yield* print("all checks passed");
 			}),
 	},
 };

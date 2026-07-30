@@ -3,7 +3,7 @@
 	"version": "0.1.0",
 	"private": false,
 	"type": "module",
-	"description": "Punktfunk plugin: hands a couch's physical USB device (pad, wheel, HOTAS) to the host for the length of a session over VirtualHere, and gives it back after. Integration only — VirtualHere is sold separately by VirtualHere Pty. Ltd.",
+	"description": "Punktfunk plugin: hands a couch's physical USB device (pad, wheel, HOTAS) to the host for the length of a session over VirtualHere, and gives it back after. Integration only \u2014 VirtualHere is sold separately by VirtualHere Pty. Ltd.",
 	"license": "MIT OR Apache-2.0",
 	"homepage": "https://git.unom.io/unom/punktfunk-plugin-virtualhere",
 	"repository": {
@@ -33,7 +33,9 @@
 		"typecheck": "tsc --noEmit",
 		"test": "bun test",
 		"build": "bun build src/index.ts src/cli.ts --target=bun --outdir dist --external effect --external '@punktfunk/*'",
-		"prepublishOnly": "bun run build"
+		"prepublishOnly": "bun run build:all",
+		"build:ui": "cd ../ui && bun run build",
+		"build:all": "bun run build && bun run build:ui"
 	},
 	"dependencies": {
 		"@punktfunk/host": "^0.1.2",

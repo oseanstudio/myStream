@@ -60,12 +60,33 @@ export const Precondition = Schema.Struct({
 });
 export type Precondition = typeof Precondition.Type;
 
-export const BinderStatus = Schema.Struct({
-	held: Schema.Array(Held),
-	/** Rules that matched a live trigger but could not bind, with why. */
-	contended: Schema.Array(
-		Schema.Struct({ ruleId: Schema.String, reason: Schema.String }),
-	),
+/** Which transport is live. Surfaced so a support thread is never ambiguous (design §5). */
+export const Transport = Schema.Literals(["pipe", "exec"]);
+export type Transport = typeof Transport.Type;
+
+/** Health of the link to the VirtualHere client, from the last verb we actually sent. */
+export const ClientHealth = Schema.Struct({
+	ok: Schema.Boolean,
 	lastError: Schema.optionalKey(Schema.String),
+	lastOkMs: Schema.optionalKey(Schema.Number),
 });
-export type BinderStatus = typeof BinderStatus.Type;
+export type ClientHealth = typeof ClientHealth.Type;
+
+/** The whole plugin's live state — the SSE frame and `GET /api/status` body. */
+export const PluginStatus = Schema.Struct({
+	transport: Transport,
+	platform: Schema.String,
+	bindOn: BindTrigger,
+	held: Schema.Array(Held),
+	client: ClientHealth,
+	/** Enabled rule count, so the UI can say "nothing configured" without fetching config. */
+	enabledRules: Schema.Number,
+});
+export type PluginStatus = typeof PluginStatus.Type;
+
+/** Result of a manual bind/release from the UI or CLI. */
+export const ActionResult = Schema.Struct({
+	ok: Schema.Boolean,
+	detail: Schema.String,
+});
+export type ActionResult = typeof ActionResult.Type;

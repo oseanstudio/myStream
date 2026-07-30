@@ -1,7 +1,8 @@
 # CI for the virtualhere plugin workspace (Gitea Actions). Mirrors the rom-manager workflow:
 # ubuntu-24.04 runner + the oven/bun:1 container, auth via the shared REGISTRY_TOKEN secret.
-# One root install covers both workspaces (contract + plugin); @punktfunk/* resolves from the
-# Gitea registry via the root bunfig scope map, effect from npm. No UI workspace yet.
+# One root install covers all three workspaces (contract + plugin + ui); @punktfunk/* and
+# @unom/* resolve from the Gitea registry via the root bunfig scope maps, effect and
+# @effect/atom-react from npm.
 name: CI
 
 on:
@@ -38,12 +39,15 @@ jobs:
       - name: Typecheck (plugin)
         working-directory: plugin
         run: bunx tsc --noEmit
-      - name: Test (domain + transport framing)
+      - name: Test (domain + transport framing + API wiring)
         working-directory: plugin
         run: bun test
-      - name: Build bundle
+      - name: Typecheck (UI)
+        working-directory: ui
+        run: bunx tsc --noEmit
+      - name: Build backend bundle + SPA
         working-directory: plugin
-        run: bun run build
+        run: bun run build:all
       - name: Sanity — plugin default export is a valid PluginDef
         working-directory: plugin
         run: |
@@ -74,6 +78,6 @@ jobs:
           TAG="${GITHUB_REF_NAME#v}"
           PKG="$(node -p "require('./package.json').version")"
           test "$TAG" = "$PKG" || { echo "tag $GITHUB_REF_NAME != package version $PKG"; exit 1; }
-      - name: Publish (prepublishOnly builds the bundle)
+      - name: Publish (prepublishOnly builds the bundle + SPA)
         working-directory: plugin
         run: bun publish

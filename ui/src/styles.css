@@ -1,0 +1,18 @@
+/* The plugin UI's single stylesheet entry. The kit theme.css carries the console's violet
+ * identity so the embedded iframe is indistinguishable from the console around it. Do NOT
+ * import @unom/ui/styles/theme.css — that is the library's own neutral palette. */
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "@punktfunk/plugin-kit/theme.css";
+@import "@fontsource-variable/geist";
+
+@custom-variant dark (&:is(.dark *));
+
+/* Scan the design system's built output so its class names survive Tailwind's purge.
+ * Bare directory globs on purpose — rebased file globs proved flaky. */
+@source "../node_modules/@unom/ui/dist";
+@source "../node_modules/@unom/app-ui/dist";
+
+body {
+	@apply bg-background font-sans text-foreground antialiased;
+}

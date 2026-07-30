@@ -3,11 +3,13 @@
 // Order matters on startup: reconcile FIRST (hand back anything a previous life stranded),
 // then subscribe, then park. A plugin that died mid-stream returns the couch's device within
 // one runner restart, before it does anything else (design §8).
-import { definePluginKit, HostClient } from "@punktfunk/plugin-kit";
+import { definePluginKit, HostClient, serveUi } from "@punktfunk/plugin-kit";
 import { Effect, Fiber, Queue, Schedule } from "effect";
 import pkg from "../package.json" with { type: "json" };
 import { intentsFor, type PolicyEvent } from "./domain/policy.js";
+import { VhIpc } from "./ipc/index.js";
 import { vhLayer } from "./layer.js";
+import { makeApi } from "./services/api.js";
 import { VhBinder } from "./services/binder.js";
 import { VhConfig } from "./services/config.js";
 
@@ -65,6 +67,7 @@ const plugin = definePluginKit({
 	main: Effect.gen(function* () {
 		const binder = yield* VhBinder;
 		const config = yield* VhConfig;
+		const ipc = yield* VhIpc;
 		const host = yield* HostClient;
 
 		// 1. Never start while holding a ghost.
@@ -114,7 +117,22 @@ const plugin = definePluginKit({
 			yield* Effect.addFinalizer(() => Fiber.interrupt(watchdog));
 		}
 
-		// 5. The event loop: one intent at a time, in arrival order.
+		// 5. The console surface. A UI that cannot come up must never stop the binder —
+		//    handing devices back is the job that matters, the panel is a convenience.
+		yield* serveUi({
+			title: UI_TITLE,
+			icon: UI_ICON,
+			staticDir: new URL("./ui/", import.meta.url),
+			api: makeApi({ ipc, binder, config }),
+		}).pipe(
+			Effect.catch((e) =>
+				Effect.logWarning(
+					`ui: could not serve the console surface (${e.cause}) — binding continues headless`,
+				),
+			),
+		);
+
+		// 6. The event loop: one intent at a time, in arrival order.
 		yield* Effect.forever(
 			Effect.gen(function* () {
 				const ev = yield* Queue.take(queue);

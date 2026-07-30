@@ -8,7 +8,8 @@ import type {
 	ConfigParseError,
 	ConfigPermissionError,
 } from "@punktfunk/plugin-kit";
-import { Context, Effect, Layer, Semaphore } from "effect";
+import type { ClientHealth } from "@virtualhere/contract";
+import { Context, Effect, Layer, Ref, Semaphore } from "effect";
 import { VhConfig } from "../services/config.js";
 import { makeExecBackend, resolveBinary } from "./exec.js";
 import { pipeBackend } from "./pipe.js";
@@ -29,6 +30,11 @@ export interface VhIpcService {
 	readonly command: (
 		verb: string,
 	) => Effect.Effect<string, VhIpcError | VhVerbRejected>;
+	/**
+	 * Health of the link, recorded from the last verb actually sent. Status reads this
+	 * instead of probing, so rendering the UI never costs an extra IPC round-trip.
+	 */
+	readonly health: Effect.Effect<ClientHealth>;
 }
 
 /** VirtualHere's reply vocabulary for a command verb (client_api). */
@@ -55,11 +61,31 @@ export class VhIpc extends Context.Service<VhIpc, VhIpcService>()(
 
 			// One permit: every verb is serialized, process-wide.
 			const gate = yield* Semaphore.make(1);
-			const send = (verb: string) => gate.withPermits(1)(backend.send(verb));
+			// Health is a side effect of real traffic, never a synthetic probe — a status
+			// panel must not be able to generate VirtualHere load just by being open.
+			const health = yield* Ref.make<ClientHealth>({ ok: false });
+			const send = (verb: string) =>
+				gate
+					.withPermits(1)(backend.send(verb))
+					.pipe(
+						Effect.tap(() =>
+							Ref.set(health, { ok: true, lastOkMs: Date.now() }),
+						),
+						Effect.tapError((e) =>
+							Ref.update(health, (prev) => ({
+								ok: false,
+								lastError: e.message,
+								...(prev.lastOkMs !== undefined
+									? { lastOkMs: prev.lastOkMs }
+									: {}),
+							})),
+						),
+					);
 
 			return {
 				kind: backend.kind,
 				send,
+				health: Ref.get(health),
 				command: (verb: string) =>
 					send(verb).pipe(
 						Effect.flatMap((reply) =>
