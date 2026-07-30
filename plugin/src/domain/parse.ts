@@ -25,11 +25,19 @@ import type { VhDevice } from "@virtualhere/contract";
 import { ADDRESS_RE } from "@virtualhere/contract";
 
 /** Trailing status the client appends to a device line. */
-const IN_USE_RE = /\(In use by ([^)]*)\)\s*$/i;
+/**
+ * The in-use suffix. VirtualHere writes it HYPHENATED ("In-use by you"); accept the spaced
+ * form too rather than betting on one. Getting this wrong does not merely lose the field —
+ * the suffix would be read as the address, the address check would fail, and the device
+ * would vanish from the listing entirely.
+ */
+const IN_USE_RE = /\(In[- ]use by ([^)]*)\)\s*$/i;
 
-/** Lines that are client state, not devices. */
+/** Lines that are client state, not devices. `VirtualHere…` covers both the header
+ *  ("VirtualHere Client IPC, below are…") and the running-as-a-service trailer, whose
+ *  wording differs between client versions ("VirtualHere Client is…" / "VirtualHere is…"). */
 const TRAILER_RE =
-	/^(Auto-Find|Auto-Use|Reverse|VirtualHere Client|\(Value in brackets)/i;
+	/^(Auto-Find|Auto-Use|Reverse|VirtualHere\b|\(Value in brackets|\(Number in brackets)/i;
 
 const stripDecoration = (s: string): string =>
 	s
@@ -39,13 +47,16 @@ const stripDecoration = (s: string): string =>
 
 /**
  * A server header: a non-indented, non-device line that is not a trailer. VirtualHere prints
- * the hub name above its devices, so we carry it onto each device beneath it.
+ * the hub above its devices — `28 (labpc:7575)` — so we carry it onto each device beneath.
+ * Note the hub's own address uses a COLON (`host:port`) where a device uses a dot
+ * (`server.port`), which is what keeps the two apart.
  */
 const isServerHeader = (raw: string): boolean =>
-	raw.length > 0 &&
-	!/^\s/.test(raw) &&
-	!TRAILER_RE.test(raw) &&
-	!raw.startsWith("VirtualHere Client IPC");
+	raw.length > 0 && !/^\s/.test(raw) && !TRAILER_RE.test(raw);
+
+/** `28 (labpc:7575)` → `28`. The hub's address is not part of its name. */
+const serverName = (line: string): string =>
+	line.replace(/\s*\([^()]*\)\s*$/, "").trim();
 
 export const parseDeviceList = (reply: string): VhDevice[] => {
 	const devices: VhDevice[] = [];
@@ -55,7 +66,6 @@ export const parseDeviceList = (reply: string): VhDevice[] => {
 		const line = raw.trimEnd();
 		if (line.trim() === "") continue;
 		if (TRAILER_RE.test(line.trim())) continue;
-		if (line.startsWith("VirtualHere Client IPC")) continue;
 
 		// The address is the last parenthesised token that looks like `server.port`.
 		let rest = line;
@@ -69,7 +79,7 @@ export const parseDeviceList = (reply: string): VhDevice[] => {
 		const addr = rest.match(/\(([^()]+)\)\s*$/);
 		const address = addr?.[1]?.trim();
 		if (address === undefined || !ADDRESS_RE.test(address)) {
-			if (isServerHeader(line)) server = line.trim();
+			if (isServerHeader(line)) server = serverName(line) || undefined;
 			continue;
 		}
 
