@@ -4,7 +4,7 @@
 // then subscribe, then park. A plugin that died mid-stream returns the couch's device within
 // one runner restart, before it does anything else (design §8).
 import { definePluginKit, HostClient, serveUi } from "@punktfunk/plugin-kit";
-import { Effect, Fiber, Queue, Schedule } from "effect";
+import { Effect, Fiber, Queue, Ref, Schedule } from "effect";
 import pkg from "../package.json" with { type: "json" };
 import { intentsFor, type PolicyEvent } from "./domain/policy.js";
 import { VhIpc } from "./ipc/index.js";
@@ -27,6 +27,12 @@ const SUBSCRIBED = [
 	"client.connected",
 	"client.disconnected",
 ] as const;
+
+/**
+ * What the loop consumes: a lifecycle event, or the host's marker that it evicted events we
+ * never read (`events.rs` `LogPage.dropped`) — which invalidates our own bookkeeping.
+ */
+type LoopEvent = PolicyEvent | { readonly kind: "dropped" };
 
 /** Narrow a host event to the fields policy needs. Unknown shapes are dropped. */
 const toPolicyEvent = (kind: string, ev: unknown): PolicyEvent | undefined => {
@@ -86,7 +92,12 @@ const plugin = definePluginKit({
 
 		// 3. Bridge the SDK's callback event surface into an Effect queue. The facade is a
 		//    plain object, so no Effect value crosses the plugin boundary (kit's one rule).
-		const queue = yield* Queue.unbounded<PolicyEvent>();
+		const queue = yield* Queue.unbounded<LoopEvent>();
+		// Who is connected right now, by name. This is the ONLY signal for bindOn=client —
+		// RuntimeStatus reports paired clients, not connected ones. Trusting our own
+		// bookkeeping is sound because the SDK reconnects with `Last-Event-ID` and the host
+		// replays from its ring; the one case that can desync is announced (see "dropped").
+		const connected = yield* Ref.make(new Set<string>());
 		const unsubscribes: Array<() => void> = [];
 		for (const kind of SUBSCRIBED) {
 			unsubscribes.push(
@@ -96,6 +107,16 @@ const plugin = definePluginKit({
 				}),
 			);
 		}
+		// The host evicted events we never read, so our connected set may be wrong in either
+		// direction. The documented contract is to resync from REST — which cannot tell us
+		// who is connected — so we take the safe direction instead: hand everything back and
+		// start the set empty. A couch that is still there re-binds on its next trigger; the
+		// alternative is holding a device forever on stale bookkeeping.
+		unsubscribes.push(
+			host.facade.events.on("dropped", () => {
+				Queue.offerUnsafe(queue, { kind: "dropped" });
+			}),
+		);
 		yield* Effect.addFinalizer(() =>
 			Effect.sync(() => {
 				for (const off of unsubscribes) off();
@@ -113,7 +134,8 @@ const plugin = definePluginKit({
 			const tick = Effect.gen(function* () {
 				yield* binder.watchdogTick;
 				const current = yield* config.load;
-				yield* idleSweepTick(host, binder, current);
+				const live = yield* Ref.get(connected);
+				yield* idleSweepTick(host, binder, current, live.size);
 			});
 			const background = yield* Effect.forkScoped(
 				tick.pipe(
@@ -145,6 +167,28 @@ const plugin = definePluginKit({
 		yield* Effect.forever(
 			Effect.gen(function* () {
 				const ev = yield* Queue.take(queue);
+
+				if (ev.kind === "dropped") {
+					yield* Effect.logWarning(
+						"events: the host evicted events we had not read — handing everything back and resyncing",
+					);
+					yield* Ref.set(connected, new Set<string>());
+					yield* binder.releaseAll("event stream gap");
+					return;
+				}
+
+				// Track presence for every event, whatever the current trigger, so switching
+				// `bindOn` at runtime does not start from an empty set.
+				if (ev.kind === "client.connected") {
+					yield* Ref.update(connected, (s) => new Set(s).add(ev.client));
+				} else if (ev.kind === "client.disconnected") {
+					yield* Ref.update(connected, (s) => {
+						const next = new Set(s);
+						next.delete(ev.client);
+						return next;
+					});
+				}
+
 				const current = yield* config.load;
 				const held = yield* binder.held;
 				for (const intent of intentsFor(current, held, ev)) {
