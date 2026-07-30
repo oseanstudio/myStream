@@ -1,0 +1,123 @@
+# punktfunk-plugin-virtualhere
+
+Hands a couch's **physical USB device** — a DualSense, a racing wheel, a HOTAS, an arcade
+stick — to the punktfunk host for the length of a session, and gives it back when the
+session ends. The game sees the real device, not an emulated one.
+
+> **VirtualHere is a product of [VirtualHere Pty. Ltd.](https://www.virtualhere.com/) and is
+> sold separately. This plugin is not affiliated with or endorsed by VirtualHere.** It only
+> drives a VirtualHere client you install and license yourself — nothing from VirtualHere is
+> bundled, vendored, or downloaded by this plugin.
+
+## What it does
+
+VirtualHere is a USB-over-IP server/client pair. The **server** runs on the couch, where the
+device is physically plugged in; the **client** runs on the punktfunk host. Mounting the
+device is a one-line command — the hard part is doing it at the right moment, letting go
+afterwards, and never leaving the couch without its controller.
+
+That is this plugin:
+
+- **Rules, not one hard-coded address.** Match a device by name (case-insensitive substring)
+  and it survives the couch rebooting or the device moving port — addresses churn, names
+  don't. Scope a rule to one client, or to one game.
+- **Bracketed on the session.** Bind when the stream starts, release when it stops (or on
+  session/client boundaries — your choice). The couch keeps its own controller the rest of
+  the time.
+- **It gives the device back.** A journal written *before* every mount, an unconditional
+  reconcile on startup, a watchdog, an idle sweep, and a release on clean shutdown. If this
+  plugin is killed mid-stream, the device comes home on the next runner restart.
+- **It tells you why it isn't working.** `doctor` walks the whole two-sided setup and prints
+  a remedy for the first thing that's wrong.
+
+## Requirements
+
+- A punktfunk host (Linux or Windows) with the plugin runner enabled.
+- A **VirtualHere USB Client** on the host, running — ideally installed as a service so it
+  survives logout. ([Download](https://www.virtualhere.com/usb_client_software); free.)
+- A **VirtualHere USB Server** on the couch, sharing the device. Free for one device;
+  a licence is needed beyond that, and to run the client as a service.
+  ([Purchase](https://www.virtualhere.com/purchase).)
+
+Servers exist for Windows, Linux, macOS and Android couches. **There is no VirtualHere
+server for iOS or tvOS**, so Apple mobile couches cannot use this — nothing on the punktfunk
+side can change that.
+
+## Install
+
+```sh
+punktfunk-host plugins add virtualhere
+punktfunk-host plugins enable      # once, if the runner isn't on yet
+```
+
+## Configure
+
+`<config_dir>/virtualhere/config.json`:
+
+```jsonc
+{
+  "bindOn": "stream",              // stream (default) | session | client
+  "rules": [
+    { "id": "pad",   "match": { "name": "DualSense" }, "forClient": "Living Room" },
+    { "id": "wheel", "match": { "name": "Fanatec" },   "forApp": "steam:244210" }
+  ]
+}
+```
+
+| Key | Default | What it does |
+|---|---|---|
+| `bindOn` | `stream` | When to take and give back the device. `stream` is narrowest — only while video actually flows — and is the only trigger carrying both the client and the app, so both filters work. |
+| `rules[].match.name` | — | Case-insensitive substring. The recommended form. Matching more than one visible device binds **nothing** rather than guessing. |
+| `rules[].match.address` | — | An exact VirtualHere address (`couch-deck.11`). Wins over `name`. Brittle across reboots. |
+| `rules[].forClient` | any | Only bind for this punktfunk client name. |
+| `rules[].forApp` | any | Only bind for this app id. `bindOn: "stream"` only. |
+| `rules[].enabled` | `true` | Switch a rule off without deleting it. |
+| `clientBinary` | auto | Absolute path to the VirtualHere client. **Linux/macOS only** — the Windows transport needs no binary. |
+| `watchdogSecs` | `30` | Reconcile our belief with VirtualHere's this often while holding. `0` disables. |
+| `idleSweep` | `true` | Release anything held while nothing is streaming. |
+
+**Only the operator names devices.** Nothing a client sends influences which device gets
+bound. That is deliberate: attaching USB to the host is an input-trust escalation, and a
+couch that could name its own device could attach a virtual *keyboard*.
+
+## CLI
+
+```sh
+punktfunk-plugin-virtualhere list      # what VirtualHere can currently see
+punktfunk-plugin-virtualhere status    # what this plugin currently holds
+punktfunk-plugin-virtualhere bind pad  # manual override
+punktfunk-plugin-virtualhere release   # hand everything back now
+punktfunk-plugin-virtualhere doctor    # the precondition ladder — paste this into support threads
+```
+
+## How it talks to VirtualHere
+
+Platform-split, and deliberately so:
+
+- **Windows** — the plugin speaks the `\\.\pipe\vhclient` named pipe directly. Each
+  connection gets its own pipe instance, so request and response are correlated. Verified
+  working from the runner's low-privilege `NT AUTHORITY\LocalService` account; the vendor's
+  `-t` CLI wrapper hangs indefinitely in that context, so we do not use it.
+- **Linux/macOS** — the plugin shells out to the vendor's `-t` one-shot. Here the IPC is two
+  FIFOs and the response FIFO is a shared global with no correlation id, so reading it
+  ourselves would steal other consumers' replies.
+
+Every call is serialized, argv-only (never a shell), and addresses are validated before they
+reach a verb.
+
+## Development
+
+```sh
+bun install
+bun run typecheck
+bun test
+bun run build
+```
+
+Layout: `contract/` is the shared schema + DTOs, `plugin/` is the runner-side plugin built on
+[`@punktfunk/plugin-kit`](https://git.unom.io/unom/punktfunk/src/branch/main/plugin-kit).
+A console UI is planned but not yet built.
+
+## Licence
+
+MIT OR Apache-2.0. See [LICENSE](LICENSE).
