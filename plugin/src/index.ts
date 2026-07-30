@@ -12,6 +12,7 @@ import { vhLayer } from "./layer.js";
 import { makeApi } from "./services/api.js";
 import { VhBinder } from "./services/binder.js";
 import { VhConfig } from "./services/config.js";
+import { idleSweepTick } from "./services/idle.js";
 
 export const PLUGIN_NAME = "virtualhere";
 export const UI_TITLE = "VirtualHere";
@@ -106,15 +107,23 @@ const plugin = definePluginKit({
 			`virtualhere: ready — bindOn=${settings.bindOn}, ${settings.rules.filter((r) => r.enabled).length} enabled rule(s)`,
 		);
 
-		// 4. Watchdog + idle sweep, in the background.
+		// 4. Watchdog + idle sweep share one background tick. Both re-read config each pass,
+		//    so a saved change takes effect without a restart.
 		if (settings.watchdogSecs > 0) {
-			const watchdog = yield* Effect.forkScoped(
-				binder.watchdogTick.pipe(
+			const tick = Effect.gen(function* () {
+				yield* binder.watchdogTick;
+				const current = yield* config.load;
+				yield* idleSweepTick(host, binder, current);
+			});
+			const background = yield* Effect.forkScoped(
+				tick.pipe(
+					// A failing tick must never kill the fiber — the next pass may well succeed,
+					// and a dead sweep is a device that stays stranded.
 					Effect.catchCause((cause) => Effect.logDebug(`watchdog: ${cause}`)),
 					Effect.repeat(Schedule.spaced(`${settings.watchdogSecs} seconds`)),
 				),
 			);
-			yield* Effect.addFinalizer(() => Fiber.interrupt(watchdog));
+			yield* Effect.addFinalizer(() => Fiber.interrupt(background));
 		}
 
 		// 5. The console surface. A UI that cannot come up must never stop the binder —

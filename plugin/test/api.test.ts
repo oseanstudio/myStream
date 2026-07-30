@@ -36,7 +36,12 @@ const heldPad: Held = {
 
 const stubIpc = (over: Partial<VhIpcService> = {}): VhIpcService => ({
 	kind: "pipe",
-	send: () => Effect.succeed(LIST_REPLY),
+	// Verb-aware: the ladder sends LIST *and* LIST LICENSES, and answering both with the
+	// device listing would make the licence line nonsense.
+	send: (verb) =>
+		Effect.succeed(
+			verb === "LIST LICENSES" ? "Unlimited device license" : LIST_REPLY,
+		),
 	command: () => Effect.succeed("OK"),
 	health: Effect.succeed({ ok: true, lastOkMs: 1_000 }),
 	...over,
@@ -158,6 +163,10 @@ describe("GET /api/diagnostics", () => {
 		for (const c of failing) expect(typeof c.remedy).toBe("string");
 		// The stub client reports it is not a service, so that check must be present.
 		expect(body.checks.some((c) => c.id === "service")).toBe(true);
+		// Licence state is surfaced up front, not left to fail at bind time.
+		expect(body.checks.find((c) => c.id === "licences")?.detail).toBe(
+			"Unlimited device license",
+		);
 	});
 });
 

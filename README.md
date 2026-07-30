@@ -77,8 +77,8 @@ punktfunk-host plugins enable      # once, if the runner isn't on yet
 | `rules[].forApp` | any | Only bind for this app id. `bindOn: "stream"` only. |
 | `rules[].enabled` | `true` | Switch a rule off without deleting it. |
 | `clientBinary` | auto | Absolute path to the VirtualHere client. **Linux/macOS only** — the Windows transport needs no binary. |
-| `watchdogSecs` | `30` | Reconcile our belief with VirtualHere's this often while holding. `0` disables. |
-| `idleSweep` | `true` | Release anything held while nothing is streaming. |
+| `watchdogSecs` | `30` | How often the background pass runs: reconcile our belief with VirtualHere's, and sweep if idle. `0` disables both. |
+| `idleSweep` | `true` | Hand back anything still held while the host reports no stream and no session — the backstop for a stop event that never arrived. Does nothing under `bindOn: "client"`, because the host reports *paired* clients, not connected ones, so there is no signal that tells "the couch disconnected" apart from "the couch is idle in its library". |
 
 **Only the operator names devices.** Nothing a client sends influences which device gets
 bound. That is deliberate: attaching USB to the host is an input-trust escalation, and a

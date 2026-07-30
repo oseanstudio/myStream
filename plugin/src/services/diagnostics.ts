@@ -28,6 +28,20 @@ const bad = (
 ): Precondition => ({ id, label, ok: false, detail, remedy });
 
 /**
+ * `LIST LICENSES` is free-form vendor text and we do not parse it into a verdict — claiming
+ * a licence is or isn't valid on our reading of their output would be worse than useless.
+ * Collapse it to one line and let the operator read it.
+ */
+export const summariseLicences = (reply: string): string => {
+	const lines = reply
+		.split(/\r?\n/)
+		.map((l) => l.trim())
+		.filter((l) => l !== "");
+	if (lines.length === 0) return "none reported";
+	return lines.join("; ");
+};
+
+/**
  * Walk the ladder in order. It deliberately does NOT stop at the first failure: an operator
  * debugging a two-sided setup wants the whole picture, and a later check often explains an
  * earlier one (no devices visible *because* the client isn't running).
@@ -82,6 +96,20 @@ export const runDiagnostics = (
 			);
 		} else {
 			checks.push(ok("service", "Running as a service", "yes"));
+		}
+
+		// Licence state, read-only and informational. Surfaced HERE rather than left to
+		// surface at bind time, because the free tier's limits (one shared device; and a
+		// client-as-a-service that VirtualHere documents as requiring a purchased server)
+		// otherwise present as an inexplicable failure halfway through a game.
+		const licences = yield* ipc.send("LIST LICENSES").pipe(
+			Effect.map((t) => t.trim()),
+			Effect.catch(() => Effect.succeed("")),
+		);
+		if (licences !== "") {
+			checks.push(
+				ok("licences", "VirtualHere licences", summariseLicences(licences)),
+			);
 		}
 
 		const devices = parseDeviceList(reply.text);
