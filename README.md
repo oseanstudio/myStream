@@ -113,8 +113,8 @@ reach a verb.
 
 The FIFOs are in `/tmp`, so the plugin runner has to see the *real* `/tmp`. Punktfunk's
 `punktfunk-scripting` unit used to set `PrivateTmp=yes`, which gave it a private one — the plugin
-launched `vhclient` fine and could then never reach the daemon behind it. Fixed host-side in
-punktfunk 0.23.1; on an older host, apply the drop-in yourself:
+launched `vhclient` fine and could then never reach the daemon behind it. Fixed host-side after
+punktfunk 0.23.0; on a host that predates the fix, apply the drop-in yourself:
 
 ```sh
 systemctl --user edit punktfunk-scripting
@@ -131,7 +131,7 @@ systemctl --user restart punktfunk-scripting
 ### Where the logs are
 
 Plugin output goes to the punktfunk web console's **Logs** page — pick the **Plugins** filter.
-(On a host older than 0.23.1 that page carries host lines only; use
+(On a host at 0.23.0 or older that page carries host lines only; use
 `journalctl --user -u punktfunk-scripting -f` on Linux, and on Windows run the runner in the
 foreground, since its scheduled task writes no log file.)
 
