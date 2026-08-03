@@ -76,7 +76,7 @@ punktfunk-host plugins enable      # once, if the runner isn't on yet
 | `rules[].forClient` | any | Only bind for this punktfunk client name. |
 | `rules[].forApp` | any | Only bind for this app id. `bindOn: "stream"` only. |
 | `rules[].enabled` | `true` | Switch a rule off without deleting it. |
-| `clientBinary` | auto | Absolute path to the VirtualHere client. **Linux/macOS only** — the Windows transport needs no binary. |
+| `clientBinary` | auto | Absolute path to the VirtualHere client. **Linux/macOS only** — the Windows transport talks a named pipe and needs no binary, so setting this on Windows does nothing. Must be **absolute**: a bare name is refused rather than executed, because it would resolve from the plugin runner's `PATH` and not from the shell you tested in. Left unset, the plugin looks for `vhclientx86_64`, `vhclientarm64`, `vhclienti386` and `vhclientarmhf` on `PATH` (`vhclientosx` on macOS). |
 | `watchdogSecs` | `30` | How often the background pass runs: reconcile our belief with VirtualHere's, and sweep if idle. `0` disables both. |
 | `idleSweep` | `true` | Hand back anything still held once the host reports no stream and no session — the backstop for a stop event that never arrived. Under `bindOn: "client"` it additionally waits until the last couch has disconnected, so the device still stays with the host between streams. |
 
@@ -108,6 +108,32 @@ Platform-split, and deliberately so:
 
 Every call is serialized, argv-only (never a shell), and addresses are validated before they
 reach a verb.
+
+### If it works in your shell but not from the plugin (Linux)
+
+The FIFOs are in `/tmp`, so the plugin runner has to see the *real* `/tmp`. Punktfunk's
+`punktfunk-scripting` unit used to set `PrivateTmp=yes`, which gave it a private one — the plugin
+launched `vhclient` fine and could then never reach the daemon behind it. Fixed host-side after
+punktfunk 0.23.0; on a host that predates the fix, apply the drop-in yourself:
+
+```sh
+systemctl --user edit punktfunk-scripting
+```
+```ini
+[Service]
+PrivateTmp=no
+ReadWritePaths=/tmp
+```
+```sh
+systemctl --user restart punktfunk-scripting
+```
+
+### Where the logs are
+
+Plugin output goes to the punktfunk web console's **Logs** page — pick the **Plugins** filter.
+(On a host at 0.23.0 or older that page carries host lines only; use
+`journalctl --user -u punktfunk-scripting -f` on Linux, and on Windows run the runner in the
+foreground, since its scheduled task writes no log file.)
 
 ## Development
 

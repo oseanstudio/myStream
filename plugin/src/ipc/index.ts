@@ -15,7 +15,11 @@ import { makeExecBackend, resolveBinary } from "./exec.js";
 import { pipeBackend } from "./pipe.js";
 import { type VhIpcBackend, type VhIpcError, VhVerbRejected } from "./types.js";
 
-export { KNOWN_BINARIES, resolveBinary } from "./exec.js";
+export {
+	type BinaryResolution,
+	KNOWN_BINARIES,
+	resolveBinary,
+} from "./exec.js";
 export { PIPE_PATH } from "./pipe.js";
 export * from "./types.js";
 
