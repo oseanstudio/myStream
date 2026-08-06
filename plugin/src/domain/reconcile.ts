@@ -35,7 +35,6 @@ const sourceKey = (g: ExportedGame): string => g.source ?? "(none)";
 export interface ComputeInput {
 	readonly exp: LibraryExport;
 	readonly config: Config;
-	readonly platform?: NodeJS.Platform;
 	/** Art builder (IO lives in the engine; tests pass a stub). */
 	readonly artFor: (game: ExportedGame) => Artwork | undefined;
 }
@@ -53,7 +52,6 @@ const WARN_ENTRIES = 3000;
 export const computeEntries = ({
 	exp,
 	config,
-	platform = process.platform,
 	artFor,
 }: ComputeInput): ComputeResult => {
 	const { filter } = config;
