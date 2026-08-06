@@ -5,7 +5,7 @@ import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { artFile } from "../src/plugin.js";
+import { artFile, launcherEntries } from "../src/plugin.js";
 
 describe("cover-art lookup", () => {
 	test("refuses a slug that could escape the art roots", () => {
@@ -60,5 +60,32 @@ describe("cover-art lookup", () => {
 		} finally {
 			fs.rmSync(file, { force: true });
 		}
+	});
+});
+
+describe("the launcher tile", () => {
+	test("is published by default, valued by store id and never by a command", () => {
+		// Design D4 + D1: the plugin names a launcher, the host builds the command. A `command`
+		// kind here would be refused outright — the 2026-08-05 review made that operator-only —
+		// so `launcher_ui` valued "lutris" is the only shape that can work, and the host's
+		// `valid_launcher_ui` allow-list is what validates it inbound.
+		const tiles = launcherEntries({});
+		expect(tiles).toHaveLength(1);
+		expect(tiles[0]).toMatchObject({
+			role: "launcher",
+			launch: { kind: "launcher_ui", value: "lutris" },
+		});
+		// `lutris:launcher` — real Lutris ids are numeric, so this cannot collide with a game.
+		expect(tiles[0]?.external_id).toBe("launcher");
+		expect(tiles[0]?.title).toBe("Lutris");
+		// Deliberately art-less: a square app icon cover-cropped into a 2:3 tile looks broken, and
+		// the clients render an art-less launcher entry as "opens Lutris" on purpose.
+		expect(tiles[0]?.art).toBeUndefined();
+	});
+
+	test("an operator can turn it off", () => {
+		expect(launcherEntries({ launcher: false })).toEqual([]);
+		// Absent means default-on, which is what an untouched config decodes to.
+		expect(launcherEntries({ launcher: true })).toHaveLength(1);
 	});
 });
