@@ -16,23 +16,19 @@ import type { Artwork, ProviderEntry } from "@punktfunk/plugin-kit/wire";
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const isGuid = (id: string): boolean => GUID.test(id);
 
-/** The launch command for a Playnite game: hand the `playnite://` URI to Playnite so IT
- *  performs the real launch (any store or emulator, uniformly). The host runs `command`
- *  values via `cmd.exe /c <value>` in the interactive session, so `start "" "<uri>"`
- *  invokes the URI handler. */
-export const launchCommand = (
-	id: string,
-	platform: NodeJS.Platform = process.platform,
-): ProviderEntry["launch"] => {
-	const uri = `playnite://playnite/start/${id}`;
-	// Playnite is Windows-only; the Windows host is the supported target. `start ""` gives
-	// cmd an (empty) window title so a quoted URI isn't mistaken for one.
-	if (platform === "win32") {
-		return { kind: "command", value: `start "" "${uri}"` };
-	}
-	// Best-effort elsewhere (Wine/portable): a desktop opener resolves the handler.
-	return { kind: "command", value: `xdg-open "${uri}"` };
-};
+/**
+ * How the host launches a Playnite title: the `playnite` kind, valued by the game's GUID.
+ *
+ * This used to be `kind: "command"` (a `start \"\" \"playnite://…\"` shell line). The 2026-08-05
+ * security review made `command` operator-only, which refuses a PLUGIN's whole reconcile payload —
+ * so every entry here, launcher tile included, was unpublishable until the host grew a typed
+ * `playnite` kind. The host now builds the URI itself and hands it to explorer.exe (D1: the plugin
+ * supplies a validated value, never a command line), and it GUID-validates the value on the way in.
+ */
+export const launchSpec = (id: string): ProviderEntry["launch"] => ({
+	kind: "playnite",
+	value: id,
+});
 
 const sourceKey = (g: ExportedGame): string => g.source ?? "(none)";
 
@@ -118,7 +114,7 @@ export const computeEntries = ({
 		entries.push({
 			external_id: g.id,
 			title,
-			launch: launchCommand(g.id, platform),
+			launch: launchSpec(g.id),
 			// `art` and `detect` are optionalKeys — omit them, never set them to undefined.
 			...(art ? { art } : {}),
 			...(installDir ? { detect: { install_dir: installDir } } : {}),
@@ -130,9 +126,31 @@ export const computeEntries = ({
 	// Stable order (by title) so the reconcile fingerprint is deterministic across reads.
 	entries.sort((a, b) => a.title.localeCompare(b.title));
 
-	if (config.art.mode === "dataurl" && entries.length > WARN_ENTRIES) {
+	// How many GAMES were included — captured before the launcher tile joins them, so the report
+	// keeps meaning "titles synced".
+	const includedGames = entries.length;
+
+	// The tile that opens Playnite's own Fullscreen UI (design D4). Appended after the sort, so it
+	// never perturbs the games' order; clients group launcher entries ahead of titles themselves,
+	// so its position in the payload does not matter.
+	//
+	// `launcher_ui` is valued by store id and the host resolves it to Playnite's
+	// Playnite.FullscreenApp.exe. Fullscreen, not Desktop, is deliberate — and it is also why this
+	// cannot ride the `playnite://` URI the games use: that handler is registered to the DESKTOP
+	// app, so no URI can open fullscreen mode at all.
+	if (config.launcher) {
+		entries.push({
+			// Playnite ids are GUIDs, so this cannot collide with a game.
+			external_id: "launcher",
+			title: "Playnite",
+			role: "launcher",
+			launch: { kind: "launcher_ui", value: "playnite" },
+		});
+	}
+
+	if (config.art.mode === "dataurl" && includedGames > WARN_ENTRIES) {
 		warnings.push(
-			`${entries.length} entries with art.mode "dataurl" — inlined covers will exceed the host's reconcile body limit. Switch to art.mode "host" (the default), which serves covers by path.`,
+			`${includedGames} entries with art.mode "dataurl" — inlined covers will exceed the host's reconcile body limit. Switch to art.mode "host" (the default), which serves covers by path.`,
 		);
 	}
 
@@ -142,7 +160,7 @@ export const computeEntries = ({
 			generatedAt: exp.generatedAt,
 			schemaVersion: exp.schema,
 			considered: exp.games.length,
-			included: entries.length,
+			included: includedGames,
 			skipped,
 			excluded,
 			warnings,

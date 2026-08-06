@@ -12,13 +12,13 @@
       "name": "@playnite/contract",
       "version": "0.0.0",
       "devDependencies": {
-        "@punktfunk/plugin-kit": "^0.2.0",
+        "@punktfunk/plugin-kit": "^0.3.0",
         "@types/bun": "^1.3.0",
         "effect": "4.0.0-beta.99",
         "typescript": "^5.9.3",
       },
       "peerDependencies": {
-        "@punktfunk/plugin-kit": "^0.2.0",
+        "@punktfunk/plugin-kit": "^0.3.0",
         "effect": "^4.0.0-beta.99",
       },
     },
@@ -30,7 +30,7 @@
       },
       "dependencies": {
         "@punktfunk/host": "^0.1.2",
-        "@punktfunk/plugin-kit": "^0.2.0",
+        "@punktfunk/plugin-kit": "^0.3.0",
         "effect": "^4.0.0-beta.99",
       },
       "devDependencies": {
@@ -44,7 +44,7 @@
       "dependencies": {
         "@effect/atom-react": "4.0.0-beta.99",
         "@fontsource-variable/geist": "^5.2.9",
-        "@punktfunk/plugin-kit": "^0.2.0",
+        "@punktfunk/plugin-kit": "^0.3.0",
         "@unom/app-ui": "^0.2.0",
         "@unom/style": "^0.4.4",
         "@unom/ui": "^0.9.1",
@@ -494,7 +494,7 @@
 
     "@punktfunk/host": ["@punktfunk/host@0.1.2", "https://git.unom.io/api/packages/unom/npm/%40punktfunk%2Fhost/-/0.1.2/host-0.1.2.tgz", { "optionalDependencies": { "undici": "^7.0.0" }, "peerDependencies": { "effect": "^4.0.0-beta.98" }, "bin": { "punktfunk-scripting": "dist/runner-cli.js" } }, "sha512-mZXIocLWAeXXl3nU5YmVJp1rp74ZXhphTI67nWnqkqXZTxUsNHE9GG5BQvclI0TCjnVn+bx95zi/3w0kTIMKzw=="],
 
-    "@punktfunk/plugin-kit": ["@punktfunk/plugin-kit@0.2.0", "https://git.unom.io/api/packages/unom/npm/%40punktfunk%2Fplugin-kit/-/0.2.0/plugin-kit-0.2.0.tgz", { "peerDependencies": { "@punktfunk/host": "^0.1.2", "effect": "^4.0.0-beta.98", "react": "^19.2.0" }, "optionalPeers": ["react"] }, "sha512-i2MykPPiwD2T13w/DixjjQ7JjbqFcgyFlYiHz8DHvBdMfNA+AKl0HWEMHCqtC8woRVt5/DkytXVFV+g39LrX7w=="],
+    "@punktfunk/plugin-kit": ["@punktfunk/plugin-kit@0.3.0", "https://git.unom.io/api/packages/unom/npm/%40punktfunk%2Fplugin-kit/-/0.3.0/plugin-kit-0.3.0.tgz", { "peerDependencies": { "@punktfunk/host": "^0.1.2", "effect": "^4.0.0-beta.98", "react": "^19.2.0" }, "optionalPeers": ["react"] }, "sha512-BoDSfQPzzRBDUHB1wq61oOOHNrEJwzDC2Tij2sJQ8cpSlVn+6HmRwdczbrbGaYxKOqatiu0rd2iMn955L8vurw=="],
 
     "@punktfunk/plugin-playnite": ["@punktfunk/plugin-playnite@workspace:plugin"],
 

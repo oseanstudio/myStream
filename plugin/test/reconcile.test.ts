@@ -4,7 +4,7 @@ import { resolveConfig } from "@playnite/contract";
 import {
 	computeEntries,
 	isGuid,
-	launchCommand,
+	launchSpec,
 } from "../src/domain/reconcile.js";
 
 const G1 = "11111111-1111-1111-1111-111111111111";
@@ -33,6 +33,13 @@ const exp = (games: ExportedGame[]): LibraryExport => ({
 
 const noArt = () => undefined;
 
+/**
+ * Config for the game-oriented tests: the launcher tile has its own describe below, and leaving it
+ * on by default would put every `entries.length` assertion in this file off by one.
+ */
+const cfg = (over: Record<string, unknown> = {}) =>
+	resolveConfig({ launcher: false, ...over });
+
 describe("isGuid", () => {
 	test("accepts a real Playnite guid", () => {
 		expect(isGuid(G1)).toBe(true);
@@ -43,15 +50,18 @@ describe("isGuid", () => {
 	});
 });
 
-describe("launchCommand", () => {
-	test("Windows uses start + playnite:// uri", () => {
-		expect(launchCommand(G1, "win32")).toEqual({
-			kind: "command",
-			value: `start "" "playnite://playnite/start/${G1}"`,
-		});
+describe("launchSpec", () => {
+	test("uses the typed playnite kind, valued by the game GUID", () => {
+		// NOT `kind: "command"`. The 2026-08-05 security review made `command` operator-only, so a
+		// plugin publishing one has its ENTIRE reconcile refused — every title and the launcher
+		// tile with it. The host owns building the `playnite://` URI from this value (D1).
+		expect(launchSpec(G1)).toEqual({ kind: "playnite", value: G1 });
 	});
-	test("non-Windows falls back to xdg-open", () => {
-		expect(launchCommand(G1, "linux")?.value).toContain("xdg-open");
+	test("carries no command line at all", () => {
+		const spec = launchSpec(G1);
+		expect(spec?.kind).not.toBe("command");
+		expect(spec?.value).not.toContain("playnite://");
+		expect(spec?.value).not.toContain("start ");
 	});
 });
 
@@ -59,7 +69,7 @@ describe("computeEntries filtering", () => {
 	test("installedOnly drops uninstalled games", () => {
 		const { entries, report } = computeEntries({
 			exp: exp([game({ id: G1 }), game({ id: G2, installed: false })]),
-			config: resolveConfig({}),
+			config: cfg({}),
 			platform: "win32",
 			artFor: noArt,
 		});
@@ -72,7 +82,7 @@ describe("computeEntries filtering", () => {
 		expect(
 			computeEntries({
 				exp: hidden,
-				config: resolveConfig({}),
+				config: cfg({}),
 				platform: "win32",
 				artFor: noArt,
 			}).entries.length,
@@ -80,7 +90,7 @@ describe("computeEntries filtering", () => {
 		expect(
 			computeEntries({
 				exp: hidden,
-				config: resolveConfig({ filter: { includeHidden: true } }),
+				config: cfg({ filter: { includeHidden: true } }),
 				platform: "win32",
 				artFor: noArt,
 			}).entries.length,
@@ -94,7 +104,7 @@ describe("computeEntries filtering", () => {
 		]);
 		const only = computeEntries({
 			exp: games,
-			config: resolveConfig({ filter: { sources: ["steam"] } }),
+			config: cfg({ filter: { sources: ["steam"] } }),
 			platform: "win32",
 			artFor: noArt,
 		});
@@ -102,7 +112,7 @@ describe("computeEntries filtering", () => {
 
 		const without = computeEntries({
 			exp: games,
-			config: resolveConfig({ filter: { excludeSources: ["GOG"] } }),
+			config: cfg({ filter: { excludeSources: ["GOG"] } }),
 			platform: "win32",
 			artFor: noArt,
 		});
@@ -112,7 +122,7 @@ describe("computeEntries filtering", () => {
 	test("invalid ids and empty titles are skipped", () => {
 		const { entries, report } = computeEntries({
 			exp: exp([game({ id: "bogus" }), game({ id: G2, name: "  " })]),
-			config: resolveConfig({}),
+			config: cfg({}),
 			platform: "win32",
 			artFor: noArt,
 		});
@@ -129,7 +139,7 @@ describe("computeEntries filtering", () => {
 				game({ id: G1, name: "Zelda", source: "Nintendo" }),
 				game({ id: G2, name: "Antichamber", source: "Steam" }),
 			]),
-			config: resolveConfig({}),
+			config: cfg({}),
 			platform: "win32",
 			artFor: noArt,
 		});
@@ -140,7 +150,7 @@ describe("computeEntries filtering", () => {
 	test("artFor result is attached", () => {
 		const { entries } = computeEntries({
 			exp: exp([game({ id: G1 })]),
-			config: resolveConfig({}),
+			config: cfg({}),
 			platform: "win32",
 			artFor: () => ({ portrait: "data:image/png;base64,AAAA" }),
 		});
@@ -150,7 +160,7 @@ describe("computeEntries filtering", () => {
 	test("the report carries the export's stamp", () => {
 		const { report } = computeEntries({
 			exp: exp([game({ id: G1 })]),
-			config: resolveConfig({}),
+			config: cfg({}),
 			platform: "win32",
 			artFor: noArt,
 		});
@@ -167,7 +177,7 @@ describe("per-game overrides", () => {
 				game({ id: G1, name: "Kept" }),
 				game({ id: G2, name: "Dropped" }),
 			]),
-			config: resolveConfig({ gameOverrides: { [G2]: { exclude: true } } }),
+			config: cfg({ gameOverrides: { [G2]: { exclude: true } } }),
 			platform: "win32",
 			artFor: noArt,
 		});
@@ -179,7 +189,7 @@ describe("per-game overrides", () => {
 	test("`exclude: false` is a no-op (the UI omits the key instead)", () => {
 		const { entries } = computeEntries({
 			exp: exp([game({ id: G1 })]),
-			config: resolveConfig({ gameOverrides: { [G1]: { exclude: false } } }),
+			config: cfg({ gameOverrides: { [G1]: { exclude: false } } }),
 			platform: "win32",
 			artFor: noArt,
 		});
@@ -189,7 +199,7 @@ describe("per-game overrides", () => {
 	test("a game already filtered out is not double-reported as excluded", () => {
 		const { report } = computeEntries({
 			exp: exp([game({ id: G1, installed: false })]),
-			config: resolveConfig({ gameOverrides: { [G1]: { exclude: true } } }),
+			config: cfg({ gameOverrides: { [G1]: { exclude: true } } }),
 			platform: "win32",
 			artFor: noArt,
 		});
@@ -208,7 +218,7 @@ describe("dataurl guard rail", () => {
 		);
 		const { report } = computeEntries({
 			exp: exp(many),
-			config: resolveConfig({ art: { mode: "dataurl" } }),
+			config: cfg({ art: { mode: "dataurl" } }),
 			platform: "win32",
 			artFor: noArt,
 		});
@@ -218,7 +228,7 @@ describe("dataurl guard rail", () => {
 	test("host mode never warns", () => {
 		const { report } = computeEntries({
 			exp: exp([game({ id: G1 })]),
-			config: resolveConfig({ art: { mode: "host" } }),
+			config: cfg({ art: { mode: "host" } }),
 			platform: "win32",
 			artFor: noArt,
 		});
@@ -251,12 +261,47 @@ describe("detect hint", () => {
 	test("a blank install dir is treated as no install dir", () => {
 		const { entries } = computeEntries({
 			exp: exp([game({ id: G1, installDir: "   " })]),
-			config: resolveConfig({}),
+			config: cfg({}),
 			platform: "win32",
 			artFor: noArt,
 		});
 		const entry = entries[0];
 		expect(entry).toBeDefined();
 		expect("detect" in (entry ?? {})).toBe(false);
+	});
+});
+
+describe("the launcher tile", () => {
+	// Deliberately `resolveConfig`, not `cfg` — these tests are about the DEFAULT, which is on.
+	const withLauncher = (over: Record<string, unknown> = {}) =>
+		computeEntries({
+			exp: exp([game({ id: G1, name: "A Game" })]),
+			config: resolveConfig(over),
+			artFor: noArt,
+		});
+
+	test("is published by default and opens Playnite's own UI", () => {
+		const { entries } = withLauncher();
+		const tile = entries.find((e) => e.role === "launcher");
+		expect(tile).toBeDefined();
+		expect(tile?.external_id).toBe("launcher");
+		expect(tile?.title).toBe("Playnite");
+		// Valued by store id — the host resolves it to Playnite.FullscreenApp.exe. The games'
+		// `playnite://` URI cannot do this: that handler is registered to the DESKTOP app.
+		expect(tile?.launch).toEqual({ kind: "launcher_ui", value: "playnite" });
+	});
+
+	test("does not count as a synced title, and games keep their order", () => {
+		const { entries, report } = withLauncher();
+		// One game in, one game reported — the tile is not a title.
+		expect(report.included).toBe(1);
+		expect(entries.filter((e) => e.role !== "launcher")).toHaveLength(1);
+		// Appended last, so it never perturbs the by-title sort the fingerprint depends on.
+		expect(entries[entries.length - 1]?.role).toBe("launcher");
+	});
+
+	test("an operator can turn it off", () => {
+		const { entries } = withLauncher({ launcher: false });
+		expect(entries.some((e) => e.role === "launcher")).toBe(false);
 	});
 });

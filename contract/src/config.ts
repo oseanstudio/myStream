@@ -75,6 +75,12 @@ export const PlayniteConfigSchema = Schema.Struct({
 	sync: withDefault(SyncOptions, {}),
 	filter: withDefault(FilterOptions, {}),
 	art: withDefault(ArtOptions, {}),
+	/**
+	 * Publish a tile that opens Playnite's own Fullscreen UI (design D4) alongside the games. On
+	 * by default: on a TV over a stream, Playnite's fullscreen mode is the thing you actually want
+	 * to reach, and it costs one tile.
+	 */
+	launcher: withDefault(Schema.Boolean, true),
 	gameOverrides: withDefault(Schema.Record(Schema.String, GameOverride), {}),
 });
 
