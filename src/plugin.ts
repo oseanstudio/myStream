@@ -1,0 +1,237 @@
+// The Epic Games Store library source: your installed Epic titles, in the host's library.
+//
+// Everything below `scan` is Epic-specific parsing. Everything else — claiming the `epic` store so
+// these entries keep the ids the host's own scanner gave them, the sync engine, the `__config`
+// surface the console renders settings from, the console registration, and the `detect` / `scan` /
+// `parity` / `uninstall` CLI verbs — comes from `defineLibraryPlugin`.
+//
+// Ported from the host's in-tree scanner (crates/punktfunk-host/src/library/epic.rs). The launch
+// VALUE (the `namespace:catalogItemId:appName` triple) and the `epic` launch kind are unchanged:
+// the host still owns turning that into a `com.epicgames.launcher://` URI, so this plugin never
+// constructs a command line (D1).
+//
+// Runs under the plugin runner's principal — NT AUTHORITY\LocalService on Windows. Everything read
+// here lives under `%ProgramData%`, which was verified readable as LocalService on hardware
+// (2026-08-06); nothing reaches for HKCU or a user profile, neither of which that principal can see.
+import * as path from "node:path";
+import {
+	defineLibraryPlugin,
+	isDir,
+	isFile,
+	listDir,
+	MAX_CACHE_BYTES,
+	MAX_MANIFEST_BYTES,
+	readBytesCapped,
+	readJsonCapped,
+} from "@punktfunk/plugin-kit/library";
+import type { Artwork, ProviderEntry } from "@punktfunk/plugin-kit/wire";
+import { Effect, Schema } from "effect";
+
+const EpicConfig = Schema.Struct({
+	/**
+	 * Where the Epic launcher keeps its machine-wide data, when it isn't in the standard place.
+	 * Annotated because the console's generic settings form derives its label and help from exactly
+	 * these.
+	 */
+	dataDir: Schema.optionalKey(
+		Schema.String.annotate({
+			title: "Epic data folder",
+			description:
+				"Absolute path to Epic's Data directory. Leave empty to find it automatically.",
+		}),
+	),
+	/**
+	 * Publish a tile that opens the Epic launcher itself (design D4). OFF by default, and refused
+	 * by the host today: `launcher_ui` has no verified `"epic"` activation yet, so a tile would be
+	 * a card that does nothing. The switch exists so enabling it is a one-line change later.
+	 */
+	launcher: Schema.Boolean.annotate({
+		title: "Show an Epic launcher tile",
+		description:
+			"Add a tile that opens the Epic launcher itself. Not supported by the host yet.",
+	}).pipe(
+		Schema.withDecodingDefaultKey(Effect.succeed(false), {
+			encodingStrategy: "omit",
+		}),
+	),
+});
+
+/** `%ProgramData%\Epic\EpicGamesLauncher\Data` — machine-wide, and readable as LocalService. */
+const defaultDataDir = (): string =>
+	path.join(
+		process.env.ProgramData ?? "C:\\ProgramData",
+		"Epic",
+		"EpicGamesLauncher",
+		"Data",
+	);
+
+const dataDir = (cfg: { dataDir?: string }): string =>
+	cfg.dataDir?.trim() ? cfg.dataDir : defaultDataDir();
+
+/** One `.item` manifest, in the fields this reads. */
+interface Manifest {
+	readonly AppName?: string;
+	readonly DisplayName?: string;
+	readonly InstallLocation?: string;
+	readonly LaunchExecutable?: string;
+	readonly CatalogNamespace?: string;
+	readonly CatalogItemId?: string;
+	readonly AppCategories?: string[];
+}
+
+/**
+ * Map one `.item` manifest to an entry, or `undefined` if it isn't a launchable game.
+ *
+ * The filter is Playnite's proven EXCLUSION list — skip `UE_*` Unreal Engine components, skip a
+ * DLC/addon unless it is `addons/launchable` — rather than a positive `games`-category match, which
+ * drops legitimate titles. Carried over from the Rust scanner unchanged, because the parity gate
+ * compares exactly this set.
+ */
+export const entryFromManifest = (
+	m: Manifest,
+	art: ReadonlyMap<string, Artwork>,
+): ProviderEntry | undefined => {
+	const appName = m.AppName;
+	if (!appName) return undefined;
+	if (appName.startsWith("UE_")) return undefined; // an engine component, not a game
+
+	const cats = m.AppCategories ?? [];
+	if (cats.includes("addons") && !cats.includes("addons/launchable")) {
+		return undefined; // non-launchable DLC
+	}
+
+	// Drop stale records whose install dir is gone.
+	const install = m.InstallLocation;
+	if (!install || !isDir(install)) return undefined;
+
+	const namespace = m.CatalogNamespace ?? "";
+	const catalog = m.CatalogItemId ?? "";
+	// The robust launch form is the namespace:catalogItemId:appName triple; fall back to the bare
+	// appName when those ids are absent (some manifests lack them) — never drop the launch entirely.
+	const value =
+		namespace && catalog ? `${namespace}:${catalog}:${appName}` : appName;
+
+	// The manifest's own `LaunchExecutable` is exact when it is really there; the install dir covers
+	// the rest. Epic hands off to its launcher, so the host never owns the game's process and this
+	// hint is what keeps the session tied to the game rather than to the shim.
+	const exe = m.LaunchExecutable
+		? path.join(install, m.LaunchExecutable)
+		: undefined;
+	const detect =
+		exe && isFile(exe)
+			? { exe, install_dir: install }
+			: { install_dir: install };
+
+	return {
+		// The host composes `epic:<external_id>` — byte-identical to the built-in scanner.
+		external_id: appName,
+		title: m.DisplayName ?? appName,
+		launch: { kind: "epic", value },
+		...(art.has(catalog) ? { art: art.get(catalog) as Artwork } : {}),
+		detect,
+		platform: "PC",
+	};
+};
+
+/**
+ * `catcache.bin` → catalogItemId → artwork, from each item's `keyImages`.
+ *
+ * Best-effort by design: the format is community-reverse-engineered and can lag a fresh install, so
+ * every failure path yields an empty map and titles simply show no art. Size-capped before the
+ * base64 and JSON decodes each make another copy — a local unprivileged user can plant a file under
+ * Epic's Users-writable data dir, and this runs on the host (security-review 2026-06-28 S4).
+ */
+export const artIndex = (catcache: string): Map<string, Artwork> => {
+	const map = new Map<string, Artwork>();
+	const raw = readBytesCapped(catcache, MAX_CACHE_BYTES);
+	if (!raw) return map;
+
+	let items: unknown;
+	try {
+		// `raw` is a Uint8Array whose CONTENT is base64 text — and `Uint8Array.toString()` takes no
+		// encoding (that is a Buffer method), so it has to be wrapped before either decode.
+		const b64 = Buffer.from(raw).toString("utf8");
+		items = JSON.parse(Buffer.from(b64, "base64").toString("utf8"));
+	} catch {
+		return map;
+	}
+	if (!Array.isArray(items)) return map;
+
+	for (const item of items as Array<Record<string, unknown>>) {
+		const cat = (item.id ?? item.catalogItemId) as string | undefined;
+		const images = item.keyImages;
+		if (typeof cat !== "string" || !Array.isArray(images)) continue;
+
+		let portrait: string | undefined;
+		let hero: string | undefined;
+		let logo: string | undefined;
+		for (const img of images as Array<Record<string, unknown>>) {
+			const ty = img.type;
+			const url = img.url;
+			if (typeof ty !== "string" || typeof url !== "string") continue;
+			// Only http(s): the value is rendered by clients, and a `file:`/`data:` URL from a
+			// community-parsed cache has no business reaching them.
+			if (!url.startsWith("http://") && !url.startsWith("https://")) continue;
+			if (ty === "DieselGameBoxTall") portrait = url;
+			else if (ty === "DieselGameBox") hero = url;
+			else if (ty === "DieselGameBoxLogo") logo = url;
+		}
+		// Built by spread rather than assignment: `Artwork` is readonly on the wire, and absent
+		// slots must be OMITTED rather than set to undefined (they are `optionalKey`).
+		if (portrait || hero || logo) {
+			map.set(cat, {
+				...(portrait ? { portrait } : {}),
+				...(hero ? { hero } : {}),
+				...(logo ? { logo } : {}),
+			});
+		}
+	}
+	return map;
+};
+
+/**
+ * The tile that opens the Epic launcher itself (design D4) — see the `launcher` config field. Empty
+ * until the host has a verified `launcher_ui` activation for Epic; emitting one now would be
+ * refused with a 400, which is the host saying precisely that.
+ */
+export const launcherEntries = (_cfg: {
+	launcher?: boolean;
+}): ProviderEntry[] => [];
+
+export const plugin = defineLibraryPlugin({
+	// One string: plugin id, provider id, store claim, and the id of the built-in scanner this
+	// replaces — matching the package and repo names too.
+	name: "epic",
+	configSchema: EpicConfig,
+
+	detect: (cfg) =>
+		Effect.sync(() => isDir(path.join(dataDir(cfg), "Manifests"))),
+
+	scan: (cfg) =>
+		Effect.sync(() => {
+			const data = dataDir(cfg);
+			// Parse the artwork cache ONCE for the whole scan, not per title.
+			const art = artIndex(path.join(data, "Catalog", "catcache.bin"));
+			const out: ProviderEntry[] = [];
+			for (const name of listDir(path.join(data, "Manifests"))) {
+				if (!name.endsWith(".item")) continue;
+				// `.item` manifests are small JSON; the cap keeps a planted giant from OOMing us.
+				const m = readJsonCapped<Manifest>(
+					path.join(data, "Manifests", name),
+					MAX_MANIFEST_BYTES,
+				);
+				if (!m) continue;
+				const entry = entryFromManifest(m, art);
+				if (entry) out.push(entry);
+			}
+			return out;
+		}),
+
+	launchers: launcherEntries,
+
+	// Epic rewrites the manifest dir when a game is installed, removed or updated.
+	watchDirs: (cfg) => {
+		const manifests = path.join(dataDir(cfg), "Manifests");
+		return isDir(manifests) ? [manifests] : [];
+	},
+});
