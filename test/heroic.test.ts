@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { runnerGames } from "../src/plugin.js";
+import { launcherEntries, runnerGames } from "../src/plugin.js";
 
 // A throwaway Heroic config root with a real store_cache and real install dirs — the scan requires
 // the install dir to EXIST, so a fixture of pure JSON would report nothing and pass vacuously.
@@ -106,5 +106,29 @@ describe("heroic store_cache", () => {
 			runnerGames(root, "legendary_library.json", "legendary", "nope"),
 		).toEqual([]);
 		expect(runnerGames("/nope/not/here", "x.json", "gog", "games")).toEqual([]);
+	});
+});
+
+describe("the launcher tile", () => {
+	test("is published by default, valued by store id and never by a command", () => {
+		// Design D4 + D1: the plugin names a launcher, the host resolves it to the native binary
+		// or the Flatpak. A `command` kind would be refused (operator-only since the 2026-08-05
+		// review), so `launcher_ui` valued "heroic" is the only shape that can work.
+		const tiles = launcherEntries({});
+		expect(tiles).toHaveLength(1);
+		expect(tiles[0]).toMatchObject({
+			role: "launcher",
+			launch: { kind: "launcher_ui", value: "heroic" },
+		});
+		// `heroic:launcher` — game ids are `<runner>:<appName>`, so this cannot collide.
+		expect(tiles[0]?.external_id).toBe("launcher");
+		expect(tiles[0]?.title).toBe("Heroic");
+		// Deliberately art-less — see the tile's own comment.
+		expect(tiles[0]?.art).toBeUndefined();
+	});
+
+	test("an operator can turn it off", () => {
+		expect(launcherEntries({ launcher: false })).toEqual([]);
+		expect(launcherEntries({ launcher: true })).toHaveLength(1);
 	});
 });
