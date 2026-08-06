@@ -157,7 +157,6 @@ function make(): Effect.Effect<
 				return computeEntries({
 					exp,
 					config,
-					platform,
 					// The preview skips the (heavy, in `dataurl` mode) art embed.
 					artFor: embedArt
 						? (g) => buildArtwork(g, config.art)

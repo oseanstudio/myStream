@@ -1,11 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { ExportedGame, LibraryExport } from "@playnite/contract";
 import { resolveConfig } from "@playnite/contract";
-import {
-	computeEntries,
-	isGuid,
-	launchSpec,
-} from "../src/domain/reconcile.js";
+import { computeEntries, isGuid, launchSpec } from "../src/domain/reconcile.js";
 
 const G1 = "11111111-1111-1111-1111-111111111111";
 const G2 = "22222222-2222-2222-2222-222222222222";
@@ -70,7 +66,6 @@ describe("computeEntries filtering", () => {
 		const { entries, report } = computeEntries({
 			exp: exp([game({ id: G1 }), game({ id: G2, installed: false })]),
 			config: cfg({}),
-			platform: "win32",
 			artFor: noArt,
 		});
 		expect(entries.map((e) => e.external_id)).toEqual([G1]);
@@ -83,7 +78,6 @@ describe("computeEntries filtering", () => {
 			computeEntries({
 				exp: hidden,
 				config: cfg({}),
-				platform: "win32",
 				artFor: noArt,
 			}).entries.length,
 		).toBe(0);
@@ -91,7 +85,6 @@ describe("computeEntries filtering", () => {
 			computeEntries({
 				exp: hidden,
 				config: cfg({ filter: { includeHidden: true } }),
-				platform: "win32",
 				artFor: noArt,
 			}).entries.length,
 		).toBe(1);
@@ -105,7 +98,6 @@ describe("computeEntries filtering", () => {
 		const only = computeEntries({
 			exp: games,
 			config: cfg({ filter: { sources: ["steam"] } }),
-			platform: "win32",
 			artFor: noArt,
 		});
 		expect(only.entries.map((e) => e.external_id)).toEqual([G1]);
@@ -113,7 +105,6 @@ describe("computeEntries filtering", () => {
 		const without = computeEntries({
 			exp: games,
 			config: cfg({ filter: { excludeSources: ["GOG"] } }),
-			platform: "win32",
 			artFor: noArt,
 		});
 		expect(without.entries.map((e) => e.external_id)).toEqual([G1]);
@@ -123,7 +114,6 @@ describe("computeEntries filtering", () => {
 		const { entries, report } = computeEntries({
 			exp: exp([game({ id: "bogus" }), game({ id: G2, name: "  " })]),
 			config: cfg({}),
-			platform: "win32",
 			artFor: noArt,
 		});
 		expect(entries.length).toBe(0);
@@ -140,7 +130,6 @@ describe("computeEntries filtering", () => {
 				game({ id: G2, name: "Antichamber", source: "Steam" }),
 			]),
 			config: cfg({}),
-			platform: "win32",
 			artFor: noArt,
 		});
 		expect(entries.map((e) => e.title)).toEqual(["Antichamber", "Zelda"]);
@@ -151,7 +140,6 @@ describe("computeEntries filtering", () => {
 		const { entries } = computeEntries({
 			exp: exp([game({ id: G1 })]),
 			config: cfg({}),
-			platform: "win32",
 			artFor: () => ({ portrait: "data:image/png;base64,AAAA" }),
 		});
 		expect(entries[0]?.art?.portrait).toBe("data:image/png;base64,AAAA");
@@ -161,7 +149,6 @@ describe("computeEntries filtering", () => {
 		const { report } = computeEntries({
 			exp: exp([game({ id: G1 })]),
 			config: cfg({}),
-			platform: "win32",
 			artFor: noArt,
 		});
 		expect(report.generatedAt).toBe("2026-01-01T00:00:00Z");
@@ -178,7 +165,6 @@ describe("per-game overrides", () => {
 				game({ id: G2, name: "Dropped" }),
 			]),
 			config: cfg({ gameOverrides: { [G2]: { exclude: true } } }),
-			platform: "win32",
 			artFor: noArt,
 		});
 		expect(entries.map((e) => e.title)).toEqual(["Kept"]);
@@ -190,7 +176,6 @@ describe("per-game overrides", () => {
 		const { entries } = computeEntries({
 			exp: exp([game({ id: G1 })]),
 			config: cfg({ gameOverrides: { [G1]: { exclude: false } } }),
-			platform: "win32",
 			artFor: noArt,
 		});
 		expect(entries.length).toBe(1);
@@ -200,7 +185,6 @@ describe("per-game overrides", () => {
 		const { report } = computeEntries({
 			exp: exp([game({ id: G1, installed: false })]),
 			config: cfg({ gameOverrides: { [G1]: { exclude: true } } }),
-			platform: "win32",
 			artFor: noArt,
 		});
 		expect(report.excluded).toEqual([]);
@@ -219,7 +203,6 @@ describe("dataurl guard rail", () => {
 		const { report } = computeEntries({
 			exp: exp(many),
 			config: cfg({ art: { mode: "dataurl" } }),
-			platform: "win32",
 			artFor: noArt,
 		});
 		expect(report.warnings[0]).toContain('art.mode "dataurl"');
@@ -229,7 +212,6 @@ describe("dataurl guard rail", () => {
 		const { report } = computeEntries({
 			exp: exp([game({ id: G1 })]),
 			config: cfg({ art: { mode: "host" } }),
-			platform: "win32",
 			artFor: noArt,
 		});
 		expect(report.warnings).toEqual([]);
@@ -249,7 +231,6 @@ describe("detect hint", () => {
 				game({ id: G2, name: "Unknown", installDir: null }),
 			]),
 			config,
-			platform: "win32",
 			artFor: noArt,
 		});
 		const known = entries.find((e) => e.title === "Known");
@@ -262,7 +243,6 @@ describe("detect hint", () => {
 		const { entries } = computeEntries({
 			exp: exp([game({ id: G1, installDir: "   " })]),
 			config: cfg({}),
-			platform: "win32",
 			artFor: noArt,
 		});
 		const entry = entries[0];
