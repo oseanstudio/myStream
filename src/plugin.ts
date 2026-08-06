@@ -38,6 +38,20 @@ const LutrisConfig = Schema.Struct({
 				"Absolute path to pga.db. Leave empty to find it automatically.",
 		}),
 	),
+	/**
+	 * Publish a tile that opens the Lutris window itself (design D4) alongside the games. On by
+	 * default: it is the one entry that lets someone install or fix a game from the couch, and it
+	 * costs one tile.
+	 */
+	launcher: Schema.Boolean.annotate({
+		title: "Show a Lutris tile",
+		description:
+			"Add a tile that opens Lutris itself, so you can manage games from a client.",
+	}).pipe(
+		Schema.withDecodingDefaultKey(Effect.succeed(true), {
+			encodingStrategy: "omit",
+		}),
+	),
 });
 
 /** Candidate `pga.db` locations: XDG data dir, the classic path, Flatpak. */
@@ -99,6 +113,36 @@ interface GameRow {
 	directory: string | null;
 }
 
+/**
+ * The tile that opens Lutris itself (design D4).
+ *
+ * `launcher_ui` is valued by *store id*, never a command: the host owns turning "lutris" into
+ * the command that opens the window (D1), which is also why a plugin may publish this at all —
+ * the 2026-08-05 review made `launch.kind = "command"` operator-only.
+ *
+ * No art on purpose. Lutris ships a square app icon, and every client cover-crops a 2:3 tile,
+ * so an icon would arrive as a cropped strip. The clients render an art-less launcher entry
+ * deliberately — accent face, the launcher named — which reads as "opens Lutris" rather than as
+ * a game whose poster failed.
+ *
+ * A standalone exported function so it is testable without standing up the whole plugin —
+ * the same reason `artFile` is exported.
+ */
+export const launcherEntries = (cfg: {
+	launcher?: boolean;
+}): ProviderEntry[] =>
+	cfg.launcher === false
+		? []
+		: [
+				{
+					external_id: "launcher",
+					title: "Lutris",
+					role: "launcher",
+					launch: { kind: "launcher_ui", value: "lutris" },
+					platform: "PC",
+				},
+			];
+
 export const plugin = defineLibraryPlugin({
 	// One string: plugin id, provider id, store claim, and the id of the built-in scanner this
 	// replaces. It matches the package name and the repo name too, so there is no mapping to
@@ -159,6 +203,8 @@ export const plugin = defineLibraryPlugin({
 				};
 			});
 		}),
+
+	launchers: launcherEntries,
 
 	// Re-scan when Lutris writes: installing a game touches the database, and downloading art
 	// touches the cover directories.
