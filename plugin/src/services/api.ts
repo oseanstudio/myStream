@@ -8,6 +8,7 @@ import {
 	sseRoute,
 } from "@punktfunk/plugin-kit";
 import {
+	ArtSearchFailed,
 	ConfigInvalid,
 	DetectFailed,
 	type EmulatorsPayload,
@@ -18,6 +19,7 @@ import {
 	RomManagerApi,
 	resolveConfig,
 	ScanFailed,
+	SyncFailed,
 	SyncInProgress,
 } from "@rom-manager/contract";
 import { Effect, Layer } from "effect";
@@ -97,10 +99,23 @@ export const makeApi = (
 			),
 	);
 
+	const artGroup = HttpApiBuilder.group(RomManagerApi, "art", (h) =>
+		h.handle("search", ({ payload }) =>
+			deps.sync
+				.searchArt(payload.term)
+				.pipe(Effect.mapError((message) => new ArtSearchFailed({ message }))),
+		),
+	);
+
 	const syncGroup = HttpApiBuilder.group(RomManagerApi, "sync", (h) =>
 		h.handle("run", () =>
 			deps.sync.engine.sync("manual").pipe(
-				Effect.orDie, // a SyncError is a 500; the 409 stays typed below
+				// A failed pass is a DECLARED 500 carrying the reason, not a defect. `Effect.orDie`
+				// here meant the response body matched no declared error schema, so the UI reported
+				// only "Decode error" — and a host refusing the reconcile, the single most likely
+				// cause, said nothing at all. `SyncError.message` is the full chain down to the
+				// host's own sentence.
+				Effect.mapError((e) => new SyncFailed({ message: String(e) })),
 				Effect.flatMap((outcome) =>
 					outcome._tag === "AlreadyRunning"
 						? Effect.fail(new SyncInProgress())
@@ -118,6 +133,7 @@ export const makeApi = (
 					configGroup,
 					libraryGroup,
 					catalogGroup,
+					artGroup,
 					syncGroup,
 				),
 			),

@@ -4,6 +4,7 @@ import type { ArtVerdict } from "../src/art/provider.js";
 import type { DetectedEmulator } from "../src/domain/emulators.js";
 import { computeDesired } from "../src/domain/reconcile.js";
 import type { RomCandidate } from "../src/domain/scanner.js";
+import type { MetaVerdict } from "../src/meta/libretro-db.js";
 
 const RA: DetectedEmulator = {
 	id: "retroarch",
@@ -24,6 +25,8 @@ const cand = (rel: string, over: Partial<RomCandidate> = {}): RomCandidate => ({
 	ext: ".sfc",
 	stem: rel.replace(/\.[^.]+$/, ""),
 	isArchive: false,
+	isFolder: false,
+	gameDir: "/roms/snes",
 	...over,
 });
 
@@ -33,28 +36,126 @@ const run = (
 	scan: RomCandidate[],
 	art: Record<string, ArtVerdict> = {},
 	detected = [RA],
+	meta: Record<string, MetaVerdict> = {},
 ) =>
 	computeDesired({
 		config: resolveConfig({ ...base, ...raw }),
 		scan,
 		detected,
 		art,
+		meta,
 		os: "linux",
 	});
 
 describe("computeDesired", () => {
 	test("produces a quoted launch command with the resolved core path", () => {
-		const { entries } = run({}, [cand("Chrono Trigger (USA).sfc")]);
+		const { entries, commands } = run({}, [cand("Chrono Trigger (USA).sfc")]);
 		expect(entries).toHaveLength(1);
+		// The ENTRY names itself and carries nothing executable: the host refuses
+		// `launch.kind = "command"` from a plugin, and one such field anywhere in the payload
+		// refuses the whole reconcile (which is how every ROM stopped reaching the library).
 		expect(entries[0]).toMatchObject({
 			external_id: "snes/Chrono Trigger (USA).sfc",
 			title: "Chrono Trigger",
-			launch: {
-				kind: "command",
-				value:
-					"'/usr/bin/retroarch' -f -L '/cores/snes9x_libretro.so' '/roms/snes/Chrono Trigger (USA).sfc'",
+			launch: { kind: "plugin", value: "snes/Chrono Trigger (USA).sfc" },
+		});
+		// The command still exists, still quoted, still with the resolved core — it now travels to
+		// the host at launch time instead of on the entry.
+		expect(commands["snes/Chrono Trigger (USA).sfc"]).toBe(
+			"'/usr/bin/retroarch' -f -L '/cores/snes9x_libretro.so' '/roms/snes/Chrono Trigger (USA).sfc'",
+		);
+	});
+
+	test("commands are keyed by external_id and never outlive their entry", () => {
+		// The cap drops entries; a command for a tile the host was never given would be an answer to
+		// a question it can never ask.
+		const { entries, commands } = run({ sync: { maxEntries: 1 } }, [
+			cand("Chrono Trigger (USA).sfc"),
+			cand("Terranigma (Europe) (Rev 1).sfc"),
+		]);
+		expect(entries).toHaveLength(1);
+		expect(Object.keys(commands)).toEqual(entries.map((e) => e.external_id));
+	});
+
+	test("closeOnEnd is refused with a warning instead of poisoning the reconcile", () => {
+		// `prep` is the other field the plugin lane may not set, and it would refuse the entire
+		// payload — so the option is dropped loudly rather than costing the operator their library.
+		const { entries, report } = run({ sync: { closeOnEnd: true } }, [
+			cand("Chrono Trigger (USA).sfc"),
+		]);
+		expect(entries).toHaveLength(1);
+		expect("prep" in (entries[0] ?? {})).toBe(false);
+		expect(report.warnings.some((w) => w.includes("closeOnEnd"))).toBe(true);
+	});
+
+	test("entries carry the host's GameMeta fields when metadata resolved", () => {
+		const { entries } = run({}, [cand("Chrono Trigger (USA).sfc")], {}, [RA], {
+			"snes/Chrono Trigger (USA).sfc": {
+				meta: {
+					developer: "Square",
+					publisher: "Square Soft",
+					genres: ["Role-Playing"],
+					release_year: 1995,
+					players: 1,
+				},
+				source: "libretro-db",
+				matcher: 1,
 			},
 		});
+		expect(entries[0]).toMatchObject({
+			platform: "SNES",
+			region: "USA",
+			developer: "Square",
+			publisher: "Square Soft",
+			genres: ["Role-Playing"],
+			release_year: 1995,
+			players: 1,
+		});
+	});
+
+	test("a title with no metadata omits the fields rather than nulling them", () => {
+		const { entries } = run({}, [cand("Homebrew Thing.sfc")]);
+		const entry = entries[0] ?? {};
+		for (const field of [
+			"developer",
+			"publisher",
+			"genres",
+			"release_year",
+			"players",
+		]) {
+			expect(field in entry).toBe(false);
+		}
+	});
+
+	test("every entry carries a detect hint, with the emulator binary when it is known", () => {
+		// Why this matters: the dominant launch shape is `flatpak run <emulator>`, whose child exits
+		// immediately — without a hint the host loses the game and both lifetime behaviours go quiet.
+		const withPath = { ...RA, exePath: "/usr/bin/retroarch" };
+		const { entries } = run({}, [cand("Chrono Trigger (USA).sfc")], {}, [
+			withPath,
+		]);
+		expect(entries[0]?.detect).toMatchObject({
+			install_dir: "/roms/snes",
+			exe: "/usr/bin/retroarch",
+			process_name: "retroarch",
+		});
+
+		// An emulator we could not resolve to a real path (a flatpak) still gets the install dir.
+		const { entries: flatpak } = run({}, [cand("Chrono Trigger (USA).sfc")]);
+		expect(flatpak[0]?.detect).toEqual({ install_dir: "/roms/snes" });
+	});
+
+	test("a folder-shaped title's detect hint names the GAME folder", () => {
+		const { entries } = run({}, [
+			cand("Demon's Souls [BLES00932]", {
+				isFolder: true,
+				gameDir: "/roms/ps3/Demon's Souls [BLES00932]",
+				ext: "",
+			}),
+		]);
+		expect(entries[0]?.detect?.install_dir).toBe(
+			"/roms/ps3/Demon's Souls [BLES00932]",
+		);
 	});
 
 	test("entries carry library metadata: platform badge name + No-Intro region", () => {

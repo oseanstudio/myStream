@@ -44,6 +44,12 @@ export const RUN_SYNC_KEYS = ["status", "preview"] as const;
 export const runDetect = Api.mutation("catalog", "detect");
 export const RUN_DETECT_KEYS = ["emulators", "status"] as const;
 
+/**
+ * Cover search — a pure read, so it invalidates nothing. The *pick* is an ordinary config save, and
+ * `SAVE_CONFIG_KEYS` already refreshes the preview the new cover shows up in.
+ */
+export const searchArt = Api.mutation("art", "search");
+
 // ── Live status (SSE with polling fallback) ────────────────────────────────────
 
 /** The real SSE feed. Only mounted in live mode (the mock branch never `get`s it). */

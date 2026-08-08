@@ -3,6 +3,7 @@
 
 import { useAtomRefresh, useAtomSet, useAtomValue } from "@effect/atom-react";
 import type {
+	GameOverride,
 	PreviewResult,
 	RawConfig,
 	SyncReport,
@@ -24,9 +25,10 @@ import {
 import { toast } from "@unom/ui/toast";
 import { Cause, Exit } from "effect";
 import { AsyncResult } from "effect/unstable/reactivity";
-import { Gamepad2, Library as LibraryIcon } from "lucide-react";
+import { Gamepad2, Library as LibraryIcon, Pencil } from "lucide-react";
 import { motion } from "motion/react";
 import { useCallback, useState } from "react";
+import { GameEditor } from "@/components/game-editor";
 import { Gate } from "@/components/gate";
 import {
 	configAtom,
@@ -83,14 +85,17 @@ const GameCard = ({
 	entry,
 	index,
 	onToggle,
+	override,
 }: {
 	entry: Entry;
 	index: number;
 	onToggle: (externalId: string, included: boolean) => void;
+	override: GameOverride | undefined;
 }) => {
 	const [imgState, setImgState] = useState<"loading" | "ok" | "error">(
 		"loading",
 	);
+	const [editing, setEditing] = useState(false);
 	const platform = entry.external_id.split("/")[0] ?? "unknown";
 	const portrait = entry.art?.portrait ?? undefined;
 	return (
@@ -141,19 +146,35 @@ const GameCard = ({
 							aria-label={`Include ${entry.title}`}
 						/>
 					</div>
-					<Badge variant="outline" size="sm">
-						{platform}
-					</Badge>
-					{entry.launch != null ? (
-						<p
-							title={entry.launch.value}
-							className="line-clamp-1 font-mono text-xs text-muted-foreground"
+					<div className="flex items-center justify-between gap-2">
+						<Badge variant="outline" size="sm">
+							{platform}
+						</Badge>
+						{/* Replaces the old launch-command line: entries no longer carry a command (the
+						    host asks the plugin at launch time), so that row showed only the entry's own
+						    id. Correcting a title or a cover is what an operator actually wants here. */}
+						<Button
+							variant="ghost"
+							size="sm"
+							onClick={() => setEditing(true)}
+							aria-label={`Edit ${entry.title}`}
 						>
-							{entry.launch.value}
-						</p>
+							<Pencil className="size-3.5" />
+							Edit
+						</Button>
+					</div>
+					{override?.title || override?.artGameId || override?.artTitle ? (
+						<p className="text-xs text-muted-foreground">Customised</p>
 					) : null}
 				</div>
 			</Card>
+			<GameEditor
+				externalId={entry.external_id}
+				title={entry.title}
+				override={override}
+				open={editing}
+				onOpenChange={setEditing}
+			/>
 		</motion.div>
 	);
 };
@@ -230,6 +251,10 @@ const SkippedCard = ({
 
 const LibraryContent = ({ preview }: { preview: PreviewResult }) => {
 	const setIncluded = useSetIncluded();
+	const config = useAtomValue(configAtom);
+	const overrides = AsyncResult.isSuccess(config)
+		? ((config.value.raw as RawConfig).gameOverrides ?? {})
+		: {};
 	if (preview.entries.length === 0 && preview.report.excluded.length === 0) {
 		return (
 			<EmptyState
@@ -249,6 +274,7 @@ const LibraryContent = ({ preview }: { preview: PreviewResult }) => {
 							entry={entry}
 							index={index}
 							onToggle={setIncluded}
+							override={overrides[entry.external_id]}
 						/>
 					))}
 				</div>

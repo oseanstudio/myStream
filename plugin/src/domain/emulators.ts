@@ -158,6 +158,87 @@ export const EMULATORS: EmulatorDef[] = [
 		supportsArchives: false,
 		contested: true,
 	},
+	// ── Folder-shaped systems (the ROM is a directory; see `Platform.folder`) ─────────────────
+	{
+		id: "rpcs3",
+		name: "RPCS3 (PS3)",
+		detect: {
+			linux: ["rpcs3", "flatpak:net.rpcs3.RPCS3"],
+			windows: ["%LOCALAPPDATA%\\RPCS3\\rpcs3.exe", "C:\\RPCS3\\rpcs3.exe"],
+		},
+		// Takes the game's EBOOT.BIN directly, which is exactly what the folder marker resolves to.
+		template: "{exe} --no-gui {rom}",
+		supportsArchives: false,
+	},
+	{
+		id: "cemu",
+		name: "Cemu (Wii U)",
+		detect: {
+			linux: ["Cemu", "cemu", "flatpak:info.cemu.Cemu"],
+			windows: ["C:\\Cemu\\Cemu.exe", "%LOCALAPPDATA%\\Cemu\\Cemu.exe"],
+		},
+		// `-g` takes either the unpacked `code/*.rpx` or a single-file `.wua`/`.wud`, so one template
+		// serves both shapes this platform ships in.
+		template: "{exe} -f -g {rom}",
+		supportsArchives: false,
+	},
+	{
+		id: "vita3k",
+		name: "Vita3K (PS Vita)",
+		detect: {
+			linux: ["Vita3K", "vita3k", "flatpak:org.vita3k.Vita3K"],
+			windows: ["%LOCALAPPDATA%\\Vita3K\\Vita3K\\Vita3K.exe"],
+		},
+		// ⚠ Vita3K's preferred handle is an installed title id rather than a path; `--run` with the
+		// app's eboot is the closest path-shaped form and is the least verified template here. The
+		// operator can correct it in place — a custom `emulators[]` entry reusing this id replaces
+		// it. Deliberately NOT flagged `contested`: that badge means a legally disputed emulator
+		// (Azahar, Ryujinx), not an unverified command line.
+		template: "{exe} --run {rom}",
+		supportsArchives: false,
+	},
+	{
+		id: "xenia",
+		name: "Xenia (Xbox 360)",
+		detect: {
+			// Windows-only in practice; a Linux install is Wine-wrapped and not detectable as a binary.
+			linux: [],
+			windows: ["C:\\xenia\\xenia.exe", "%LOCALAPPDATA%\\xenia\\xenia.exe"],
+		},
+		template: "{exe} --fullscreen {rom}",
+		supportsArchives: false,
+	},
+	{
+		id: "dosbox-staging",
+		name: "DOSBox Staging",
+		detect: {
+			linux: ["dosbox-staging", "dosbox", "flatpak:io.github.dosbox-staging"],
+			windows: [
+				"C:\\Program Files\\dosbox-staging\\dosbox.exe",
+				"C:\\Program Files (x86)\\DOSBox-Staging\\dosbox.exe",
+			],
+		},
+		// Curated DOS collections ship a per-game `.conf` that mounts and autoexecs the game — that
+		// file is the folder marker, and `-exit` makes the game's exit end the process (so the host
+		// sees the launch finish instead of being left with a DOS prompt).
+		template: "{exe} -conf {rom} -fullscreen -exit",
+		supportsArchives: false,
+	},
+	{
+		id: "scummvm",
+		name: "ScummVM",
+		detect: {
+			linux: ["scummvm", "flatpak:org.scummvm.ScummVM"],
+			windows: [
+				"C:\\Program Files\\ScummVM\\scummvm.exe",
+				"C:\\Program Files (x86)\\ScummVM\\scummvm.exe",
+			],
+		},
+		// `-p <dir> --auto-detect` runs whatever ScummVM recognizes in that directory, so a
+		// folder-per-game library needs no per-game ids in our config.
+		template: "{exe} -f -p {rom} --auto-detect",
+		supportsArchives: false,
+	},
 ];
 
 const BY_ID = new Map(EMULATORS.map((e) => [e.id, e]));

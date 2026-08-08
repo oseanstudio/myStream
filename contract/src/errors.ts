@@ -20,6 +20,25 @@ export class ScanFailed extends Schema.TaggedErrorClass<ScanFailed>()(
 	{ message: Schema.String },
 ) {}
 
+/**
+ * A sync pass ran and failed — most often the host refusing the reconcile. → 500
+ *
+ * Exists because the handler used to `Effect.orDie` here: a defect is not one of the endpoint's
+ * declared errors, so the 500 carried a body the UI's typed client could not decode, and every
+ * refusal — including ones whose message named the exact fix — surfaced as "Decode error".
+ * `message` is the whole chain (`sync (manual) failed: PUT /library/… failed: <the host's words>`).
+ */
+export class SyncFailed extends Schema.TaggedErrorClass<SyncFailed>()(
+	"SyncFailed",
+	{ message: Schema.String },
+) {}
+
+/** The art provider could not be searched (network, or a rejected API key). → 500 */
+export class ArtSearchFailed extends Schema.TaggedErrorClass<ArtSearchFailed>()(
+	"ArtSearchFailed",
+	{ message: Schema.String },
+) {}
+
 /** Emulator detection failed. → 500 */
 export class DetectFailed extends Schema.TaggedErrorClass<DetectFailed>()(
 	"DetectFailed",

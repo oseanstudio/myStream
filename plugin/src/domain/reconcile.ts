@@ -8,7 +8,7 @@
 import type { Artwork, ProviderEntry } from "@punktfunk/plugin-kit/wire";
 import type { Config, GameOverride } from "@rom-manager/contract";
 import type { ArtVerdict } from "../art/provider.js";
-import { killPrep } from "./close.js";
+import type { MetaVerdict } from "../meta/libretro-db.js";
 import { type DetectedEmulator, resolveEmulators } from "./emulators.js";
 import { type EffectiveLaunch, resolveLaunch } from "./launch.js";
 import { type Platform, resolvePlatforms } from "./platforms.js";
@@ -58,7 +58,21 @@ export interface SyncReport {
 export interface DesiredResult {
 	entries: ProviderEntry[];
 	report: SyncReport;
+	/**
+	 * `external_id → the command line to run`, for the entries in {@link entries}.
+	 *
+	 * The command does NOT travel to the host with the entry any more. The host refuses
+	 * `launch.kind = "command"` from a plugin outright — an executed-as-the-host-user field is the
+	 * operator's own token alone — so an entry now carries `kind: "plugin"` plus its `external_id`,
+	 * and the host asks us what to run at launch time (`serveUi({launch})`). This map is that
+	 * answer, recomputed by the same pure pass that produced the entries so the two can never drift.
+	 */
+	commands: Record<string, string>;
 }
+
+/** Last path segment, for either separator — the host may be Windows and the paths are its own. */
+const baseName = (p: string): string =>
+	p.split(/[\\/]/).filter(Boolean).pop() ?? p;
 
 /** Layer the effective launch: platform default ← per-platform override ← per-game override. */
 const effectiveLaunch = (
@@ -198,9 +212,11 @@ export const computeDesired = (params: {
 	scan: RomCandidate[];
 	detected: DetectedEmulator[];
 	art: Record<string, ArtVerdict>;
+	/** Cached libretro-database verdicts by `external_id` (see `meta/libretro-db.ts`). */
+	meta: Record<string, MetaVerdict>;
 	os: Os;
 }): DesiredResult => {
-	const { config, scan, detected, art, os } = params;
+	const { config, scan, detected, art, meta, os } = params;
 	const defs = resolveEmulators(config.emulators);
 	const detectedMap = new Map<string, DetectedEmulator>(
 		detected.map((d) => [d.id, d]),
@@ -210,7 +226,18 @@ export const computeDesired = (params: {
 	const warnings: string[] = [];
 
 	const entries: ProviderEntry[] = [];
+	const commands: Record<string, string> = {};
 	const perPlatform: Record<string, number> = {};
+	// `prep` is the OTHER field the host refuses from a plugin (it is a command run as the host
+	// user), and one of them anywhere in the payload refuses the entire reconcile — so honouring
+	// this option would cost the operator their whole library rather than one feature. Say so once,
+	// here, where the warning rides the sync report the UI already renders.
+	if (config.sync.closeOnEnd) {
+		warnings.push(
+			"sync.closeOnEnd is ignored: closing the emulator at stream end needs a `prep` command, " +
+				"which only the operator's admin token may publish. Entries are synced without it.",
+		);
+	}
 	for (const p of survivors) {
 		const launch = effectiveLaunch(p.platform, config, p.override);
 		const resolution = resolveLaunch({
@@ -238,7 +265,10 @@ export const computeDesired = (params: {
 		} = {
 			external_id: p.externalId,
 			title,
-			launch: { kind: "command", value: resolution.value },
+			// The entry names itself and nothing executable; the host asks us for the command at
+			// launch time (see `DesiredResult.commands`). `kind: "command"` here is refused by the
+			// host for the whole reconcile, not just this entry — it is the operator's field alone.
+			launch: { kind: "plugin", value: p.externalId },
 			// Library metadata (host GameMeta, flat on the wire): the two fields a ROM
 			// scan actually knows. Platform drives the console's badge + `?platform=`
 			// filter; region comes verbatim from the No-Intro tags ("USA, Europe").
@@ -248,16 +278,42 @@ export const computeDesired = (params: {
 			entry.region = p.parsed.regions.join(", ");
 		}
 
+		// The rest of the host's flattened GameMeta, from libretro-database. Absent for platforms it
+		// has no catalogue for (every folder-shaped system, GameCube, Saturn) — those entries still
+		// carry platform, region and the detect hints below.
+		const titleMeta = meta[p.externalId]?.meta;
+		if (titleMeta?.developer) entry.developer = titleMeta.developer;
+		if (titleMeta?.publisher) entry.publisher = titleMeta.publisher;
+		if (titleMeta?.genres && titleMeta.genres.length > 0) {
+			entry.genres = titleMeta.genres;
+		}
+		if (titleMeta?.release_year !== undefined) {
+			entry.release_year = titleMeta.release_year;
+		}
+		if (titleMeta?.players !== undefined) entry.players = titleMeta.players;
+
+		// How the host recognizes the running game after our command hands off. This is not
+		// decoration: the dominant launch shape here is `flatpak run <emulator>`, where the child the
+		// host spawns is a wrapper that exits, and without a hint the host has nothing left to watch
+		// — so "end the session when the game exits" and "end the game when the session ends" both
+		// go quiet. For a ROM the playing process IS the emulator, so its binary is the signal.
+		const emu = detectedMap.get(launch.emulator);
+		const detect: {
+			install_dir?: string;
+			exe?: string;
+			process_name?: string;
+		} = { install_dir: p.candidate.gameDir };
+		if (emu?.exePath) {
+			detect.exe = emu.exePath;
+			detect.process_name = baseName(emu.exePath);
+		}
+		entry.detect = detect;
+
 		const artwork = resolveArtwork(art[p.externalId], p.override);
 		if (artwork && Object.keys(artwork).length > 0) entry.art = artwork;
 
-		// Optional "close emulator when the stream ends" (default off).
-		if (config.sync.closeOnEnd) {
-			const prep = killPrep(detectedMap.get(launch.emulator), os);
-			if (prep) entry.prep = [prep];
-		}
-
 		entries.push(entry);
+		commands[p.externalId] = resolution.value;
 		perPlatform[p.platform.id] = (perPlatform[p.platform.id] ?? 0) + 1;
 	}
 
@@ -272,8 +328,16 @@ export const computeDesired = (params: {
 		);
 	}
 
+	// Keep the two in lockstep past the cap: a command for a tile the host was never given would be
+	// an answer to a question it can never ask.
+	const kept = new Set(entries.map((e) => e.external_id));
+	for (const id of Object.keys(commands)) {
+		if (!kept.has(id)) delete commands[id];
+	}
+
 	return {
 		entries,
+		commands,
 		report: {
 			considered: survivors.length,
 			included: entries.length,

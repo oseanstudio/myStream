@@ -30,6 +30,47 @@ export const DefaultLaunch = Schema.Struct({
 });
 export type DefaultLaunch = typeof DefaultLaunch.Type;
 
+/**
+ * How a title is SHAPED on disk when it is a **directory**, not a file.
+ *
+ * A PS3 game is a folder — `Demon's Souls [BLES00932]/PS3_GAME/USRDIR/EBOOT.BIN` — and the only
+ * human-readable name in it is the folder's. The same is true of Wii U (`code/*.rpx`), PS Vita,
+ * extracted Xbox 360, DOS and ScummVM. Extension matching cannot express any of that: it would emit
+ * every loose file inside the game as its own entry, and name them after the wrong thing.
+ *
+ * Presence of this field is what makes a platform folder-shaped; `extensions` still applies
+ * alongside it, because several of these systems ALSO ship single-file forms (Wii U `.wua`, Xbox 360
+ * `.iso`). The folder pass runs first and prunes what it claims, so a game is never counted twice.
+ */
+export const FolderShape = Schema.Struct({
+	/**
+	 * Globs relative to a candidate directory. The first that matches makes that directory one game,
+	 * and the matched file is the launch path (see {@link launch}). `*` stays within a path segment,
+	 * `**` spans any depth — `PS3_GAME/USRDIR/EBOOT.BIN`, `code/*.rpx`, `default.xex`.
+	 */
+	markers: Schema.Array(Schema.String),
+	/**
+	 * What to hand the emulator: the matched marker file (default), or the game directory itself —
+	 * DOSBox and ScummVM want the directory, RPCS3 and Cemu want the file.
+	 */
+	launch: Schema.optionalKey(Schema.Literals(["marker", "folder"])),
+	/**
+	 * How deep below the ROM root a game folder may sit. Bounds the walk on libraries where each
+	 * game is itself a deep tree — the scan stops descending the moment a folder matches, so this
+	 * only limits how far it looks for the match. Default 4.
+	 */
+	maxDepth: Schema.optionalKey(Schema.Number),
+	/**
+	 * Shallowest depth that may match, where the ROM root itself is 0. Default 0.
+	 *
+	 * Load-bearing for the "every subdirectory is a game" layouts (ScummVM, DOS collections), whose
+	 * marker is simply `*` — any file. Without a floor of 1 the ROOT matches its own first loose
+	 * file and the entire library collapses into one entry named after the root directory.
+	 */
+	minDepth: Schema.optionalKey(Schema.Number),
+});
+export type FolderShape = typeof FolderShape.Type;
+
 /** A console platform: extension set, art key, default launch (design §5). */
 export const Platform = Schema.Struct({
 	id: Schema.String,
@@ -41,6 +82,8 @@ export const Platform = Schema.Struct({
 	libretroSystem: Schema.optionalKey(Schema.String),
 	defaultLaunch: DefaultLaunch,
 	disc: Schema.optionalKey(Schema.Boolean),
+	/** Present ⇒ titles on this platform are directories. See {@link FolderShape}. */
+	folder: Schema.optionalKey(FolderShape),
 });
 export type Platform = typeof Platform.Type;
 

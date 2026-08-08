@@ -25,16 +25,37 @@ export interface RomCandidate {
 	platform: string;
 	/** The root directory this file was found under. */
 	rootDir: string;
-	/** Absolute path to the launchable file (the `.m3u`/`.cue`/`.gdi`, or the ROM itself). */
+	/**
+	 * Absolute path to hand the emulator: the `.m3u`/`.cue`/`.gdi`, the ROM itself, or — for a
+	 * folder-shaped platform — the marker file inside the game folder (or the folder itself, per
+	 * {@link FolderShape.launch}).
+	 */
 	absPath: string;
-	/** POSIX path of `absPath` relative to `rootDir` — the `external_id` suffix. */
+	/**
+	 * POSIX path relative to `rootDir` — the `external_id` suffix, and therefore the entry's
+	 * identity. For a folder-shaped title this is the GAME FOLDER, not the marker inside it: the
+	 * folder is what the operator sees and renames, while `PS3_GAME/USRDIR/EBOOT.BIN` is identical
+	 * for every PS3 game on the box.
+	 */
 	relPath: string;
-	/** Lowercase extension of `absPath` (e.g. `.sfc`). */
+	/** Lowercase extension of `absPath` (e.g. `.sfc`); `""` when the launch target is a directory. */
 	ext: string;
-	/** Basename of `absPath` without extension — fed to the title parser. */
+	/**
+	 * The name fed to the title parser: a file's basename without extension, or — for a
+	 * folder-shaped title — the game folder's own name, which is the only human-readable name a
+	 * PS3/Wii U/Vita dump carries.
+	 */
 	stem: string;
 	/** True for `.zip`/`.7z` — gated on emulator archive support at reconcile time. */
 	isArchive: boolean;
+	/** True when this title is a directory on disk (a folder-shaped platform matched a marker). */
+	isFolder: boolean;
+	/**
+	 * The directory the title lives in — the matched game folder, or the ROM file's own directory.
+	 * Published to the host as `detect.install_dir`, which is how it recognizes the running game
+	 * when the launch command hands off (a `flatpak run`, a front-end starting the emulator).
+	 */
+	gameDir: string;
 }
 
 const ARCHIVE_EXT = new Set([".zip", ".7z"]);
@@ -100,6 +121,125 @@ export const makeExcluder = (
 	};
 };
 
+// ---------------------------------------------------------------- folder shapes
+
+/** `readDir` that answers `[]` for anything unreadable — a permission-denied dir is not a crash. */
+const readDirSafe = (fsx: ScanFs, dir: string): DirEnt[] => {
+	try {
+		return fsx.readDir(dir);
+	} catch {
+		return [];
+	}
+};
+
+/** How far a `**` in a marker may descend before we stop looking. */
+const MARKER_WILDCARD_DEPTH = 6;
+
+/**
+ * Resolve one marker glob against `dir`, segment by segment, and return the absolute path of the
+ * first FILE it matches.
+ *
+ * Deliberately structural rather than "walk the subtree and match paths": a PS3 game folder holds
+ * thousands of files, and every candidate directory would pay for a full enumeration just to learn
+ * whether `PS3_GAME/USRDIR/EBOOT.BIN` exists. This reads only the directories the marker names.
+ */
+const resolveMarker = (
+	fsx: ScanFs,
+	dir: string,
+	marker: string,
+): string | undefined => {
+	const segments = marker.split("/").filter((s) => s.length > 0);
+	const step = (
+		at: string,
+		segs: string[],
+		depth: number,
+	): string | undefined => {
+		const head = segs[0];
+		if (head === undefined) return undefined;
+		const rest = segs.slice(1);
+		if (head === "**") {
+			// Match the remainder here first (`**` may span zero segments), then descend.
+			if (rest.length > 0) {
+				const here = step(at, rest, depth);
+				if (here !== undefined) return here;
+			}
+			if (depth >= MARKER_WILDCARD_DEPTH) return undefined;
+			for (const ent of readDirSafe(fsx, at)) {
+				if (!ent.isDir) continue;
+				const found = step(nodePath.join(at, ent.name), segs, depth + 1);
+				if (found !== undefined) return found;
+			}
+			return undefined;
+		}
+		const re = globToRegex(head);
+		for (const ent of readDirSafe(fsx, at)) {
+			if (!re.test(ent.name)) continue;
+			const abs = nodePath.join(at, ent.name);
+			if (rest.length === 0) {
+				if (ent.isFile) return abs;
+				continue;
+			}
+			if (ent.isDir) {
+				const found = step(abs, rest, depth);
+				if (found !== undefined) return found;
+			}
+		}
+		return undefined;
+	};
+	return step(dir, segments, 0);
+};
+
+/** A directory the folder pass claimed as exactly one game. */
+interface FolderHit {
+	/** The game's own directory. */
+	dir: string;
+	/** What to hand the emulator (the marker file, or `dir` itself). */
+	launchPath: string;
+}
+
+/**
+ * Walk directories looking for game folders, and **stop descending the moment one matches** — that
+ * pruning is what keeps a PS3 library from emitting one candidate per file inside every game, and
+ * what makes the file pass below cheap.
+ */
+const scanFolderShape = (
+	fsx: ScanFs,
+	rootDir: string,
+	platform: Platform,
+	exclude: (rel: string) => boolean,
+): { hits: FolderHit[]; claimed: Set<string> } => {
+	const spec = platform.folder;
+	const hits: FolderHit[] = [];
+	const claimed = new Set<string>();
+	if (!spec || spec.markers.length === 0) return { hits, claimed };
+	const maxDepth = spec.maxDepth ?? 4;
+	const minDepth = spec.minDepth ?? 0;
+	const wantsFolder = spec.launch === "folder";
+
+	const recurse = (dir: string, depth: number): void => {
+		if (depth >= minDepth) {
+			for (const marker of spec.markers) {
+				const found = resolveMarker(fsx, dir, marker);
+				if (found !== undefined) {
+					hits.push({ dir, launchPath: wantsFolder ? dir : found });
+					claimed.add(dir);
+					return; // this directory IS the game — nothing below it is a separate title
+				}
+			}
+		}
+		if (depth >= maxDepth) return;
+		for (const ent of readDirSafe(fsx, dir)) {
+			if (!ent.isDir) continue;
+			const abs = nodePath.join(dir, ent.name);
+			const rel = toPosix(nodePath.relative(rootDir, abs));
+			if (exclude(`${rel}/`)) continue;
+			recurse(abs, depth + 1);
+		}
+	};
+	recurse(rootDir, 0);
+	return { hits, claimed };
+};
+
 // ---------------------------------------------------------------- walk
 
 interface FileRec {
@@ -110,11 +250,16 @@ interface FileRec {
 	ext: string;
 }
 
-/** Recursively enumerate files under `rootDir`, applying excludes. Symlinked dirs are not followed. */
+/**
+ * Recursively enumerate files under `rootDir`, applying excludes. Symlinked dirs are not followed.
+ * `skipDir` prunes whole subtrees — the folder pass uses it so the insides of a claimed game folder
+ * never become candidates of their own.
+ */
 const walk = (
 	fsx: ScanFs,
 	rootDir: string,
 	exclude: (rel: string) => boolean,
+	skipDir: (abs: string) => boolean = () => false,
 ): FileRec[] => {
 	const out: FileRec[] = [];
 	const recurse = (dir: string): void => {
@@ -129,6 +274,7 @@ const walk = (
 			const rel = toPosix(nodePath.relative(rootDir, abs));
 			if (ent.isDir) {
 				if (exclude(`${rel}/`)) continue;
+				if (skipDir(abs)) continue;
 				recurse(abs);
 			} else if (ent.isFile) {
 				if (exclude(rel)) continue;
@@ -227,7 +373,14 @@ const foldDiscs = (
 
 // ---------------------------------------------------------------- scan
 
-/** Scan one ROM root into candidates. `platform` is the resolved platform for `rootDir`. */
+/**
+ * Scan one ROM root into candidates. `platform` is the resolved platform for `rootDir`.
+ *
+ * Two passes, in this order and for this reason: the **folder** pass claims whole game directories
+ * and prunes them, then the **file** pass runs over what is left. Several systems are genuinely both
+ * shapes at once — a Wii U library holds unpacked `code/*.rpx` game folders next to single-file
+ * `.wua` dumps — and doing folders first is what stops one game being counted twice.
+ */
 export const scanRoot = (
 	fsx: ScanFs,
 	rootDir: string,
@@ -235,22 +388,46 @@ export const scanRoot = (
 	excludes: string[] | undefined,
 ): RomCandidate[] => {
 	const exclude = makeExcluder(excludes);
-	const files = walk(fsx, rootDir, exclude);
 	const extSet = new Set(platform.extensions.map(lc));
+	const out: RomCandidate[] = [];
 
+	const { hits, claimed } = scanFolderShape(fsx, rootDir, platform, exclude);
+	for (const hit of hits) {
+		// A root pointed straight at ONE game has no path below the root to name it by; fall back to
+		// the root's own directory name so the entry still has a stable id and a title.
+		const rel = toPosix(nodePath.relative(rootDir, hit.dir));
+		const relPath = rel === "" ? nodePath.basename(rootDir) : rel;
+		out.push({
+			platform: platform.id,
+			rootDir,
+			absPath: hit.launchPath,
+			relPath,
+			ext: hit.launchPath === hit.dir ? "" : extOf(hit.launchPath),
+			stem: nodePath.basename(hit.dir),
+			isArchive: false,
+			isFolder: true,
+			gameDir: hit.dir,
+		});
+	}
+
+	const files = walk(fsx, rootDir, exclude, (abs) => claimed.has(abs));
 	const chosen = platform.disc
 		? foldDiscs(fsx, files, platform)
 		: files.filter((f) => ARCHIVE_EXT.has(f.ext) || extSet.has(f.ext));
-
-	return chosen.map((f) => ({
-		platform: platform.id,
-		rootDir,
-		absPath: f.absPath,
-		relPath: f.relPath,
-		ext: f.ext,
-		stem: stemOf(f.name),
-		isArchive: ARCHIVE_EXT.has(f.ext),
-	}));
+	for (const f of chosen) {
+		out.push({
+			platform: platform.id,
+			rootDir,
+			absPath: f.absPath,
+			relPath: f.relPath,
+			ext: f.ext,
+			stem: stemOf(f.name),
+			isArchive: ARCHIVE_EXT.has(f.ext),
+			isFolder: false,
+			gameDir: f.dir,
+		});
+	}
+	return out;
 };
 
 // ---------------------------------------------------------------- real ScanFs

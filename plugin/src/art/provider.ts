@@ -5,7 +5,7 @@
 // SteamGridDB when an API key is set, else libretro).
 
 import type { Artwork } from "@punktfunk/plugin-kit/wire";
-import type { Config } from "@rom-manager/contract";
+import type { Config, GameOverride } from "@rom-manager/contract";
 import type { Platform } from "../domain/platforms.js";
 import type { ParsedTitle } from "../domain/titles.js";
 import { LibretroProvider } from "./libretro.js";
@@ -14,12 +14,83 @@ import { SteamGridDbProvider } from "./steamgriddb.js";
 export type ArtLog = (line: string) => void;
 const noopLog: ArtLog = () => {};
 
+/**
+ * How the operator has asked us to identify one title to the art provider.
+ *
+ * Wrong covers come from fuzzy search confidently returning the wrong game, so the cure cannot be a
+ * better guess — it has to be a choice. `gameId` is that choice; `title` is the cheaper "search for
+ * this instead" when a filename is merely unhelpful rather than ambiguous.
+ */
+export interface ArtIdentity {
+	/** Search for this instead of the parsed title. */
+	title?: string;
+	/** An exact provider game id — beats {@link title} and skips searching entirely. */
+	gameId?: string;
+}
+
+/**
+ * The art identity implied by a per-game override.
+ *
+ * `title` deliberately falls back to the DISPLAY title override, because "I corrected the name, so
+ * now find the right cover" is what an operator expects and what did not happen before: art resolved
+ * from the parsed filename and never consulted the corrected title at all.
+ */
+export const artIdentity = (
+	override: GameOverride | undefined,
+): ArtIdentity | undefined => {
+	const gameId = override?.artGameId?.trim();
+	const title = (override?.artTitle ?? override?.title)?.trim();
+	if (!gameId && !title) return undefined;
+	return { ...(gameId ? { gameId } : {}), ...(title ? { title } : {}) };
+};
+
+/** One game an art provider offers for a search term — what the UI's cover picker lists. */
+export interface ArtCandidate {
+	/** Provider-local id, stored as `"<provider>:<id>"` in `gameOverrides[].artGameId`. */
+	id: string;
+	name: string;
+}
+
+/**
+ * A stable fingerprint of an {@link ArtIdentity}, stored on the verdict.
+ *
+ * Without it a cached verdict stays "fresh" (same provider, same matcher version) after the operator
+ * picks a different cover, so the pick would silently do nothing until the cache was deleted.
+ */
+export const identityKey = (identity: ArtIdentity | undefined): string =>
+	`${identity?.gameId ?? ""}|${identity?.title ?? ""}`;
+
+/**
+ * The provider-local id inside a stored `"<family>:<id>"` pin, or `undefined` when the pin belongs
+ * to a different provider.
+ *
+ * The family (`steamgriddb`) rather than the provider's full `id` (`steamgriddb:<key-hash>`) is what
+ * a pin names, so changing the API key — which deliberately re-resolves every *searched* verdict —
+ * does not throw away the operator's hand-picked covers.
+ */
+export const pinnedGameId = (
+	family: string,
+	gameId: string | undefined,
+): string | undefined => {
+	if (!gameId) return undefined;
+	const sep = gameId.indexOf(":");
+	if (sep <= 0) return undefined;
+	const id = gameId.slice(sep + 1);
+	return gameId.slice(0, sep) === family && id.length > 0 ? id : undefined;
+};
+
 /** One cached art verdict: the resolved artwork (or `null` = nothing found), tagged with
  *  the provider and its matcher version so a provider switch or algorithm bump re-resolves. */
 export interface ArtVerdict {
 	art: Artwork | null;
 	provider: string;
 	matcher: number;
+	/**
+	 * The {@link identityKey} this verdict was resolved under. Absent on verdicts written before
+	 * cover picking existed, which read as the empty identity — correct, since that is what they
+	 * were resolved with.
+	 */
+	identity?: string;
 }
 
 export interface ArtProvider {
@@ -28,7 +99,17 @@ export interface ArtProvider {
 	/** Bump to invalidate this provider's cached verdicts after an algorithm change. */
 	readonly matcherVersion: number;
 	/** Resolve artwork for a title, or `null` if nothing was found. Best-effort — never throws. */
-	resolve(platform: Platform, parsed: ParsedTitle): Promise<Artwork | null>;
+	resolve(
+		platform: Platform,
+		parsed: ParsedTitle,
+		identity?: ArtIdentity,
+	): Promise<Artwork | null>;
+	/**
+	 * Candidate games for a search term — the cover picker's list. Optional: a provider with no
+	 * searchable catalog (libretro-thumbnails is a filename convention, not a database) omits it,
+	 * and the UI offers a free-text title override instead.
+	 */
+	search?(term: string): Promise<ArtCandidate[]>;
 }
 
 /** Pick the active provider for a config, or `null` when art is disabled / unavailable. */
@@ -59,6 +140,8 @@ export interface ArtTarget {
 	externalId: string;
 	platform: Platform;
 	parsed: ParsedTitle;
+	/** The operator's override for this title, when they set one. */
+	identity?: ArtIdentity;
 }
 
 /** Run `fn` over `items` with bounded concurrency (art providers are network-bound; stay polite). */
@@ -96,7 +179,12 @@ export const warmArt = async (
 	const stale = targets.filter((t) => {
 		const v = cache.art[t.externalId];
 		return (
-			!v || v.provider !== provider.id || v.matcher !== provider.matcherVersion
+			!v ||
+			v.provider !== provider.id ||
+			v.matcher !== provider.matcherVersion ||
+			// A changed override must re-resolve, or picking the right cover would appear to do
+			// nothing until someone deleted cache.json.
+			(v.identity ?? "") !== identityKey(t.identity)
 		);
 	});
 	let resolved = 0;
@@ -104,11 +192,16 @@ export const warmArt = async (
 		try {
 			// A definitive result (artwork OR "no art") is cached; a *transient* failure throws and is
 			// NOT cached, so the next sync retries it rather than pinning a false "no art".
-			const art: Artwork | null = await provider.resolve(t.platform, t.parsed);
+			const art: Artwork | null = await provider.resolve(
+				t.platform,
+				t.parsed,
+				t.identity,
+			);
 			cache.art[t.externalId] = {
 				art,
 				provider: provider.id,
 				matcher: provider.matcherVersion,
+				identity: identityKey(t.identity),
 			};
 			resolved++;
 		} catch (e) {

@@ -12,9 +12,17 @@ import type { Artwork } from "@punktfunk/plugin-kit/wire";
 
 import type { Platform } from "../domain/platforms.js";
 import type { ParsedTitle } from "../domain/titles.js";
-import type { ArtProvider } from "./provider.js";
+import {
+	type ArtCandidate,
+	type ArtIdentity,
+	type ArtProvider,
+	pinnedGameId,
+} from "./provider.js";
 
 const BASE = "https://www.steamgriddb.com/api/v2";
+
+/** The provider family a stored `artGameId` pin names — see {@link pinnedGameId}. */
+const FAMILY = "steamgriddb";
 
 interface SgdbGame {
 	id: number;
@@ -42,7 +50,7 @@ export class SteamGridDbProvider implements ArtProvider {
 		// The key fingerprint scopes cached verdicts to this key: change the key → re-resolve, without
 		// ever storing the key itself in the cache file.
 		const fp = createHash("sha256").update(apiKey).digest("hex").slice(0, 8);
-		this.id = `steamgriddb:${fp}`;
+		this.id = `${FAMILY}:${fp}`;
 	}
 
 	/** GET a SteamGridDB endpoint → its `data`. `null` = auth-disabled (skip); throws on transient errors. */
@@ -72,11 +80,31 @@ export class SteamGridDbProvider implements ArtProvider {
 		}
 	}
 
+	/** The candidates for a term — what the cover picker lists so the operator can choose. */
+	async search(term: string): Promise<ArtCandidate[]> {
+		const t = term.trim();
+		if (!t) return [];
+		const games = (await this.get(
+			`/search/autocomplete/${encodeURIComponent(t)}`,
+		)) as SgdbGame[] | null;
+		return (games ?? []).map((g) => ({ id: String(g.id), name: g.name }));
+	}
+
 	async resolve(
 		_platform: Platform,
 		parsed: ParsedTitle,
+		identity?: ArtIdentity,
 	): Promise<Artwork | null> {
-		const term = (parsed.displayTitle || parsed.noIntroName).trim();
+		// A pinned game skips searching entirely — being a CHOICE rather than a better guess is the
+		// whole point, and search is exactly the step that produced the wrong cover.
+		const pinned = pinnedGameId(FAMILY, identity?.gameId);
+		if (pinned !== undefined) return this.artForGame(pinned);
+
+		const term = (
+			identity?.title ||
+			parsed.displayTitle ||
+			parsed.noIntroName
+		).trim();
 		if (!term) return null;
 
 		const games = (await this.get(
@@ -85,18 +113,22 @@ export class SteamGridDbProvider implements ArtProvider {
 		if (games === null) return null; // auth disabled
 		const game = games[0];
 		if (!game) return null; // definitive: no match
+		return this.artForGame(String(game.id));
+	}
 
+	/** Pull the four art types for one known SteamGridDB game id. */
+	private async artForGame(gameId: string): Promise<Artwork | null> {
 		// Portrait + header both come from grids (classified by orientation); hero/logo are separate,
 		// best-effort endpoints. Grids failing transiently should retry, so it isn't wrapped in getSafe.
 		const grids = (await this.get(
-			`/grids/game/${game.id}?types=static&nsfw=false&humor=false`,
+			`/grids/game/${gameId}?types=static&nsfw=false&humor=false`,
 		)) as SgdbImage[] | null;
 		if (grids === null) return null; // auth disabled mid-run
 		const [heroes, logos] = await Promise.all([
-			this.getSafe(`/heroes/game/${game.id}?types=static`) as Promise<
+			this.getSafe(`/heroes/game/${gameId}?types=static`) as Promise<
 				SgdbImage[]
 			>,
-			this.getSafe(`/logos/game/${game.id}`) as Promise<SgdbImage[]>,
+			this.getSafe(`/logos/game/${gameId}`) as Promise<SgdbImage[]>,
 		]);
 
 		// Built mutable, returned as the (readonly) wire type.
