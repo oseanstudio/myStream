@@ -231,6 +231,176 @@ export const PLATFORMS: Platform[] = [
 		defaultLaunch: { emulator: "xemu" },
 		disc: true,
 	},
+	// ── Folder-shaped systems ─────────────────────────────────────────────────────────────────
+	//
+	// On these a title is a DIRECTORY, and the folder's name is the only human-readable name in it
+	// (`Demon's Souls [BLES00932]/PS3_GAME/USRDIR/EBOOT.BIN`). See `Platform.folder` and the folder
+	// pass in `scanner.ts`. Several are BOTH shapes at once — a Wii U library mixes unpacked game
+	// folders with single-file `.wua` dumps — so `extensions` still applies alongside the markers.
+	{
+		id: "ps3",
+		name: "PlayStation 3",
+		shortName: "PS3",
+		// Nothing single-file is launchable: a `.pkg` is an installer, and RPCS3 does not boot ISOs.
+		extensions: [],
+		defaultLaunch: { emulator: "rpcs3" },
+		folder: {
+			// A disc rip nests under PS3_GAME; an installed/HDD title has USRDIR at its own root.
+			markers: [
+				"PS3_GAME/USRDIR/EBOOT.BIN",
+				"USRDIR/EBOOT.BIN",
+				"PS3_GAME/USRDIR/*.self",
+			],
+			launch: "marker",
+		},
+	},
+	{
+		id: "wiiu",
+		name: "Wii U",
+		shortName: "Wii U",
+		extensions: [".wua", ".wud", ".wux"],
+		defaultLaunch: { emulator: "cemu" },
+		folder: { markers: ["code/*.rpx"], launch: "marker" },
+	},
+	{
+		id: "vita",
+		name: "PlayStation Vita",
+		shortName: "Vita",
+		extensions: [".vpk"],
+		defaultLaunch: { emulator: "vita3k" },
+		folder: { markers: ["eboot.bin"], launch: "marker" },
+	},
+	{
+		id: "xbox360",
+		name: "Xbox 360",
+		shortName: "Xbox 360",
+		extensions: [".iso"],
+		defaultLaunch: { emulator: "xenia" },
+		folder: { markers: ["default.xex", "*/default.xex"], launch: "marker" },
+	},
+	{
+		id: "dos",
+		name: "MS-DOS",
+		shortName: "DOS",
+		extensions: [],
+		defaultLaunch: { emulator: "dosbox-staging" },
+		folder: {
+			// The per-game `.conf` that mounts and autoexecs it — the convention every curated DOS
+			// collection follows. `minDepth: 1` keeps the ROM root itself from matching a stray conf.
+			markers: ["dosbox*.conf", "*.conf"],
+			launch: "marker",
+			minDepth: 1,
+			maxDepth: 2,
+		},
+	},
+	{
+		id: "scummvm",
+		name: "ScummVM",
+		shortName: "ScummVM",
+		extensions: [],
+		defaultLaunch: { emulator: "scummvm" },
+		folder: {
+			// No universal marker file exists, and none is needed: ScummVM detects the game from the
+			// directory's contents. So "a subdirectory holding any file at all" IS the game — which
+			// is exactly why `minDepth: 1` is load-bearing here (see FolderShape.minDepth).
+			markers: ["*"],
+			launch: "folder",
+			minDepth: 1,
+			maxDepth: 1,
+		},
+	},
+	// ── Additional file-shaped systems ────────────────────────────────────────────────────────
+	{
+		id: "segacd",
+		name: "Sega CD / Mega-CD",
+		shortName: "Sega CD",
+		extensions: [".cue", ".chd", ".iso", ".bin", ".ccd", ".m3u"],
+		libretroSystem: "Sega - Mega-CD - Sega CD",
+		defaultLaunch: { emulator: "retroarch", core: "genesis_plus_gx" },
+		disc: true,
+	},
+	{
+		id: "sega32x",
+		name: "Sega 32X",
+		shortName: "32X",
+		extensions: [".32x", ".bin"],
+		libretroSystem: "Sega - 32X",
+		defaultLaunch: { emulator: "retroarch", core: "picodrive" },
+	},
+	{
+		id: "3do",
+		name: "3DO Interactive Multiplayer",
+		shortName: "3DO",
+		extensions: [".iso", ".cue", ".chd", ".bin", ".m3u"],
+		libretroSystem: "The 3DO Company - 3DO",
+		defaultLaunch: { emulator: "retroarch", core: "opera" },
+		disc: true,
+	},
+	{
+		id: "virtualboy",
+		name: "Virtual Boy",
+		shortName: "Virtual Boy",
+		extensions: [".vb", ".vboy"],
+		libretroSystem: "Nintendo - Virtual Boy",
+		defaultLaunch: { emulator: "retroarch", core: "mednafen_vb" },
+	},
+	{
+		id: "jaguar",
+		name: "Atari Jaguar",
+		shortName: "Jaguar",
+		extensions: [".j64", ".jag", ".abs", ".cof", ".rom"],
+		libretroSystem: "Atari - Jaguar",
+		defaultLaunch: { emulator: "retroarch", core: "virtualjaguar" },
+	},
+	{
+		id: "c64",
+		name: "Commodore 64",
+		shortName: "C64",
+		extensions: [
+			".d64",
+			".d71",
+			".d81",
+			".t64",
+			".tap",
+			".prg",
+			".crt",
+			".g64",
+		],
+		libretroSystem: "Commodore - 64",
+		defaultLaunch: { emulator: "retroarch", core: "vice_x64" },
+	},
+	{
+		id: "amiga",
+		name: "Commodore Amiga",
+		shortName: "Amiga",
+		extensions: [
+			".adf",
+			".adz",
+			".dms",
+			".ipf",
+			".lha",
+			".hdf",
+			".hdz",
+			".uae",
+		],
+		libretroSystem: "Commodore - Amiga",
+		defaultLaunch: { emulator: "retroarch", core: "puae" },
+	},
+	{
+		id: "msx",
+		name: "MSX",
+		extensions: [".rom", ".mx1", ".mx2", ".dsk", ".cas", ".ri", ".col"],
+		libretroSystem: "Microsoft - MSX",
+		defaultLaunch: { emulator: "retroarch", core: "bluemsx" },
+	},
+	{
+		id: "zxspectrum",
+		name: "Sinclair ZX Spectrum",
+		shortName: "ZX Spectrum",
+		extensions: [".tzx", ".tap", ".z80", ".sna", ".szx", ".dsk"],
+		libretroSystem: "Sinclair - ZX Spectrum",
+		defaultLaunch: { emulator: "retroarch", core: "fuse" },
+	},
 ];
 
 const BY_ID = new Map(PLATFORMS.map((p) => [p.id, p]));

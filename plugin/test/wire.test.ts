@@ -91,6 +91,10 @@ const stubDeps = () => {
 			report: EMPTY_REPORT,
 		} satisfies PreviewResult),
 		detect: () => Effect.succeed([FRESHLY_DETECTED]),
+		// The host's `/__launch` ask is served by `serveUi`, not by this HttpApi — the stub only has
+		// to satisfy the service shape.
+		resolveLaunch: () => Effect.succeed(null),
+		searchArt: () => Effect.succeed({ provider: null, candidates: [] }),
 		status: Effect.succeed(FIRST_RUN_STATUS),
 		statusChanges: Stream.empty,
 	};

@@ -25,8 +25,9 @@ import { Spinner } from "@unom/ui/spinner";
 import { toast } from "@unom/ui/toast";
 import { Cause, Exit } from "effect";
 import { AsyncResult } from "effect/unstable/reactivity";
-import { RefreshCw } from "lucide-react";
-import { useMemo } from "react";
+import { Plus, RefreshCw } from "lucide-react";
+import { useMemo, useState } from "react";
+import { EmulatorEditor } from "@/components/emulator-editor";
 import { Gate } from "@/components/gate";
 import { SaveBar } from "@/components/save-bar";
 import {
@@ -131,6 +132,26 @@ const DetectButton = () => {
 	);
 };
 
+/** Opens the custom-emulator editor. The config always accepted these; nothing could author one. */
+const AddEmulatorButton = () => {
+	const [open, setOpen] = useState(false);
+	return (
+		<>
+			<Button variant="outline" onClick={() => setOpen(true)}>
+				<Plus className="size-4" />
+				Add emulator
+			</Button>
+			{open ? (
+				<EmulatorEditor
+					existing={undefined}
+					open={open}
+					onOpenChange={setOpen}
+				/>
+			) : null}
+		</>
+	);
+};
+
 const DetectedList = ({
 	emulators,
 	platforms,
@@ -152,7 +173,10 @@ const DetectedList = ({
 							: `Last scan ${new Date(emulators.detectedAt).toLocaleString()}`}
 					</p>
 				</div>
-				<DetectButton />
+				<div className="flex items-center gap-2">
+					<AddEmulatorButton />
+					<DetectButton />
+				</div>
 			</div>
 			<div className="divide-y divide-border">
 				{roster.map((row) => (

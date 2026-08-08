@@ -16,9 +16,11 @@ import {
 	SyncReport,
 } from "./domain.js";
 import {
+	ArtSearchFailed,
 	ConfigInvalid,
 	DetectFailed,
 	ScanFailed,
+	SyncFailed,
 	SyncInProgress,
 } from "./errors.js";
 
@@ -39,6 +41,29 @@ export const EmulatorsPayload = Schema.Struct({
 	detectedAt: Schema.NullOr(Schema.Number),
 });
 export type EmulatorsPayload = typeof EmulatorsPayload.Type;
+
+/** POST /api/art/search: what to look for. */
+export const ArtSearchPayload = Schema.Struct({ term: Schema.String });
+export type ArtSearchPayload = typeof ArtSearchPayload.Type;
+
+/** One game the art provider offers — the cover picker's row. */
+export const ArtCandidate = Schema.Struct({
+	/** Already in the stored `"<provider>:<id>"` form, so the UI writes it straight to `artGameId`. */
+	id: Schema.String,
+	name: Schema.String,
+});
+export type ArtCandidate = typeof ArtCandidate.Type;
+
+/**
+ * POST /api/art/search result. `provider` is `null` when the active art provider has no searchable
+ * catalogue — libretro-thumbnails is a filename convention, not a database — which the UI reads as
+ * "offer the free-text title override instead of a picker".
+ */
+export const ArtSearchResult = Schema.Struct({
+	provider: Schema.NullOr(Schema.String),
+	candidates: Schema.Array(ArtCandidate),
+});
+export type ArtSearchResult = typeof ArtSearchResult.Type;
 
 export const RomManagerApi = HttpApi.make("rom-manager")
 	.add(
@@ -87,10 +112,25 @@ export const RomManagerApi = HttpApi.make("rom-manager")
 			),
 	)
 	.add(
+		HttpApiGroup.make("art").add(
+			HttpApiEndpoint.post("search", "/api/art/search", {
+				payload: ArtSearchPayload,
+				success: ArtSearchResult,
+				error: ArtSearchFailed.pipe(HttpApiSchema.status(500)),
+			}),
+		),
+	)
+	.add(
 		HttpApiGroup.make("sync").add(
 			HttpApiEndpoint.post("run", "/api/sync", {
 				success: SyncReport,
-				error: SyncInProgress.pipe(HttpApiSchema.status(409)),
+				// Two declared errors, not one: a coalesced trigger (409) and a pass that actually
+				// failed (500). The latter used to be an undeclared defect, which is what made a
+				// refused sync undecodable to the UI.
+				error: [
+					SyncInProgress.pipe(HttpApiSchema.status(409)),
+					SyncFailed.pipe(HttpApiSchema.status(500)),
+				],
 			}),
 		),
 	);

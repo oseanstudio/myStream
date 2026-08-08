@@ -129,3 +129,118 @@ describe("makeExcluder", () => {
 		expect(ex("a/b/x.sfc")).toBe(false);
 	});
 });
+
+// ---------------------------------------------------------------- folder-shaped platforms
+
+const ps3 = platformById("ps3")!;
+const wiiu = platformById("wiiu")!;
+const scummvm = platformById("scummvm")!;
+
+/** The whole candidate, not just its relPath — folder shapes are about WHICH path launches. */
+const scan = (
+	root: string,
+	files: Record<string, string>,
+	platform: Parameters<typeof scanRoot>[2],
+	excludes?: string[],
+) => scanRoot(synthFs(files), root, platform, excludes);
+
+describe("scanRoot — folder-shaped platforms", () => {
+	test("a PS3 disc rip is ONE entry, named by its folder, launching its EBOOT", () => {
+		const got = scan(
+			"/roms/ps3",
+			{
+				"/roms/ps3/Demon's Souls [BLES00932]/PS3_GAME/USRDIR/EBOOT.BIN": "",
+				"/roms/ps3/Demon's Souls [BLES00932]/PS3_GAME/ICON0.PNG": "",
+				"/roms/ps3/Demon's Souls [BLES00932]/PS3_GAME/USRDIR/data.psarc": "",
+				"/roms/ps3/Demon's Souls [BLES00932]/PS3_DISC.SFB": "",
+			},
+			ps3,
+		);
+		expect(got).toHaveLength(1);
+		const entry = got[0];
+		// Identity AND title come from the folder: every PS3 game's EBOOT path is identical.
+		expect(entry?.relPath).toBe("Demon's Souls [BLES00932]");
+		expect(entry?.stem).toBe("Demon's Souls [BLES00932]");
+		expect(entry?.isFolder).toBe(true);
+		expect(entry?.absPath).toBe(
+			"/roms/ps3/Demon's Souls [BLES00932]/PS3_GAME/USRDIR/EBOOT.BIN",
+		);
+		expect(entry?.gameDir).toBe("/roms/ps3/Demon's Souls [BLES00932]");
+	});
+
+	test("an HDD-shaped PS3 title (USRDIR at its own root) also matches", () => {
+		const got = scan(
+			"/roms/ps3",
+			{ "/roms/ps3/BLUS30443/USRDIR/EBOOT.BIN": "" },
+			ps3,
+		);
+		expect(got.map((c) => c.relPath)).toEqual(["BLUS30443"]);
+	});
+
+	test("nothing inside a claimed game folder becomes its own entry", () => {
+		// The point of pruning: one PS3 game is thousands of files, and a nested EBOOT would
+		// otherwise be published as a second, unlaunchable copy of the same game.
+		const got = scan(
+			"/roms/ps3",
+			{
+				"/roms/ps3/Game A/PS3_GAME/USRDIR/EBOOT.BIN": "",
+				"/roms/ps3/Game A/PS3_GAME/USRDIR/sub/EBOOT.BIN": "",
+				"/roms/ps3/Game B/USRDIR/EBOOT.BIN": "",
+			},
+			ps3,
+		);
+		expect(got.map((c) => c.relPath).sort()).toEqual(["Game A", "Game B"]);
+	});
+
+	test("Wii U mixes unpacked folders and single-file dumps without double-counting", () => {
+		const got = scan(
+			"/roms/wiiu",
+			{
+				"/roms/wiiu/Splatoon [ALCP01]/code/alcp.rpx": "",
+				"/roms/wiiu/Splatoon [ALCP01]/content/data.bin": "",
+				"/roms/wiiu/Super Mario 3D World.wua": "",
+			},
+			wiiu,
+		);
+		expect(got.map((c) => c.relPath).sort()).toEqual([
+			"Splatoon [ALCP01]",
+			"Super Mario 3D World.wua",
+		]);
+		expect(got.find((c) => c.isFolder)?.absPath).toBe(
+			"/roms/wiiu/Splatoon [ALCP01]/code/alcp.rpx",
+		);
+	});
+
+	test('markers ["*"] with minDepth 1 makes every subdirectory a game — never the root', () => {
+		const got = scan(
+			"/roms/scummvm",
+			{
+				"/roms/scummvm/index.txt": "", // a loose file AT the root
+				"/roms/scummvm/Monkey Island/monkey.000": "",
+				"/roms/scummvm/Day of the Tentacle/tentacle.000": "",
+			},
+			scummvm,
+		);
+		// Without minDepth the root matches its own `index.txt` and swallows the whole library.
+		expect(got.map((c) => c.relPath).sort()).toEqual([
+			"Day of the Tentacle",
+			"Monkey Island",
+		]);
+		// `launch: "folder"` hands the directory itself to ScummVM, not a file inside it.
+		expect(got[0]?.absPath).toBe(got[0]?.gameDir);
+		expect(got[0]?.ext).toBe("");
+	});
+
+	test("excludes prune folder candidates too", () => {
+		const got = scan(
+			"/roms/ps3",
+			{
+				"/roms/ps3/Keep/PS3_GAME/USRDIR/EBOOT.BIN": "",
+				"/roms/ps3/Drop/PS3_GAME/USRDIR/EBOOT.BIN": "",
+			},
+			ps3,
+			["Drop/"],
+		);
+		expect(got.map((c) => c.relPath)).toEqual(["Keep"]);
+	});
+});

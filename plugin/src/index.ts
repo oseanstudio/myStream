@@ -33,6 +33,9 @@ const plugin = definePluginKit({
 			icon: UI_ICON,
 			staticDir: new URL("./ui/", import.meta.url),
 			api: makeApi({ sync, config, cache }),
+			// Our entries publish `launch: {kind: "plugin"}` and carry nothing executable; this is
+			// where the host comes to ask what to actually run for one of them.
+			launch: sync.resolveLaunch,
 		}).pipe(
 			Effect.catch((e) =>
 				Effect.logWarning(

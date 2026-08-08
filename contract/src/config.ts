@@ -38,8 +38,25 @@ export const GameOverride = Schema.Struct({
 	emulator: Schema.optionalKey(Schema.String),
 	core: Schema.optionalKey(Schema.String),
 	extraArgs: Schema.optionalKey(Schema.String),
+	/** The displayed title. Also what art falls back to searching for, unless `artTitle` says otherwise. */
 	title: Schema.optionalKey(Schema.String),
+	/** A portrait URL pasted in by hand — the blunt escape hatch; `artGameId` is the better one. */
 	art: Schema.optionalKey(Schema.String),
+	/**
+	 * Search art for THIS instead of the filename-derived title.
+	 *
+	 * A ROM named `Zone of the Enders - The 2nd Runner (USA)` matches nothing sensible, and until
+	 * this existed correcting `title` did NOT fix the cover — art resolved from the parsed filename
+	 * and the display title was never consulted.
+	 */
+	artTitle: Schema.optionalKey(Schema.String),
+	/**
+	 * Pin one exact provider game, `"<provider>:<id>"` (`"steamgriddb:5407"`). Beats `artTitle` and
+	 * skips searching entirely, which is what the UI's cover picker writes: fuzzy search returning
+	 * the wrong game is the whole reason wrong covers happen, so the fix has to be a choice, not a
+	 * better guess.
+	 */
+	artGameId: Schema.optionalKey(Schema.String),
 });
 export type GameOverride = typeof GameOverride.Type;
 

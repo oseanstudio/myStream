@@ -6,7 +6,7 @@
 import type { Artwork } from "@punktfunk/plugin-kit/wire";
 import type { Platform } from "../domain/platforms.js";
 import type { ParsedTitle } from "../domain/titles.js";
-import type { ArtProvider } from "./provider.js";
+import type { ArtIdentity, ArtProvider } from "./provider.js";
 
 const BASE = "https://thumbnails.libretro.com";
 
@@ -75,11 +75,23 @@ export class LibretroProvider implements ArtProvider {
 	async resolve(
 		platform: Platform,
 		parsed: ParsedTitle,
+		identity?: ArtIdentity,
 	): Promise<Artwork | null> {
 		if (!platform.libretroSystem) return null;
+		// No searchable catalog here — thumbnails are a filename convention — so a pinned `gameId`
+		// means nothing and only the title override is actionable. Overriding the title replaces the
+		// whole ladder: the operator has told us the name, so relaxing it back toward the filename
+		// would just re-introduce the mismatch they were correcting.
+		const target: ParsedTitle = identity?.title
+			? {
+					...parsed,
+					displayTitle: identity.title,
+					noIntroName: identity.title,
+				}
+			: parsed;
 		const portrait = await resolveLibretroUrl(
 			platform.libretroSystem,
-			parsed,
+			target,
 			this.probe,
 		);
 		return portrait ? { portrait } : null;
