@@ -1,6 +1,6 @@
 {
 	"name": "@punktfunk/plugin-gog",
-	"version": "0.1.0",
+	"version": "0.1.1",
 	"private": false,
 	"type": "module",
 	"description": "Punktfunk plugin: adds your installed GOG games to the host's library, launching them directly without Galaxy.",
@@ -37,7 +37,7 @@
 	},
 	"dependencies": {
 		"@punktfunk/host": "^0.1.2",
-		"@punktfunk/plugin-kit": "^0.3.1",
+		"@punktfunk/plugin-kit": "^0.3.2",
 		"effect": "4.0.0-beta.99"
 	},
 	"devDependencies": {
