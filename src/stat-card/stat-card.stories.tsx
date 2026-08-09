@@ -29,6 +29,28 @@ export const Default: Story = {
 	},
 };
 
+/**
+ * Two cards side by side: the left one is inert, the right one has an `onClick`.
+ *
+ * Only the interactive one lifts, shows a pointer and takes focus. Hover both — if the static
+ * card moves, the component is promising a click it cannot deliver, which is the regression this
+ * story exists to catch.
+ */
+export const InteractiveVsStatic: Story = {
+	render: () => (
+		<div className="grid max-w-lg gap-4 sm:grid-cols-2">
+			<StatCard label="Static — no onClick" value={1284} icon={Gamepad2} />
+			<StatCard
+				label="Interactive — has onClick"
+				value={342}
+				hint="click me"
+				icon={Gauge}
+				onClick={() => {}}
+			/>
+		</div>
+	),
+};
+
 export const Grid: Story = {
 	render: () => (
 		<div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
