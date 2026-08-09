@@ -49,6 +49,8 @@ export interface ArtCandidate {
 	/** Provider-local id, stored as `"<provider>:<id>"` in `gameOverrides[].artGameId`. */
 	id: string;
 	name: string;
+	/** A small cover for the picker row; `null` when the provider offered none. */
+	thumb: string | null;
 }
 
 /**

@@ -100,6 +100,7 @@ const GameCard = ({
 	const portrait = entry.art?.portrait ?? undefined;
 	return (
 		<motion.div
+			className="h-full"
 			initial={{ opacity: 0, y: 12 }}
 			whileInView={{ opacity: 1, y: 0 }}
 			viewport={{ once: true, margin: "-40px" }}
@@ -112,7 +113,7 @@ const GameCard = ({
 		>
 			<Card
 				padding={false}
-				className="overflow-hidden ring-0 transition-shadow duration-300 hover:ring-2 hover:ring-accent/40"
+				className="flex h-full flex-col overflow-hidden ring-0 transition-shadow duration-300 hover:ring-2 hover:ring-accent/40"
 			>
 				<div className="relative aspect-[2/3] w-full overflow-hidden bg-gradient-to-br from-secondary to-muted">
 					{portrait !== undefined && imgState !== "error" ? (
@@ -135,9 +136,13 @@ const GameCard = ({
 						</div>
 					)}
 				</div>
-				<div className="space-y-2 p-3">
+				<div className="flex flex-1 flex-col space-y-2 p-3">
 					<div className="flex items-start justify-between gap-2">
-						<p className="line-clamp-2 text-sm font-medium leading-tight">
+						{/* `line-clamp-2` caps a long title at two lines but does not RESERVE them, so a
+						    one-line card came out shorter than its neighbour and the row went ragged.
+						    `min-h-[2lh]` holds two lines of this element's own line-height whether the
+						    title needs them or not. */}
+						<p className="line-clamp-2 min-h-[2lh] text-sm font-medium leading-tight">
 							{entry.title}
 						</p>
 						<Switch
@@ -267,7 +272,10 @@ const LibraryContent = ({ preview }: { preview: PreviewResult }) => {
 	return (
 		<div className="space-y-6">
 			<div className="@container">
-				<div className="grid grid-cols-2 gap-card @lg:grid-cols-3 @2xl:grid-cols-4 @4xl:grid-cols-5">
+				{/* auto-rows-fr equalises every row to the tallest card in the grid; the cards
+				    themselves stretch into it via h-full. Without it, a card carrying the
+				    "Customised" line is taller than the ones beside it. */}
+				<div className="grid auto-rows-fr grid-cols-2 gap-card @lg:grid-cols-3 @2xl:grid-cols-4 @4xl:grid-cols-5">
 					{preview.entries.map((entry, index) => (
 						<GameCard
 							key={entry.external_id}

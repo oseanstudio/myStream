@@ -7,14 +7,6 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import type { EmulatorDef, RawConfig } from "@rom-manager/contract";
 import { Button } from "@unom/ui/button";
-import {
-	Dialog,
-	DialogContent,
-	DialogDescription,
-	DialogFooter,
-	DialogHeader,
-	DialogTitle,
-} from "@unom/ui/dialog";
 import { InputText } from "@unom/ui/form/input-text";
 import { Switch } from "@unom/ui/form/switch";
 import { Spinner } from "@unom/ui/spinner";
@@ -22,6 +14,14 @@ import { toast } from "@unom/ui/toast";
 import { Cause, Exit } from "effect";
 import { AsyncResult } from "effect/unstable/reactivity";
 import { useState } from "react";
+import {
+	Dialog,
+	DialogContent,
+	DialogDescription,
+	DialogFooter,
+	DialogHeader,
+	DialogTitle,
+} from "@/components/ui/dialog";
 import { configAtom, SAVE_CONFIG_KEYS, saveConfig } from "@/data/atoms";
 import { errorText } from "@/lib/errors";
 
@@ -123,7 +123,11 @@ export const EmulatorEditor = ({
 					</DialogDescription>
 				</DialogHeader>
 
-				<div className="max-h-[60vh] space-y-4 overflow-y-auto pr-1">
+				{/* No max-height here: the dialog surface itself is the scroll container
+				    (max-h-[calc(100dvh-2rem)] overflow-y-auto). A second, tighter cap nested
+				    inside it just hides the last field — the archives switch — behind an
+				    inner scrollbar nobody looks for. */}
+				<div className="space-y-4">
 					<Field label="Id" hint="Lower-case letters, digits and dashes.">
 						<InputText
 							value={id}

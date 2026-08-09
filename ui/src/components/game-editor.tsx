@@ -13,6 +13,13 @@ import type {
 	RawConfig,
 } from "@rom-manager/contract";
 import { Button } from "@unom/ui/button";
+import { InputText } from "@unom/ui/form/input-text";
+import { Spinner } from "@unom/ui/spinner";
+import { toast } from "@unom/ui/toast";
+import { Cause, Exit } from "effect";
+import { AsyncResult } from "effect/unstable/reactivity";
+import { Check, Gamepad2, Search } from "lucide-react";
+import { useCallback, useState } from "react";
 import {
 	Dialog,
 	DialogContent,
@@ -20,14 +27,7 @@ import {
 	DialogFooter,
 	DialogHeader,
 	DialogTitle,
-} from "@unom/ui/dialog";
-import { InputText } from "@unom/ui/form/input-text";
-import { Spinner } from "@unom/ui/spinner";
-import { toast } from "@unom/ui/toast";
-import { Cause, Exit } from "effect";
-import { AsyncResult } from "effect/unstable/reactivity";
-import { Check, Search } from "lucide-react";
-import { useCallback, useState } from "react";
+} from "@/components/ui/dialog";
 import {
 	configAtom,
 	SAVE_CONFIG_KEYS,
@@ -183,7 +183,10 @@ export const GameEditor = ({
 									if (e.key === "Enter") onSearch();
 								}}
 							/>
+							{/* size="input" exists for exactly this: a button beside a field. The default
+							    size is h-9 against the input's h-input-height and reads as misaligned. */}
 							<Button
+								size="input"
 								variant="outline"
 								onClick={onSearch}
 								disabled={searching || term.trim().length === 0}
@@ -211,7 +214,7 @@ export const GameEditor = ({
 									Nothing found for “{term}”.
 								</p>
 							) : (
-								<ul className="max-h-56 space-y-1 overflow-y-auto rounded-card border p-1">
+								<ul className="max-h-72 space-y-1 overflow-y-auto rounded-card border p-1">
 									{candidates.map((c) => (
 										<li key={c.id}>
 											<button
@@ -220,9 +223,27 @@ export const GameEditor = ({
 												onClick={() =>
 													void commit({ artGameId: c.id, artTitle: null })
 												}
-												className="flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-left text-sm hover:bg-secondary"
+												className="flex w-full items-center gap-3 rounded px-2 py-1.5 text-left text-sm hover:bg-secondary"
 											>
-												<span className="truncate">{c.name}</span>
+												{/* The cover IS the answer to "which of these is my game" — three
+												    rows of near-identical words are not distinguishable, three
+												    covers are. A candidate whose thumb lookup came back empty keeps
+												    the same footprint, so the rows stay aligned either way. */}
+												<span className="flex aspect-[2/3] w-10 shrink-0 items-center justify-center overflow-hidden rounded bg-gradient-to-br from-secondary to-muted">
+													{c.thumb === null ? (
+														<Gamepad2 className="size-4 text-muted-foreground/50" />
+													) : (
+														<img
+															src={c.thumb}
+															alt=""
+															loading="lazy"
+															className="h-full w-full object-cover"
+														/>
+													)}
+												</span>
+												<span className="min-w-0 flex-1 truncate">
+													{c.name}
+												</span>
 												{c.id === pinned ? (
 													<Check className="size-4 shrink-0 text-accent" />
 												) : null}

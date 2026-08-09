@@ -11,7 +11,10 @@
 		"typecheck": "cd contract && bun run typecheck && cd ../plugin && bun run typecheck && cd ../ui && bun run typecheck",
 		"test": "cd plugin && bun test",
 		"build": "cd plugin && bun run build:all",
-		"check": "bunx biome check ."
+		"check": "bunx biome check .",
+		"storybook": "cd ui && bun run storybook",
+		"build-storybook": "cd ui && bun run build-storybook",
+		"screenshots": "cd ui && bun run build-storybook && bun run screenshots"
 	},
 	"devDependencies": {
 		"@biomejs/biome": "^2.5.2"

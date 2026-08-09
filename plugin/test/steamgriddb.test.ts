@@ -63,6 +63,50 @@ describe("SteamGridDbProvider", () => {
 		expect(await provider.resolve(snes, parseTitle("Anything"))).toBeNull();
 	});
 
+	test("search attaches a thumb per candidate, preferring the small preview", async () => {
+		const provider = new SteamGridDbProvider(
+			"key",
+			fakeFetch({
+				games: [
+					{ id: 1, name: "Super Metroid" },
+					{ id: 2, name: "Super Metroid II" },
+				],
+				grids: [
+					{
+						url: "http://full.png",
+						thumb: "http://thumb.png",
+						width: 600,
+						height: 900,
+					},
+				],
+			}),
+		);
+		expect(await provider.search("Super Metroid")).toEqual([
+			{ id: "1", name: "Super Metroid", thumb: "http://thumb.png" },
+			{ id: "2", name: "Super Metroid II", thumb: "http://thumb.png" },
+		]);
+	});
+
+	test("a candidate with no grid still appears, with a null thumb", async () => {
+		const provider = new SteamGridDbProvider(
+			"key",
+			fakeFetch({ games: [{ id: 7, name: "Obscure" }], grids: [] }),
+		);
+		expect(await provider.search("Obscure")).toEqual([
+			{ id: "7", name: "Obscure", thumb: null },
+		]);
+	});
+
+	/** One request per candidate is the cost of a thumb, so the list has to be bounded. */
+	test("search caps the candidate list", async () => {
+		const many = Array.from({ length: 25 }, (_, i) => ({
+			id: i,
+			name: `Game ${i}`,
+		}));
+		const provider = new SteamGridDbProvider("key", fakeFetch({ games: many }));
+		expect((await provider.search("Game")).length).toBe(8);
+	});
+
 	test("the cache id is scoped to the key (so a key change re-resolves)", () => {
 		const a = new SteamGridDbProvider("k1").id;
 		const b = new SteamGridDbProvider("k2").id;
