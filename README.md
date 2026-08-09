@@ -130,10 +130,35 @@ bun run typecheck             # contract → plugin → ui
 bun run build                 # backend bundle + SPA → plugin/dist
 
 cd ui && bun run dev          # UI with ZERO host running (in-browser mock layer + scenarios)
-cd ui && bun run storybook    # per-page stories on the same fixtures (port 6013)
+bun run storybook             # the UI workbench on the same fixtures (port 6013)
+bun run screenshots           # build Storybook, then shoot every story in both themes
 cd plugin && bun run dev      # auth-free dev API on :5885 …
 cd ui && bun run dev:live     # … and the UI proxied against it
 ```
+
+### The UI workbench
+
+`bun run storybook` is where the UI is designed and reviewed. Every story renders the **real**
+component or page against the same in-browser mock transport the dev loop uses — no host, no
+network, no fixtures duplicated per story.
+
+| | |
+|---|---|
+| **Foundations/** | Tokens and primitives on one page, read live off the DOM. The palette is the console's (`@punktfunk/plugin-kit/theme.css`), not `@unom/ui`'s own — check a colour here before using it. |
+| **Components/** | `Gate` (the one loading/error convention), `SaveBar`, and the two editor dialogs, each in its interesting states. |
+| **Pages/** | The five pages, one story per fixture scenario. |
+| **Shell/App** | The whole plugin inside `PluginShell`, as the console embeds it. |
+
+Two toolbar controls change what every story shows without editing it: **Theme** (dark/light — the
+console pins dark, but the light half of the palette is real and nothing else exercises it) and
+**Scenario** (`healthy` / `firstRun` / `syncing` / `errors`, overriding the story's own default).
+The **Viewport** control carries the widths that actually exist in the field — the plugin is an
+iframe inside the console, so its viewport is the console's content column, never the window.
+
+`bun run screenshots` writes `ui/screenshots/<theme>/<story-id>.png` for every story. Shoot it
+before a UI change and after: the diff is the review. Both the stories and the shots are fully
+offline — fixture cover art is inline SVG precisely so a missing network cannot masquerade as a
+visual regression. CI builds Storybook on every push, so a story that stops rendering fails there.
 
 Requires `@punktfunk/host` ≥ 0.1.2 and `@punktfunk/plugin-kit` ≥ 0.1.1 at runtime (shared with the
 runner, not bundled). `@unom/*` + `@effect/atom-react` are build-time only — the SPA ships as static

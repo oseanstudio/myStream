@@ -48,6 +48,13 @@ jobs:
       - name: Typecheck (UI)
         working-directory: ui
         run: bunx tsc --noEmit
+      # Stories live in src/, so tsc already typechecks them — but a story can typecheck
+      # and still fail to render (a bad decorator, a missing fixture, an addon that will
+      # not load). Building Storybook is what catches that, and it is the workbench the UI
+      # is designed in, so it must not be allowed to rot.
+      - name: Build Storybook
+        working-directory: ui
+        run: bun run build-storybook
       - name: Sanity — plugin default export is a valid PluginDef
         working-directory: plugin
         run: |

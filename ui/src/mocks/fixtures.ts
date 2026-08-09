@@ -16,8 +16,55 @@ type ProviderEntry = PreviewResult["entries"][number];
 
 // ── Games ──────────────────────────────────────────────────────────────────────
 
-const portrait = (title: string): string =>
-	`https://placehold.co/600x900/1c1530/a79ff8?text=${encodeURIComponent(title).replace(/%20/g, "+")}`;
+const xmlEscape = (s: string): string =>
+	s.replace(
+		/[&<>"]/g,
+		(c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] ?? c,
+	);
+
+/** Greedy wrap so a long title stays inside a 2:3 cover instead of running off it. */
+const wrap = (title: string, perLine = 14): ReadonlyArray<string> => {
+	const lines: Array<string> = [];
+	let line = "";
+	for (const word of title.split(" ")) {
+		if (line.length === 0) line = word;
+		else if (`${line} ${word}`.length <= perLine) line = `${line} ${word}`;
+		else {
+			lines.push(line);
+			line = word;
+		}
+	}
+	if (line.length > 0) lines.push(line);
+	return lines.slice(0, 6);
+};
+
+/**
+ * A cover placeholder as an inline SVG data URI.
+ *
+ * Deliberately NOT a network placeholder service. Storybook screenshots are the
+ * before/after baseline for UI work, and a fixture that cannot be fetched degrades every
+ * GameCard to its fallback icon — a diff that reads as a regression and is only a missing
+ * network. Same reason the zero-host dev loop should stay usable on a plane.
+ */
+const portrait = (title: string): string => {
+	const lines = wrap(title);
+	const first = 450 - (lines.length - 1) * 26;
+	const text = lines
+		.map(
+			(line, i) =>
+				`<tspan x="300" y="${first + i * 52}">${xmlEscape(line)}</tspan>`,
+		)
+		.join("");
+	const svg =
+		`<svg xmlns="http://www.w3.org/2000/svg" width="600" height="900" viewBox="0 0 600 900">` +
+		`<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">` +
+		`<stop offset="0" stop-color="#1c1530"/><stop offset="1" stop-color="#2b2150"/>` +
+		`</linearGradient></defs>` +
+		`<rect width="600" height="900" fill="url(#g)"/>` +
+		`<text fill="#a79ff8" font-family="sans-serif" font-size="44" font-weight="600" text-anchor="middle">${text}</text>` +
+		`</svg>`;
+	return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+};
 
 const game = (
 	platform: string,
