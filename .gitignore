@@ -6,3 +6,6 @@ ui/storybook-static
 ui/screenshots
 *.log
 .DS_Store
+
+# Claude Code scratch space: session worktrees live in .claude/worktrees/
+.claude/
