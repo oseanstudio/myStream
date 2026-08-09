@@ -13,14 +13,6 @@ import type {
 	RawConfig,
 } from "@rom-manager/contract";
 import { Button } from "@unom/ui/button";
-import {
-	Dialog,
-	DialogContent,
-	DialogDescription,
-	DialogFooter,
-	DialogHeader,
-	DialogTitle,
-} from "@unom/ui/dialog";
 import { InputText } from "@unom/ui/form/input-text";
 import { Spinner } from "@unom/ui/spinner";
 import { toast } from "@unom/ui/toast";
@@ -28,6 +20,14 @@ import { Cause, Exit } from "effect";
 import { AsyncResult } from "effect/unstable/reactivity";
 import { Check, Search } from "lucide-react";
 import { useCallback, useState } from "react";
+import {
+	Dialog,
+	DialogContent,
+	DialogDescription,
+	DialogFooter,
+	DialogHeader,
+	DialogTitle,
+} from "@/components/ui/dialog";
 import {
 	configAtom,
 	SAVE_CONFIG_KEYS,
