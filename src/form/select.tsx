@@ -63,11 +63,22 @@ function SelectTrigger({
 					: style
 			}
 			className={cn(
-				"border-main data-placeholder:text-secondary [&_svg:not([class*='text-'])]:text-secondary focus-visible:border-ring",
-				"focus-visible:ring-main/50 aria-invalid:ring-error/20 dark:aria-invalid:ring-error/40 aria-invalid:border-error",
-				"dark:bg-neutral-accent/30 dark:hover:bg-neutral-accent/50 flex w-fit items-center justify-between gap-2 rounded-lg",
-				"border bg-transparent px-4 py-2 text-sm text-main whitespace-nowrap shadow-xs transition-[color,box-shadow,background-color] outline-none",
-				"focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50 data-[size=default]:h-input-height data-[size=sm]:h-8",
+				// Deliberately the SAME token vocabulary as InputText — a select sits next to text
+				// inputs in every form we ship, and the two must not read as different widgets.
+				//
+				// Three tokens here used to be wrong in a way that only shows on a consumer palette:
+				// `border-main` and `ring-main` resolve to the FOREGROUND (near-white in the console
+				// theme), so the field wore a near-white border and a 3px near-white focus ring; and
+				// `text-secondary` is a SURFACE colour there, so the chevron and the placeholder were
+				// painted in a background tone and all but vanished — which is what made this stop
+				// looking like a select at all. @unom/ui's own palette happens to make `main` a dark
+				// tone, so its Storybook never showed any of it.
+				"border-input data-placeholder:text-muted-foreground [&_svg:not([class*='text-'])]:text-muted-foreground",
+				"focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring",
+				"aria-invalid:ring-error/20 dark:aria-invalid:ring-error/40 aria-invalid:border-error",
+				"dark:bg-neutral-accent/30 dark:hover:bg-neutral-accent/50 flex w-fit items-center justify-between gap-2 rounded-md",
+				"border bg-transparent px-3 py-2 text-sm text-main whitespace-nowrap shadow-sm transition-[color,box-shadow,background-color] outline-none",
+				"disabled:cursor-not-allowed disabled:opacity-50 data-[size=default]:h-input-height data-[size=sm]:h-8",
 				"*:data-[slot=select-value]:line-clamp-1 *:data-[slot=select-value]:flex *:data-[slot=select-value]:items-center",
 				"*:data-[slot=select-value]:gap-2 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
 				mat.enabled && "material",
@@ -77,7 +88,10 @@ function SelectTrigger({
 		>
 			{children}
 			<SelectPrimitive.Icon asChild>
-				<ChevronDownIcon className="size-4 opacity-50" />
+				{/* The chevron is the only thing that says "this opens a list" — it carries its own
+				    colour (so the trigger's `:not([class*='text-'])` rule leaves it alone) and no
+				    opacity knock-down, because at 50% on a muted tone it was invisible. */}
+				<ChevronDownIcon className="size-4 shrink-0 text-muted-foreground" />
 			</SelectPrimitive.Icon>
 		</SelectPrimitive.Trigger>
 	);

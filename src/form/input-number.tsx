@@ -1,4 +1,5 @@
 import * as React from "react";
+import { cn } from "@/lib/utils";
 import { InputText } from "./input-text";
 
 type Props = Omit<
@@ -13,7 +14,7 @@ type Props = Omit<
 };
 
 const InputNumber = React.forwardRef<HTMLInputElement, Props>(
-	({ value, onChange, min, max, onBlur, onFocus, ...rest }, ref) => {
+	({ value, onChange, min, max, onBlur, onFocus, className, ...rest }, ref) => {
 		const [draft, setDraft] = React.useState<string>(String(value));
 		const [focused, setFocused] = React.useState(false);
 
@@ -37,6 +38,16 @@ const InputNumber = React.forwardRef<HTMLInputElement, Props>(
 				ref={ref}
 				type="number"
 				inputMode="numeric"
+				// The spinner arrows are drawn by the BROWSER, not by us — and a control with no
+				// declared `color-scheme` gets painted for a light UI, so on a dark palette they are
+				// near-black arrows on a near-black field and read as missing entirely. Declaring the
+				// scheme is what makes the UA repaint them; nothing in our own CSS can reach inside.
+				// Arbitrary properties rather than Tailwind's `scheme-*` so this holds regardless of
+				// which Tailwind version a consumer builds with.
+				className={cn(
+					"[color-scheme:light] dark:[color-scheme:dark]",
+					className,
+				)}
 				min={min}
 				max={max}
 				value={draft}
