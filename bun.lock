@@ -29,6 +29,10 @@
       },
       "peerDependencies": {
         "@unom/style": "^0.4.4",
+        "@unom/ui": "^0.9.1",
+        "class-variance-authority": "^0.7.1",
+        "lucide-react": "^1.17.0",
+        "motion": "^12.40.0",
         "react": "^19.0.0",
       },
     },
