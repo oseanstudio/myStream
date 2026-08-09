@@ -1,9 +1,9 @@
 {
 	"name": "@punktfunk/plugin-rom-manager",
-	"version": "0.5.1",
+	"version": "0.5.2",
 	"private": false,
 	"type": "module",
-	"description": "Punktfunk plugin: scans ROM directories, maps them to emulators, and reconciles them into the host game library as a provider \u2014 with a console-hosted web UI. The reference plugin built on @punktfunk/plugin-kit.",
+	"description": "Punktfunk plugin: scans ROM directories, maps them to emulators, and reconciles them into the host game library as a provider — with a console-hosted web UI. The reference plugin built on @punktfunk/plugin-kit.",
 	"license": "MIT OR Apache-2.0",
 	"homepage": "https://git.unom.io/unom/punktfunk-plugin-rom-manager",
 	"repository": {
