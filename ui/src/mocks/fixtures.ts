@@ -46,7 +46,7 @@ const wrap = (title: string, perLine = 14): ReadonlyArray<string> => {
  * GameCard to its fallback icon — a diff that reads as a regression and is only a missing
  * network. Same reason the zero-host dev loop should stay usable on a plane.
  */
-const portrait = (title: string): string => {
+const portraitWith = (title: string, from: string, to: string): string => {
 	const lines = wrap(title);
 	const first = 450 - (lines.length - 1) * 26;
 	const text = lines
@@ -58,12 +58,30 @@ const portrait = (title: string): string => {
 	const svg =
 		`<svg xmlns="http://www.w3.org/2000/svg" width="600" height="900" viewBox="0 0 600 900">` +
 		`<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">` +
-		`<stop offset="0" stop-color="#1c1530"/><stop offset="1" stop-color="#2b2150"/>` +
+		`<stop offset="0" stop-color="${from}"/><stop offset="1" stop-color="${to}"/>` +
 		`</linearGradient></defs>` +
 		`<rect width="600" height="900" fill="url(#g)"/>` +
 		`<text fill="#a79ff8" font-family="sans-serif" font-size="44" font-weight="600" text-anchor="middle">${text}</text>` +
 		`</svg>`;
 	return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+};
+
+const portrait = (title: string): string =>
+	portraitWith(title, "#1c1530", "#2b2150");
+
+/** Distinct per-candidate covers for the picker — the point of the row is telling them apart. */
+const CANDIDATE_TINTS: ReadonlyArray<readonly [string, string]> = [
+	["#1c1530", "#3a2170"],
+	["#102a2a", "#1c5a4e"],
+	["#2c1520", "#6a2340"],
+];
+
+export const candidateThumb = (title: string, index: number): string => {
+	const [from, to] = CANDIDATE_TINTS[index % CANDIDATE_TINTS.length] ?? [
+		"#1c1530",
+		"#2b2150",
+	];
+	return portraitWith(title, from, to);
 };
 
 const game = (

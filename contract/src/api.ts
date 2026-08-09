@@ -51,6 +51,17 @@ export const ArtCandidate = Schema.Struct({
 	/** Already in the stored `"<provider>:<id>"` form, so the UI writes it straight to `artGameId`. */
 	id: Schema.String,
 	name: Schema.String,
+	/**
+	 * A small cover for the picker row, or `null` when the provider had none.
+	 *
+	 * Names alone do not disambiguate a search — "Super Metroid", "Super Metroid II" and
+	 * "Super Metroid (Remaster)" are the same three words, and picking a COVER off a list of
+	 * words defeats the point of the picker existing.
+	 *
+	 * `NullOr`, never `optional`: a present-but-undefined key encodes as `null` on the HttpApi
+	 * response path and then fails to decode as `X | undefined`. Explicit nulls only.
+	 */
+	thumb: Schema.NullOr(Schema.String),
 });
 export type ArtCandidate = typeof ArtCandidate.Type;
 

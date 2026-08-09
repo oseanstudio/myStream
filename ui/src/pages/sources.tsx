@@ -45,7 +45,9 @@ const PlatformSelect = ({
 	const items = AsyncResult.isSuccess(platforms) ? platforms.value : [];
 	return (
 		<Select value={value === "" ? undefined : value} onValueChange={onChange}>
-			<SelectTrigger size="sm" className="w-44 shrink-0">
+			{/* Default size, not "sm": this trigger sits in a row with InputText, and `sm` is h-8
+			    against the input's h-input-height. */}
+			<SelectTrigger className="w-44 shrink-0">
 				<SelectValue placeholder="Platform" />
 			</SelectTrigger>
 			<SelectContent>

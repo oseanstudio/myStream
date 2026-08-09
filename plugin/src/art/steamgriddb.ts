@@ -32,7 +32,15 @@ interface SgdbImage {
 	url: string;
 	width: number;
 	height: number;
+	/** SteamGridDB's own downscaled preview. Preferred for the picker — a full 600×900 grid per
+	 *  candidate is megabytes of cover art to render at thumbnail size. */
+	thumb?: string;
 }
+
+/** How many candidates the picker gets. Each one costs an extra grids request for its thumb, so
+ *  this is a request budget as much as a list length — and a list longer than this stops being
+ *  scannable anyway. */
+const SEARCH_LIMIT = 8;
 
 /** Injectable fetch (tests) — defaults to global fetch. */
 export type SgdbFetch = typeof fetch;
@@ -80,14 +88,37 @@ export class SteamGridDbProvider implements ArtProvider {
 		}
 	}
 
-	/** The candidates for a term — what the cover picker lists so the operator can choose. */
+	/**
+	 * The candidates for a term — what the cover picker lists so the operator can choose.
+	 *
+	 * Autocomplete returns names and ids only, so each candidate needs its own grids lookup to get
+	 * a cover. That is one request per row, which is why the list is capped: the picker is meant to
+	 * be glanced at, and an uncapped term like "mario" would fan out to dozens of calls.
+	 *
+	 * Thumbs are strictly best-effort (`getSafe`) — a candidate that fails to produce one still
+	 * belongs in the list, it just shows a placeholder. Losing the whole search because one cover
+	 * lookup 500'd would be a much worse trade.
+	 */
 	async search(term: string): Promise<ArtCandidate[]> {
 		const t = term.trim();
 		if (!t) return [];
 		const games = (await this.get(
 			`/search/autocomplete/${encodeURIComponent(t)}`,
 		)) as SgdbGame[] | null;
-		return (games ?? []).map((g) => ({ id: String(g.id), name: g.name }));
+		const top = (games ?? []).slice(0, SEARCH_LIMIT);
+		return Promise.all(
+			top.map(async (g) => {
+				const grids = (await this.getSafe(
+					`/grids/game/${g.id}?types=static&nsfw=false&humor=false&limit=1&dimensions=600x900`,
+				)) as SgdbImage[];
+				const cover = grids[0];
+				return {
+					id: String(g.id),
+					name: g.name,
+					thumb: cover?.thumb ?? cover?.url ?? null,
+				};
+			}),
+		);
 	}
 
 	async resolve(

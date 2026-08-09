@@ -255,7 +255,7 @@ const LaunchRow = ({
 						)
 					}
 				>
-					<SelectTrigger size="sm" className="w-44">
+					<SelectTrigger className="w-44">
 						<SelectValue />
 					</SelectTrigger>
 					<SelectContent>
@@ -274,7 +274,7 @@ const LaunchRow = ({
 							onChange({ emulator: effectiveEmulator, ...launch, core })
 						}
 					>
-						<SelectTrigger size="sm" className="w-44">
+						<SelectTrigger className="w-44">
 							<SelectValue placeholder="Core" />
 						</SelectTrigger>
 						<SelectContent>

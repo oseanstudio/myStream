@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { fn } from "storybook/test";
+import { fn, userEvent, within } from "storybook/test";
 import { GameEditor } from "./game-editor";
 
 // `onOpenChange` is a spy rather than real state so the dialog stays open for the
@@ -65,4 +65,21 @@ export const NoSearchableProvider: Story = {
 /** The search endpoint fails. The error arrives as a toast, not inline. */
 export const SearchFails: Story = {
 	parameters: { scenario: "errors" },
+};
+
+/**
+ * Results, with covers — the state the picker exists for.
+ *
+ * Names alone do not disambiguate: "Super Metroid", "Super Metroid II" and "Super Metroid
+ * (Remaster)" are the same three words. The fourth candidate deliberately has no cover, because a
+ * provider returning a game it holds no art for must not break the row rhythm.
+ */
+export const WithResults: Story = {
+	play: async ({ canvasElement }) => {
+		const body = within(document.body);
+		await userEvent.click(await body.findByRole("button", { name: /Search/ }));
+		// The rows land once the mock transport's simulated latency clears.
+		await body.findByRole("button", { name: /Super Metroid II/ });
+		void canvasElement;
+	},
 };

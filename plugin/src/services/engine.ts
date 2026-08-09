@@ -275,6 +275,7 @@ function make(): Effect.Effect<
 					candidates: found.map((c) => ({
 						id: `${family}:${c.id}`,
 						name: c.name,
+						thumb: c.thumb,
 					})),
 				};
 			});

@@ -114,12 +114,31 @@ export const mockHttpClientLayer = (
 						if (scenario === "firstRun") {
 							return json({ provider: null, candidates: [] });
 						}
+						// Distinct covers, and one candidate with none — the picker has to stay
+						// aligned when a provider returns a game it has no art for.
 						return json({
 							provider: "steamgriddb",
 							candidates: [
-								{ id: "steamgriddb:5407", name: term || "Unknown" },
-								{ id: "steamgriddb:5408", name: `${term} II` },
-								{ id: "steamgriddb:5409", name: `${term} (Remaster)` },
+								{
+									id: "steamgriddb:5407",
+									name: term || "Unknown",
+									thumb: fx.candidateThumb(term || "Unknown", 0),
+								},
+								{
+									id: "steamgriddb:5408",
+									name: `${term} II`,
+									thumb: fx.candidateThumb(`${term} II`, 1),
+								},
+								{
+									id: "steamgriddb:5409",
+									name: `${term} (Remaster)`,
+									thumb: fx.candidateThumb(`${term} (Remaster)`, 2),
+								},
+								{
+									id: "steamgriddb:5410",
+									name: `${term} (Prototype)`,
+									thumb: null,
+								},
 							],
 						});
 					}
