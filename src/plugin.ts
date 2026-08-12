@@ -160,7 +160,9 @@ export const runnerGames = (
  * same caveat for game launches; keeping the session alive across it is WP-B1.
  *
  * No art on purpose - see the lutris plugin: a square app icon cover-cropped into a 2:3 tile
- * looks broken, and every client renders an art-less launcher entry deliberately.
+ * looks broken, and every client renders an art-less launcher entry deliberately. `icon` is how
+ * the tile gets its mark anyway — a token each client resolves against the vector it bundles,
+ * falling back to the named accent face on a client that ships no Heroic mark.
  *
  * A standalone exported function so it is testable without standing up the whole plugin —
  * the same reason `artFile` is exported.
@@ -175,6 +177,7 @@ export const launcherEntries = (cfg: {
 					external_id: "launcher",
 					title: "Heroic",
 					role: "launcher",
+					icon: "heroic",
 					launch: { kind: "launcher_ui", value: "heroic" },
 					platform: "PC",
 				},
