@@ -162,6 +162,10 @@ export const installedApps = (
  * `steam_ui` is the one launch kind with two values, because Steam genuinely has two UIs. The host
  * turns them into `steam -gamepadui` / `steam` (Linux) or the matching `steam://open/…` URI
  * (Windows) — the plugin never constructs a command line (D1).
+ *
+ * Both carry `icon: "steam"` — the same mark, because they open the same client into different
+ * front ends; their titles are what tell them apart. The token names a mark each client draws from
+ * the vector it bundles rather than sending art, which a 2:3 cover-crop would reduce to a strip.
  */
 export const launcherEntries = (cfg: Config): ProviderEntry[] => {
 	const out: ProviderEntry[] = [];
@@ -171,6 +175,7 @@ export const launcherEntries = (cfg: Config): ProviderEntry[] => {
 			external_id: "big-picture",
 			title: "Steam Big Picture",
 			role: "launcher",
+			icon: "steam",
 			launch: { kind: "steam_ui", value: "bigpicture" },
 			platform: "PC",
 		});
@@ -180,6 +185,7 @@ export const launcherEntries = (cfg: Config): ProviderEntry[] => {
 			external_id: "desktop",
 			title: "Steam",
 			role: "launcher",
+			icon: "steam",
 			launch: { kind: "steam_ui", value: "desktop" },
 			platform: "PC",
 		});
