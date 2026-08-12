@@ -120,10 +120,12 @@ interface GameRow {
  * the command that opens the window (D1), which is also why a plugin may publish this at all —
  * the 2026-08-05 review made `launch.kind = "command"` operator-only.
  *
- * No art on purpose. Lutris ships a square app icon, and every client cover-crops a 2:3 tile,
- * so an icon would arrive as a cropped strip. The clients render an art-less launcher entry
- * deliberately — accent face, the launcher named — which reads as "opens Lutris" rather than as
- * a game whose poster failed.
+ * No art on purpose, and `icon` is why that costs nothing. Lutris ships a square app icon, and
+ * every client cover-crops a 2:3 tile, so real art would arrive as a cropped strip — which is
+ * what kept this tile bare. The token names the mark instead of sending it: each client draws
+ * the Lutris logo from the vector it bundles, letterboxed and in the tile's own ink. A client
+ * too old to know the field, or one shipping no Lutris mark, falls back to the accent face with
+ * the launcher named — the previous design, unchanged.
  *
  * A standalone exported function so it is testable without standing up the whole plugin —
  * the same reason `artFile` is exported.
@@ -138,6 +140,7 @@ export const launcherEntries = (cfg: {
 					external_id: "launcher",
 					title: "Lutris",
 					role: "launcher",
+					icon: "lutris",
 					launch: { kind: "launcher_ui", value: "lutris" },
 					platform: "PC",
 				},
