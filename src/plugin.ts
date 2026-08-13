@@ -101,6 +101,10 @@ export const playTask = (
  * The tile that opens GOG Galaxy itself (design D4) — see the `launcher` config field. Empty until
  * the host has a verified `launcher_ui` activation for Galaxy; emitting one now would be refused
  * with a 400, which is the host telling us exactly this.
+ *
+ * Its brand mark is already shipped by every client under the token `"gog"`
+ * (punktfunk/assets/launcher-icons), so the entry this returns one day carries `icon: "gog"` and
+ * needs no client release to look right.
  */
 export const launcherEntries = (_cfg: {
 	launcher?: boolean;
