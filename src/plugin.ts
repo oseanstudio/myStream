@@ -152,6 +152,10 @@ export const parseGameConfig = (
  * The tile that opens the Xbox app itself (design D4) — see the `launcher` config field. Empty
  * until the host has a verified `launcher_ui` activation for it; emitting one now would be refused
  * with a 400, which is the host saying exactly that.
+ *
+ * Its brand mark is already shipped by every client under the token `"xbox"`
+ * (punktfunk/assets/launcher-icons), so the entry this returns one day carries `icon: "xbox"` and
+ * needs no client release to look right.
  */
 export const launcherEntries = (_cfg: {
 	launcher?: boolean;
