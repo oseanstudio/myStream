@@ -24,14 +24,14 @@
     },
     "plugin": {
       "name": "@punktfunk/plugin-playnite",
-      "version": "0.4.1",
+      "version": "0.4.2",
       "bin": {
         "punktfunk-plugin-playnite": "./dist/cli.js",
       },
       "dependencies": {
         "@punktfunk/host": "^0.1.2",
         "@punktfunk/plugin-kit": "^0.4.1",
-        "effect": "^4.0.0-beta.99",
+        "effect": "4.0.0-beta.99",
       },
       "devDependencies": {
         "@playnite/contract": "workspace:*",
