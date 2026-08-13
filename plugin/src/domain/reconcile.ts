@@ -136,12 +136,18 @@ export const computeEntries = ({
 	// Playnite.FullscreenApp.exe. Fullscreen, not Desktop, is deliberate — and it is also why this
 	// cannot ride the `playnite://` URI the games use: that handler is registered to the DESKTOP
 	// app, so no URI can open fullscreen mode at all.
+	//
+	// `icon` names Playnite's mark rather than sending it: unlike the games below, this tile has no
+	// art and wants none — a square logo cover-cropped into a 2:3 poster is a strip. Each client
+	// draws the mark from the vector it bundles, and one that ships none falls back to the accent
+	// face with "Playnite" on it.
 	if (config.launcher) {
 		entries.push({
 			// Playnite ids are GUIDs, so this cannot collide with a game.
 			external_id: "launcher",
 			title: "Playnite",
 			role: "launcher",
+			icon: "playnite",
 			launch: { kind: "launcher_ui", value: "playnite" },
 		});
 	}
