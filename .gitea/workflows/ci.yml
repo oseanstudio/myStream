@@ -105,6 +105,13 @@ jobs:
       # (`ui/src/lib/links.ts` → /releases/latest).
       - name: Attach the .pext to the Gitea release
         if: startsWith(github.ref, 'refs/tags/v')
+        # ⚠⚠ REQUIRED. In this container a `run:` step's default shell is `sh -e` — **dash**, not
+        # bash — so `set -o pipefail` is an illegal option and the step dies on its second line,
+        # before reaching any of the logic. Measured on the v0.4.3 tag run:
+        #   /var/run/act/workflow/5.sh: 2: set: Illegal option -o pipefail
+        # `gitea-release.sh` also assumes bash (`local`, and the monorepo original documents dash
+        # breaking its callers), so pin the shell rather than writing to the dash subset.
+        shell: bash
         env:
           # ⚠ Needs **write:repository** scope. The npm publish job below only needs write:package,
           # so a token carrying just that leaves every other job green and 403s only here.
