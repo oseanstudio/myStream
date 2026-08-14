@@ -28,7 +28,7 @@ import {
 import { toast } from "@unom/ui/toast";
 import { Cause, Exit } from "effect";
 import { AsyncResult } from "effect/unstable/reactivity";
-import { Gamepad2, LibraryBig, PlugZap } from "lucide-react";
+import { Download, Gamepad2, LibraryBig, PlugZap } from "lucide-react";
 import { motion } from "motion/react";
 import { useCallback, useState } from "react";
 import { Gate } from "@/components/gate";
@@ -40,6 +40,7 @@ import {
 } from "@/data/atoms";
 import { prefix } from "@/data/client";
 import { errorText } from "@/lib/errors";
+import { LATEST_RELEASE_URL } from "@/lib/links";
 import type { PageProps } from "@/routes";
 
 type Entry = PreviewResult["entries"][number];
@@ -57,6 +58,14 @@ const NoExporter = () => (
 		icon={PlugZap}
 		title="No library yet"
 		description="Install the Punktfunk Sync extension in Playnite and restart it — the games it exports show up here."
+		action={
+			<Button asChild>
+				<a href={LATEST_RELEASE_URL} target="_blank" rel="noreferrer">
+					<Download className="size-4" />
+					Download punktfunk-sync.pext
+				</a>
+			</Button>
+		}
 		className="py-16"
 	/>
 );
