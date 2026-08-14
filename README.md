@@ -43,9 +43,12 @@ Playnite until you do step 2.
 
 ### 2 · The Punktfunk Sync extension (in Playnite)
 
-Download **`punktfunk-sync.pext`** from the [latest CI build](https://git.unom.io/unom/punktfunk-plugin-playnite/actions)
-(the `exporter` job's artifact) and **double-click it** — Playnite installs it like any add-on.
-Restart Playnite once.
+Download **`punktfunk-sync.pext`** from the [latest release](https://git.unom.io/unom/punktfunk-plugin-playnite/releases/latest)
+and **double-click it** — Playnite installs it like any add-on. Restart Playnite once.
+
+The console tells you this too: until the exporter has written anything, the plugin's **Playnite**
+page shows the same download link, so you never have to come here for it. Every release attaches a
+`punktfunk-sync.pext.sha256` beside the file if you want to verify it.
 
 That's it. The console's **Playnite** page flips to "Exporter connected" and your games sync within
 seconds of any library change. No configuration needed.

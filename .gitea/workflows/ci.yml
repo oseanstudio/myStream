@@ -2,10 +2,14 @@
 #   build    — the three bun workspaces (contract + plugin + ui): one root install, lint,
 #              per-package typecheck, domain tests, bundle + SPA. Mirrors rom-manager's.
 #   exporter — the C# Playnite extension → a `.pext`, built net462 with the .NET SDK on
-#              Linux (no Windows/MSBuild needed) and uploaded as a workflow artifact.
+#              Linux (no Windows/MSBuild needed). Uploaded as a workflow artifact on every
+#              build, and on a `v*` tag ALSO attached to that tag's Gitea release — which is
+#              the only route a user should ever be pointed at (see the step's comment).
 #   publish  — npm publish to the Gitea registry on a `v*` tag, from plugin/.
 # @punktfunk/* and @unom/* resolve from the Gitea registry via the root bunfig scope maps
 # + REGISTRY_TOKEN; everything else (effect, react, tailwind…) comes from npm.
+# ⚠ REGISTRY_TOKEN must carry `write:repository` as well as `write:package` — the release
+# attach 403s on a package-only token while every other job stays green.
 name: CI
 
 on:
@@ -72,8 +76,9 @@ jobs:
     timeout-minutes: 15
     steps:
       # The SDK image is Debian but ships neither git (for checkout) nor zip (for packaging).
-      - name: Install git + zip
-        run: apt-get update && apt-get install -y --no-install-recommends git zip ca-certificates nodejs
+      # curl + python3 are for the release attach below.
+      - name: Install git + zip + release tools
+        run: apt-get update && apt-get install -y --no-install-recommends git zip curl python3 ca-certificates nodejs
       - uses: actions/checkout@v4
       - name: Build exporter (net462)
         run: dotnet build exporter/PunktfunkSync.csproj -c Release
@@ -84,11 +89,60 @@ jobs:
           zip -j -X "$GITHUB_WORKSPACE/out/punktfunk-sync.pext" extension.yaml PunktfunkSync.dll
           ls -l "$GITHUB_WORKSPACE/out/punktfunk-sync.pext"
       # v3: Gitea's API rejects upload-artifact@v4.
+      # Kept for BRANCH builds — a way to test an unreleased exporter. It is deliberately no longer
+      # the way an end user gets the file (see the release step below).
       - name: Upload .pext
         uses: actions/upload-artifact@v3
         with:
           name: punktfunk-sync-pext
           path: out/punktfunk-sync.pext
+
+      # The `.pext` is HALF THE PLUGIN — without it this plugin sits at "Waiting for Playnite"
+      # forever — and until now the only way to obtain one was: sign in to Gitea, find the Actions
+      # tab, open the newest run, download a zip artifact and unzip it. That is not something a user
+      # discovers, and nothing in the console ever said to try. A tag now produces an actual release
+      # with the file attached, which is what the plugin's first-run screen links to
+      # (`ui/src/lib/links.ts` → /releases/latest).
+      - name: Attach the .pext to the Gitea release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          # ⚠ Needs **write:repository** scope. The npm publish job below only needs write:package,
+          # so a token carrying just that leaves every other job green and 403s only here.
+          GITEA_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+        run: |
+          set -eo pipefail
+          . scripts/ci/gitea-release.sh
+          TAG="$GITHUB_REF_NAME"
+          # mktemp, not a path under out/ — that directory only exists because an earlier step made
+          # it, and a release body has no business depending on the artifact staging dir.
+          BODY="$(mktemp)"
+          # The release body is the install instructions. This page is now the destination for
+          # every "where do I get the extension" link, so it has to answer that on its own.
+          cat > "$BODY" <<'BODY_MD'
+          ## Punktfunk Sync — the Playnite half of the plugin
+
+          `punktfunk-sync.pext` below is the Playnite extension. It writes your Playnite library to
+          a JSON file whenever it changes; the `@punktfunk/plugin-playnite` plugin on your Punktfunk
+          host reads that file and syncs the games into your library.
+
+          **Install:** download `punktfunk-sync.pext`, double-click it (Playnite installs it like any
+          add-on), and restart Playnite. Your games appear in the Punktfunk console within seconds —
+          no configuration needed.
+
+          Verify the download with the `.sha256` sidecar:
+
+          ```
+          sha256sum -c punktfunk-sync.pext.sha256
+          ```
+
+          The host-side half installs from the plugin registry, not from here:
+
+          ```
+          bun add @punktfunk/plugin-playnite
+          ```
+          BODY_MD
+          RID=$(ensure_release "$TAG" "$TAG" "$BODY")
+          upsert_asset "$RID" "$GITHUB_WORKSPACE/out/punktfunk-sync.pext"
 
   publish:
     needs: [build, exporter]

@@ -12,7 +12,7 @@ import {
 	AccordionItem,
 	AccordionTrigger,
 } from "@unom/ui/accordion";
-import { AnimatedButton } from "@unom/ui/button";
+import { AnimatedButton, Button } from "@unom/ui/button";
 import Card from "@unom/ui/card";
 import { CodeBlock } from "@unom/ui/code-block";
 import { EmptyState } from "@unom/ui/empty-state";
@@ -22,6 +22,7 @@ import { toast } from "@unom/ui/toast";
 import { Cause, Exit } from "effect";
 import { AsyncResult } from "effect/unstable/reactivity";
 import {
+	Download,
 	Image,
 	Library,
 	PlugZap,
@@ -38,6 +39,7 @@ import {
 	statusEventsAtom,
 } from "@/data/atoms";
 import { errorText } from "@/lib/errors";
+import { LATEST_RELEASE_URL } from "@/lib/links";
 import type { PageProps } from "@/routes";
 
 const PageSkeleton = () => (
@@ -53,14 +55,31 @@ const PageSkeleton = () => (
 	</div>
 );
 
-/** The state a fresh install is in: this plugin runs, the Playnite half does not yet. */
+/**
+ * The state a fresh install is in: this plugin runs, the Playnite half does not yet.
+ *
+ * The screen every new user meets, so it has to answer "what do I do now" without leaving the
+ * console. It used to name `punktfunk-sync.pext` and stop there — no hint that the file is a
+ * download, let alone where from — which left the only route to it as: guess it lives on the repo,
+ * find the CI page, open the newest run, unzip an artifact.
+ */
 const FirstRun = ({ status }: { status: EngineStatus }) => (
 	<div className="space-y-6">
 		<EmptyState
 			icon={PlugZap}
 			title="Waiting for Playnite"
 			description={
-				"This half of the plugin is running. The other half — the Punktfunk Sync extension — lives inside Playnite and writes your library out on every change. Install it in Playnite (double-click punktfunk-sync.pext) and restart Playnite; your games appear here within seconds, no configuration needed."
+				"This half of the plugin is running. The other half — the Punktfunk Sync extension — lives inside Playnite and writes your library out on every change. Download it below, double-click the .pext to install it, and restart Playnite; your games appear here within seconds, no configuration needed."
+			}
+			action={
+				<Button asChild>
+					{/* The console frames plugin UIs cross-origin with `allow-popups`, so a new tab is
+					    the one navigation that works from in here. */}
+					<a href={LATEST_RELEASE_URL} target="_blank" rel="noreferrer">
+						<Download className="size-4" />
+						Download punktfunk-sync.pext
+					</a>
+				</Button>
 			}
 			className="py-16"
 		/>

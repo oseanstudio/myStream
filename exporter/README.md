@@ -48,8 +48,12 @@ Punktfunk now**.
 
 ## Install (for users)
 
-Double-click `punktfunk-sync.pext` — Playnite installs it like any add-on — and restart Playnite.
-Grab the `.pext` from the repo's [CI artifacts](https://git.unom.io/unom/punktfunk-plugin-playnite/actions).
+Grab the `.pext` from the [latest release](https://git.unom.io/unom/punktfunk-plugin-playnite/releases/latest),
+double-click it — Playnite installs it like any add-on — and restart Playnite.
+
+Every `v*` tag attaches a freshly built `punktfunk-sync.pext` (plus a `.sha256` sidecar) to its
+release. The CI **artifact** on a branch build still exists, but it is for testing an unreleased
+exporter — it is not where a user should be sent.
 
 ## Build
 

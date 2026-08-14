@@ -149,6 +149,21 @@ export const SettingsPage = (_: PageProps) => {
 								addLabel="Exclude source"
 							/>
 						</SettingsRow>
+						{/* Was config-file-only until now, which made it a dead end: a host that cannot
+						    open Playnite's Fullscreen app refuses this tile, and until the host learned
+						    to drop just the tile that refusal cost the WHOLE library. The escape hatch
+						    existed and no one could find it. */}
+						<SettingsRow
+							label="Playnite tile"
+							description="Publish a tile that opens Playnite's own Fullscreen UI alongside your games. Turn it off if your host can't find Playnite."
+						>
+							<Switch
+								checked={resolved?.launcher ?? true}
+								onCheckedChange={(checked) =>
+									draft.patch({ launcher: checked === true })
+								}
+							/>
+						</SettingsRow>
 					</SettingsGroup>
 
 					<SettingsGroup
