@@ -1,7 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import type { ExportedGame, LibraryExport } from "@playnite/contract";
 import { resolveConfig } from "@playnite/contract";
-import { computeEntries, isGuid, launchSpec } from "../src/domain/reconcile.js";
+import {
+	computeEntries,
+	detectFor,
+	isGuid,
+	launchSpec,
+} from "../src/domain/reconcile.js";
 
 const G1 = "11111111-1111-1111-1111-111111111111";
 const G2 = "22222222-2222-2222-2222-222222222222";
@@ -17,6 +22,8 @@ const game = (over: Partial<ExportedGame>): ExportedGame => ({
 	background: null,
 	icon: null,
 	installDir: null,
+	exe: null,
+	processName: null,
 	...over,
 });
 
@@ -219,10 +226,11 @@ describe("dataurl guard rail", () => {
 });
 
 describe("detect hint", () => {
-	// Every Playnite launch goes through `playnite://`, which hands off and exits — so the install
-	// dir is the only thing that lets the host recognize the game itself. Without it the entry must
-	// carry no `detect` AT ALL rather than an empty one: an empty install dir would match every
-	// process on the box, and the host acts on these matches.
+	// Every Playnite launch goes through `playnite://`, which hands off to Playnite and exits — so
+	// this hint is the only thing that lets the host recognize the game itself rather than the
+	// forwarder. Without one the title is honestly untrackable, and the entry must carry no
+	// `detect` AT ALL rather than an empty one: an empty install dir would prefix-match every
+	// process on the box, and the host ACTS on these matches.
 	test("rides along when Playnite knows the install dir, and is absent otherwise", () => {
 		const config = resolveConfig({});
 		const { entries } = computeEntries({
@@ -248,6 +256,82 @@ describe("detect hint", () => {
 		const entry = entries[0];
 		expect(entry).toBeDefined();
 		expect("detect" in (entry ?? {})).toBe(false);
+	});
+
+	// 🛑 The regression this file exists for. An install dir is what Playnite knows for a STORE
+	// game; an emulated title, a manually added one, or a library plugin that never records one
+	// leaves it null — and those reached the host with nothing to recognize at all. The exporter
+	// now also sends the executable it starts and a process name to watch, and either alone is
+	// enough to make the title trackable.
+	test("an exe alone makes a game with no install dir trackable", () => {
+		const { entries } = computeEntries({
+			exp: exp([
+				game({
+					id: G1,
+					installDir: null,
+					exe: "D:\\Emulators\\RetroArch\\retroarch.exe",
+				}),
+			]),
+			config: cfg({}),
+			artFor: noArt,
+		});
+		expect(entries[0]?.detect).toEqual({
+			exe: "D:\\Emulators\\RetroArch\\retroarch.exe",
+		});
+	});
+
+	test("a process name alone is still better than nothing", () => {
+		const { entries } = computeEntries({
+			exp: exp([game({ id: G1, installDir: null, processName: "Hades.exe" })]),
+			config: cfg({}),
+			artFor: noArt,
+		});
+		expect(entries[0]?.detect).toEqual({ process_name: "Hades.exe" });
+	});
+
+	// A UNION, not a fallback chain: the host matches on ANY of them, so a game that re-execs into
+	// a differently-named binary under the same directory still matches. Sending only the
+	// "strongest" one would throw that away.
+	test("every signal Playnite gave us is sent, not just the strongest", () => {
+		const { entries } = computeEntries({
+			exp: exp([
+				game({
+					id: G1,
+					installDir: "D:\\Games\\Hades",
+					exe: "D:\\Games\\Hades\\Hades.exe",
+					processName: "Hades.exe",
+				}),
+			]),
+			config: cfg({}),
+			artFor: noArt,
+		});
+		expect(entries[0]?.detect).toEqual({
+			install_dir: "D:\\Games\\Hades",
+			exe: "D:\\Games\\Hades\\Hades.exe",
+			process_name: "Hades.exe",
+		});
+	});
+});
+
+describe("detectFor", () => {
+	test("omits the hint entirely when Playnite knew nothing", () => {
+		expect(
+			detectFor(game({ installDir: null, exe: null, processName: null })),
+		).toBeUndefined();
+	});
+
+	// Not `{}`. `detect` is an optionalKey and an empty hint is a different claim from no hint —
+	// and a blank string reaching `install_dir` would match every process on the box.
+	test("blank strings are nothing, not an empty hint", () => {
+		expect(
+			detectFor(game({ installDir: "   ", exe: "", processName: "  " })),
+		).toBeUndefined();
+	});
+
+	test("trims each signal it does send", () => {
+		expect(
+			detectFor(game({ installDir: "  D:\\G  ", processName: "  a.exe " })),
+		).toEqual({ install_dir: "D:\\G", process_name: "a.exe" });
 	});
 });
 

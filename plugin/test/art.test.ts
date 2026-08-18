@@ -30,6 +30,8 @@ const game = (over: Partial<ExportedGame>): ExportedGame => ({
 	background: null,
 	icon: null,
 	installDir: null,
+	exe: null,
+	processName: null,
 	...over,
 });
 

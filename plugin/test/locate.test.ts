@@ -93,8 +93,13 @@ describe("readExport", () => {
 			cover: null,
 			background: null,
 			icon: null,
-			// An exporter predating the detect hint omits this entirely; it must still decode.
+			// An exporter predating the detect signals omits all three entirely; it must still
+			// decode, and the entries then behave exactly as they did before those fields existed.
+			// This is why adding one must never bump `SCHEMA` — a bump is refused outright by every
+			// plugin already in the field, turning an additive field into a total sync failure.
 			installDir: null,
+			exe: null,
+			processName: null,
 		});
 	});
 
