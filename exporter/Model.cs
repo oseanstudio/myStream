@@ -45,8 +45,26 @@ namespace PunktfunkSync
         // game, or a library plugin that never sets it). Lets the host recognize the game's own
         // process once Playnite has handed off and exited — without it, quitting a Playnite-launched
         // game can't end the streaming session.
+        //
+        // Falls back to whatever else names a directory whose processes ARE this game: the play
+        // action's Directory tracking path, and an emulated game's emulator install dir. Both mean
+        // exactly what the host's `install_dir` hint means, and the field has only ever fed it.
         [SerializationPropertyName("installDir")]
         public string InstallDir { get; set; }
+
+        // The executable Playnite starts for this game, absolute, or null. The sharpest signal there
+        // is — it identifies the process itself rather than a directory it happens to live under —
+        // and the only one available for a game with no install dir at all, which is the case that
+        // left the host with nothing to watch. Resolved from the play action (a File action's path,
+        // or the configured emulator's executable for an emulated one).
+        [SerializationPropertyName("exe")]
+        public string Exe { get; set; }
+
+        // A process NAME to watch (`Hades.exe`), or null. Weakest of the three and last resort:
+        // read from Playnite's own Process tracking, which is a person telling Playnite exactly how
+        // to tell this game is running. Worth sending when nothing above resolved to a real path.
+        [SerializationPropertyName("processName")]
+        public string ProcessName { get; set; }
     }
 
     public class PlayniteInfo

@@ -101,36 +101,207 @@ namespace PunktfunkSync
         /// expand before checking, or a perfectly good path reads as missing.</summary>
         private string ResolveInstallDir(Game game)
         {
-            if (string.IsNullOrEmpty(game.InstallDirectory)) return null;
+            return ExistingDir(game, game.InstallDirectory);
+        }
+
+        /// <summary>
+        /// The action Playnite's Play button runs, or null.
+        /// </summary>
+        /// <remarks>
+        /// Only an action Playnite itself marked <c>IsPlayAction</c> counts. Guessing at the first
+        /// action instead would happily pick a "Configure" or "Mod manager" entry and point the host
+        /// at the wrong process — and the host ENDS processes it matches, so a wrong guess is worse
+        /// than no answer. A game whose library plugin supplies the action at runtime
+        /// (<c>IncludeLibraryPluginAction</c>) has none here, which costs nothing: those are exactly
+        /// the games that do have an install directory.
+        /// </remarks>
+        private static GameAction PlayAction(Game game)
+        {
+            return game.GameActions?.FirstOrDefault(a => a != null && a.IsPlayAction);
+        }
+
+        /// <summary>The executable Playnite starts for this game, absolute, or null — the sharpest
+        /// signal available, because it names the process rather than a directory it sits under, and
+        /// the only one a game with no install directory has at all.</summary>
+        private string ResolveExe(Game game, GameAction action, string installDir)
+        {
+            if (action == null) return null;
+            string raw;
+            if (action.Type == GameActionType.File) raw = action.Path;
+            else if (action.Type == GameActionType.Emulator) raw = EmulatorExecutable(action);
+            // A URL or Script action starts no process of its own that we could name.
+            else return null;
+            return ExistingFile(game, raw, installDir);
+        }
+
+        /// <summary>A directory whose processes ARE this game, for a game whose own install
+        /// directory told us nothing.</summary>
+        /// <remarks>
+        /// Playnite's Directory tracking path comes first: it is a person telling Playnite precisely
+        /// this, and it is the same claim the host's <c>install_dir</c> hint makes. An emulated
+        /// game's emulator directory is the fallback — the emulator process is the game's lifetime,
+        /// so watching it is correct. ⚠ It also matches any OTHER game run under that emulator,
+        /// which is why it ranks last and why the executable above is preferred; the host only ever
+        /// adopts processes started after its own launch, so a one-game-at-a-time session is safe.
+        /// </remarks>
+        private string ResolveTrackedDir(Game game, GameAction action)
+        {
+            if (action == null) return null;
+            if (action.TrackingMode == TrackingMode.Directory)
+            {
+                var tracked = ExistingDir(game, action.TrackingPath);
+                if (tracked != null) return tracked;
+            }
+            if (action.Type != GameActionType.Emulator) return null;
+            var emu = FindEmulator(action);
+            return emu == null ? null : ExistingDir(game, emu.InstallDir);
+        }
+
+        /// <summary>A process name to watch (`Hades.exe`), or null — the weakest signal, and the
+        /// last one standing when no path resolved.</summary>
+        /// <remarks>
+        /// Playnite's Process tracking path is a person naming this game's process outright, so it
+        /// is sent whenever it is set. Failing that, and only when nothing above resolved to a real
+        /// file, a File action's own path still names the binary even when the path it sits on is
+        /// stale or hides behind a variable we could not expand — which is the difference between a
+        /// game the host can recognize and one it cannot see at all.
+        /// </remarks>
+        private static string ResolveProcessName(GameAction action, string exe)
+        {
+            if (action == null) return null;
+            if (action.TrackingMode == TrackingMode.Process)
+            {
+                var tracked = FileNameOf(action.TrackingPath);
+                if (tracked != null) return tracked;
+            }
+            if (exe != null || action.Type != GameActionType.File) return null;
+            return FileNameOf(action.Path);
+        }
+
+        /// <summary>The emulator executable an <c>Emulator</c> action runs, rooted, or null. Only a
+        /// CUSTOM profile names its own executable; a built-in profile's lives in Playnite's bundled
+        /// emulator definitions, which the SDK does not expose — so those fall through to the
+        /// emulator's install directory in <see cref="ResolveTrackedDir"/>.</summary>
+        private string EmulatorExecutable(GameAction action)
+        {
+            var emu = FindEmulator(action);
+            var exe = emu?.CustomProfiles?
+                .FirstOrDefault(p => p != null && p.Id == action.EmulatorProfileId)?.Executable;
+            if (string.IsNullOrEmpty(exe)) return null;
+            if (Path.IsPathRooted(exe)) return exe;
+            // Rooted against the emulator's own directory, never the game's: a ROM lives nowhere
+            // near the emulator binary, and combining the two would invent a path.
+            return string.IsNullOrEmpty(emu.InstallDir) ? null : Path.Combine(emu.InstallDir, exe);
+        }
+
+        private Emulator FindEmulator(GameAction action)
+        {
+            if (action.EmulatorId == Guid.Empty) return null;
             try
             {
-                var full = PlayniteApi.ExpandGameVariables(game, game.InstallDirectory);
+                return PlayniteApi.Database.Emulators?.Get(action.EmulatorId);
+            }
+            catch (Exception ex)
+            {
+                logger.Warn(ex, $"Punktfunk Sync: could not resolve emulator {action.EmulatorId}");
+                return null;
+            }
+        }
+
+        /// <summary>Expand Playnite's variables and keep the result only if that directory is really
+        /// there. A hint the host cannot match costs it a scan and buys nothing.</summary>
+        private string ExistingDir(Game game, string raw)
+        {
+            if (string.IsNullOrEmpty(raw)) return null;
+            try
+            {
+                var full = PlayniteApi.ExpandGameVariables(game, raw);
                 return Directory.Exists(full) ? Path.GetFullPath(full) : null;
             }
             catch (Exception ex)
             {
-                logger.Warn(ex, $"Punktfunk Sync: could not resolve install dir for '{game.Name}'");
+                logger.Warn(ex, $"Punktfunk Sync: could not resolve directory '{raw}' for '{game.Name}'");
                 return null;
             }
+        }
+
+        /// <summary>The same, for a file — rooting a relative path against the install directory,
+        /// which is how Playnite stores a File action's path when it has one.</summary>
+        private string ExistingFile(Game game, string raw, string baseDir)
+        {
+            if (string.IsNullOrEmpty(raw)) return null;
+            try
+            {
+                var expanded = PlayniteApi.ExpandGameVariables(game, raw);
+                if (string.IsNullOrEmpty(expanded)) return null;
+                string full;
+                if (Path.IsPathRooted(expanded)) full = expanded;
+                else if (!string.IsNullOrEmpty(baseDir)) full = Path.Combine(baseDir, expanded);
+                else return null;
+                return File.Exists(full) ? Path.GetFullPath(full) : null;
+            }
+            catch (Exception ex)
+            {
+                logger.Warn(ex, $"Punktfunk Sync: could not resolve file '{raw}' for '{game.Name}'");
+                return null;
+            }
+        }
+
+        /// <summary>The file-name part of a path, or null when there is nothing usable. Guarded
+        /// because <c>Path.GetFileName</c> throws on invalid path characters on .NET Framework, and
+        /// a tracking path is hand-typed.</summary>
+        private static string FileNameOf(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return null;
+            try
+            {
+                var name = Path.GetFileName(raw.Trim());
+                return string.IsNullOrEmpty(name) ? null : name;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// One game, with everything the host needs to recognize its process once Playnite has
+        /// handed the launch off and exited.
+        /// </summary>
+        /// <remarks>
+        /// Three signals, strongest first, and every one of them optional: a game that yields none
+        /// is honestly untrackable and the host says so. This used to be the install directory
+        /// alone, so a game Playnite had no install directory for — an emulated title, a manually
+        /// added one, a library plugin that never records it — reached the host with nothing to
+        /// recognize at all, and quitting it could not end the streaming session.
+        /// </remarks>
+        private ExportedGame Describe(Game g)
+        {
+            var action = PlayAction(g);
+            var installDir = ResolveInstallDir(g) ?? ResolveTrackedDir(g, action);
+            var exe = ResolveExe(g, action, installDir);
+            return new ExportedGame
+            {
+                Id = g.Id.ToString("D"),
+                Name = g.Name ?? string.Empty,
+                Installed = g.IsInstalled,
+                Hidden = g.Hidden,
+                Source = g.Source?.Name,
+                Platforms = g.Platforms?.Select(p => p.Name).ToList() ?? new List<string>(),
+                Cover = ResolveArt(g.CoverImage),
+                Background = ResolveArt(g.BackgroundImage),
+                Icon = ResolveArt(g.Icon),
+                InstallDir = installDir,
+                Exe = exe,
+                ProcessName = ResolveProcessName(action, exe),
+            };
         }
 
         private void Export(string reason)
         {
             try
             {
-                var games = PlayniteApi.Database.Games.Select(g => new ExportedGame
-                {
-                    Id = g.Id.ToString("D"),
-                    Name = g.Name ?? string.Empty,
-                    Installed = g.IsInstalled,
-                    Hidden = g.Hidden,
-                    Source = g.Source?.Name,
-                    Platforms = g.Platforms?.Select(p => p.Name).ToList() ?? new List<string>(),
-                    Cover = ResolveArt(g.CoverImage),
-                    Background = ResolveArt(g.BackgroundImage),
-                    Icon = ResolveArt(g.Icon),
-                    InstallDir = ResolveInstallDir(g),
-                }).ToList();
+                var games = PlayniteApi.Database.Games.Select(g => Describe(g)).ToList();
 
                 var export = new LibraryExport
                 {
@@ -145,7 +316,13 @@ namespace PunktfunkSync
                 };
 
                 WriteAtomic(Serialization.ToJson(export, true));
-                logger.Info($"Punktfunk Sync: exported {games.Count} game(s) ({reason}) to {exportPath}");
+                // Count the recognizable ones too: on a box where games stop ending their streaming
+                // session, "0 of 214 with a detect signal" is the whole diagnosis in one line.
+                var recognizable = games.Count(x =>
+                    x.InstallDir != null || x.Exe != null || x.ProcessName != null);
+                logger.Info(
+                    $"Punktfunk Sync: exported {games.Count} game(s), {recognizable} with a detect signal " +
+                    $"({reason}) to {exportPath}");
             }
             catch (Exception ex)
             {

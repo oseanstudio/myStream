@@ -78,16 +78,30 @@ maintain.
 ### Knowing when the game ends
 
 That handoff has a cost: the launch command is gone within a second, so the host has nothing left to
-watch and can't tell that the *game* ended. Each title therefore also syncs its **install directory**
-(as the entry's `detect` hint), which is what lets the host recognize the game's own process.
+watch and can't tell that the *game* ended. Each title therefore also syncs a `detect` hint — how to
+recognize the game's own process — built from whatever Playnite knows about it:
 
-With it, quitting a Playnite-launched game behaves like any other title's: your client returns to its
-library instead of showing the host's desktop, and an operator who opted into ending games when a
-session ends has something to act on. Games Playnite has no install directory for — anything
-uninstalled — simply sync without the hint and behave as they did before.
+| | where it comes from |
+|---|---|
+| **install directory** | the game's own, or Playnite's Directory tracking path, or the emulator's directory for an emulated title |
+| **executable** | the play action's file, or the configured emulator's executable |
+| **process name** | Playnite's Process tracking path, or the play action's file name when no path resolved |
 
-Needs the **0.2.0 exporter** (it added the field) and a host on the release that shipped `detect`;
-older combinations degrade quietly rather than breaking.
+All three are optional and all three are sent when they resolve — the host matches on any of them,
+so a game that re-execs into a differently-named binary under the same directory is still found.
+
+With a hint, quitting a Playnite-launched game behaves like any other title's: your client returns to
+its library instead of showing the host's desktop, and an operator who opted into ending games when a
+session ends has something to act on. A game that yields none of the three is honestly untrackable —
+it syncs, it launches, and the host reports it as `untracked` rather than pretending to watch it.
+
+⚠ Earlier exporters sent the install directory *only*, so an emulated title, a manually added one, or
+a library plugin that never records an install directory reached the host with nothing at all. If
+your games don't end their streaming session, **update the exporter extension** (below) — the plugin
+alone cannot fix it, because only the Playnite side can see any of this.
+
+Needs the **0.3.0 exporter** and a host on the release that shipped `detect`; older combinations
+degrade quietly rather than breaking.
 
 ## Box art
 

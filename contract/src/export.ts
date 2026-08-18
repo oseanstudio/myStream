@@ -17,7 +17,13 @@ import { Effect, Schema } from "effect";
 /** The file the exporter writes (ingest inbox, and its own `ExtensionsData/<guid>/`). */
 export const EXPORT_FILE = "punktfunk-library.json";
 
-/** Schema version this reader understands. A newer major is refused (see `LibraryExport`). */
+/** Schema version this reader understands. A newer major is refused (see `LibraryExport`).
+ *
+ *  ⚠ Adding an OPTIONAL field with a decoding default is not a breaking change and must not bump
+ *  this. The check is `schema <= SCHEMA`, so an exporter that bumped would be refused outright by
+ *  every already-installed plugin — turning an additive field into a total sync failure. `exe` and
+ *  `processName` were added this way: a new exporter still decodes in an old plugin (excess keys
+ *  are dropped), and a new plugin still decodes an old export (the defaults fill in). */
 export const SCHEMA = 1;
 
 const withDefault = <S extends Schema.Top>(schema: S, value: S["Encoded"]) =>
@@ -49,8 +55,20 @@ export const ExportedGame = Schema.Struct({
 	 *  Becomes the reconcile entry's `detect.install_dir`, which is how the host recognizes the
 	 *  game's own process after Playnite has handed off and exited. Added after the initial
 	 *  release, hence the default: an older exporter simply reports no install dirs, and the
-	 *  entries behave exactly as they did before. */
+	 *  entries behave exactly as they did before.
+	 *
+	 *  The exporter also fills this from Playnite's own Directory tracking path and from an
+	 *  emulated game's emulator directory — both are the same claim (`processes under here are
+	 *  this game`), and the field has only ever fed that hint. */
 	installDir: withDefault(Schema.NullOr(Schema.String), null),
+	/** Absolute path of the executable Playnite starts, or null. Sharper than `installDir` — it
+	 *  names the process instead of a directory it sits under — and the only signal a game with no
+	 *  install directory has. Becomes `detect.exe`. */
+	exe: withDefault(Schema.NullOr(Schema.String), null),
+	/** A process name to watch (`Hades.exe`), or null: Playnite's own Process tracking, or the
+	 *  play action's file name when no path resolved. The weakest signal, and the last one
+	 *  standing for a game that has no resolvable path at all. Becomes `detect.process_name`. */
+	processName: withDefault(Schema.NullOr(Schema.String), null),
 });
 export type ExportedGame = typeof ExportedGame.Type;
 

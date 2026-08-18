@@ -32,6 +32,40 @@ export const launchSpec = (id: string): ProviderEntry["launch"] => ({
 
 const sourceKey = (g: ExportedGame): string => g.source ?? "(none)";
 
+/** A trimmed value, or undefined when there is nothing left. Blank is not a value: an empty
+ *  `install_dir` would prefix-match every process on the box, and the host ACTS on these matches
+ *  (it ends them), so the host rejects blanks outright. Trim here rather than hope. */
+const trimmed = (v: string | null | undefined): string | undefined => {
+	const t = v?.trim();
+	return t ? t : undefined;
+};
+
+/**
+ * How the host recognizes this game's process, from whatever Playnite knew — or `undefined` when
+ * it knew nothing.
+ *
+ * Every Playnite launch goes through `playnite://`, which hands the request to Playnite and exits.
+ * So the host never holds the game's own process and this hint is the only thing tying the
+ * streaming session to the game rather than to a forwarder that is already gone. Without it the
+ * title is honestly untrackable: the host reports it `untracked` and quitting the game cannot end
+ * the session.
+ *
+ * The three signals are a UNION, not a fallback chain — the host matches on any of them, so a game
+ * that re-execs into a differently-named binary under the same directory still matches. Send
+ * everything that resolved.
+ *
+ * ⚠ Returns `undefined` rather than an empty object when nothing resolved: `detect` is an
+ * `optionalKey`, and an empty hint is not the same claim as no hint.
+ */
+export const detectFor = (g: ExportedGame): ProviderEntry["detect"] => {
+	const hint = {
+		...(trimmed(g.installDir) ? { install_dir: trimmed(g.installDir) } : {}),
+		...(trimmed(g.exe) ? { exe: trimmed(g.exe) } : {}),
+		...(trimmed(g.processName) ? { process_name: trimmed(g.processName) } : {}),
+	};
+	return Object.keys(hint).length > 0 ? hint : undefined;
+};
+
 export interface ComputeInput {
 	readonly exp: LibraryExport;
 	readonly config: Config;
@@ -104,18 +138,14 @@ export const computeEntries = ({
 		}
 
 		const art = artFor(g);
-		// Where the game lives, when Playnite knows. Every launch here goes through `playnite://`,
-		// which hands off to Playnite and exits — so without this the host has nothing left to watch
-		// and cannot tell that the GAME ended, only that the launch command did. With it, quitting a
-		// Playnite-launched game ends the streaming session like any other title's.
-		const installDir = g.installDir?.trim();
+		const detect = detectFor(g);
 		entries.push({
 			external_id: g.id,
 			title,
 			launch: launchSpec(g.id),
 			// `art` and `detect` are optionalKeys — omit them, never set them to undefined.
 			...(art ? { art } : {}),
-			...(installDir ? { detect: { install_dir: installDir } } : {}),
+			...(detect ? { detect } : {}),
 		});
 		const key = sourceKey(g);
 		perSource[key] = (perSource[key] ?? 0) + 1;
