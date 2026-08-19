@@ -51,10 +51,40 @@ namespace PunktfunkSync
 
         public override void OnApplicationStarted(OnApplicationStartedEventArgs args)
         {
-            // Initial export, then react to any subsequent library mutation.
+            // Initial export, then react to any subsequent library mutation. Named handlers, not
+            // lambdas, for one reason: a lambda cannot be detached again (see OnApplicationStopped).
             Export("app-started");
-            PlayniteApi.Database.Games.ItemCollectionChanged += (s, e) => ScheduleExport();
-            PlayniteApi.Database.Games.ItemUpdated += (s, e) => ScheduleExport();
+            PlayniteApi.Database.Games.ItemCollectionChanged += OnGamesCollectionChanged;
+            PlayniteApi.Database.Games.ItemUpdated += OnGamesUpdated;
+        }
+
+        /// <summary>
+        /// Give back everything <see cref="OnApplicationStarted"/> took: the two database handlers
+        /// and the debounce timer.
+        /// </summary>
+        /// <remarks>
+        /// The database outlives this plugin instance, so a handler left attached to it keeps a dead
+        /// instance alive and keeps firing into it — and the timer would still be free to land one
+        /// last export mid-shutdown, while the library is being torn down around it. Stopping before
+        /// disposing is deliberate: it is the only order in which a pending callback cannot be
+        /// running against a disposed timer.
+        /// </remarks>
+        public override void OnApplicationStopped(OnApplicationStoppedEventArgs args)
+        {
+            PlayniteApi.Database.Games.ItemCollectionChanged -= OnGamesCollectionChanged;
+            PlayniteApi.Database.Games.ItemUpdated -= OnGamesUpdated;
+            debounce.Stop();
+            debounce.Dispose();
+        }
+
+        private void OnGamesCollectionChanged(object sender, ItemCollectionChangedEventArgs<Game> args)
+        {
+            ScheduleExport();
+        }
+
+        private void OnGamesUpdated(object sender, ItemUpdatedEventArgs<Game> args)
+        {
+            ScheduleExport();
         }
 
         public override void OnLibraryUpdated(OnLibraryUpdatedEventArgs args)
@@ -353,14 +383,41 @@ namespace PunktfunkSync
             }
         }
 
-        /// <summary>Write via a temp file + move so a reader never sees a half-written export.</summary>
+        /// <summary>Write via a temp file + an atomic replace, so a reader never sees a half-written
+        /// export — and never sees NO export either.</summary>
+        /// <remarks>
+        /// The delete-then-move this replaced was atomic only against a HALF-written file. Between
+        /// the delete and the move the export did not exist at all, and the reader on the other side
+        /// watches this very directory: a change event landing in that window reads ENOENT and
+        /// surfaces in the console as "no exporter output — is the Sync extension installed?", which
+        /// is a lie about a file that is merely mid-write. <c>File.Replace</c> is the one-step
+        /// primitive (present on .NET Framework 4.6.2) and additionally keeps the DESTINATION's ACL,
+        /// which is what the host's ingest inbox is granted through.
+        ///
+        /// It needs a destination to replace, so the first write is still a plain move; and it can
+        /// refuse on filesystems that cannot do it (a Playnite library on a network share), where
+        /// the old two-step is still better than no export at all.
+        /// </remarks>
         private static void WriteAtomicTo(string path, string json)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path));
             var tmp = path + ".tmp";
             File.WriteAllText(tmp, json);
-            if (File.Exists(path)) File.Delete(path);
-            File.Move(tmp, path);
+            if (!File.Exists(path))
+            {
+                File.Move(tmp, path);
+                return;
+            }
+            try
+            {
+                File.Replace(tmp, path, null);
+            }
+            catch (Exception ex)
+            {
+                logger.Warn(ex, $"Punktfunk Sync: atomic replace unavailable for '{path}', falling back");
+                File.Delete(path);
+                File.Move(tmp, path);
+            }
         }
     }
 }

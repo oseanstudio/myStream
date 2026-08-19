@@ -58,6 +58,32 @@ export const fileToDataUrl = (
 	}
 };
 
+/**
+ * A reference we can actually deliver, or null.
+ *
+ * `host` mode hands the host a PATH and the host serves the bytes — through the same extension
+ * allow-list `MIME` above spells out. So a cover Playnite stored as something outside it (`.jfif`
+ * off a browser save, `.avif`, `.svg`) is not art the host will ever serve: publishing it buys a
+ * blank cover plus the host's "dropped local art the proxy may not serve" warning, which reads
+ * exactly like an art-root misconfiguration and is not one. `dataurl` mode has always dropped these
+ * (`fileToDataUrl` returns null for an unknown type) and so has this plugin's own `/api/art` proxy;
+ * this is `host` mode agreeing with both. A remote reference passes — the host fetches those.
+ */
+const deliverable = (reference: string | null): string | null => {
+	if (!reference) return null;
+	return isRemote(reference) || mimeFor(reference) !== null ? reference : null;
+};
+
+/**
+ * The art options a PREVIEW computes with: covers described by path, never inlined.
+ *
+ * The console's Library page loads covers through `/api/art` by path, so a `dataurl` preview would
+ * inline the entire library into one JSON response — the very thing that mode is size-capped to
+ * avoid. `off` is left alone: "no art" is a real answer and the preview should show it.
+ */
+export const previewArt = (art: ArtOptions): ArtOptions =>
+	art.mode === "dataurl" ? { ...art, mode: "host" } : art;
+
 /** Build the artwork block for a game per the art config. `undefined` when there is none. */
 export const buildArtwork = (
 	game: ExportedGame,
@@ -69,7 +95,10 @@ export const buildArtwork = (
 	// `dataurl` mode: inline (size-capped).
 	const [portrait, background] =
 		art.mode === "host"
-			? [game.cover, art.includeBackground ? game.background : null]
+			? [
+					deliverable(game.cover),
+					art.includeBackground ? deliverable(game.background) : null,
+				]
 			: [
 					fileToDataUrl(game.cover, art.maxBytes),
 					art.includeBackground

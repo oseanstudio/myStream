@@ -4,7 +4,12 @@
 // effective values (e.g. pollMinutes 5 when the file omits it).
 
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
-import { type Config, type RawConfig, resolveConfig } from "@playnite/contract";
+import {
+	type Config,
+	type RawConfig,
+	resolveConfig,
+	withoutBlankSources,
+} from "@playnite/contract";
 import { toast } from "@unom/ui/toast";
 import { Cause, Exit } from "effect";
 import { AsyncResult } from "effect/unstable/reactivity";
@@ -69,7 +74,11 @@ export const useConfigDraft = (): ConfigDraft => {
 
 	const save = useCallback(() => {
 		if (state === null) return;
-		const raw = state.draft;
+		// A source row the operator added but never typed into is not a filter: `""` is the source
+		// key of every game with no Playnite source, so saving one drops all of them. Dropped here,
+		// at the save, and the baseline is reset to what was actually written — so the blank row
+		// disappears with the save instead of reappearing as unsaved state.
+		const raw = withoutBlankSources(state.draft);
 		void write({ payload: raw, reactivityKeys: [...SAVE_CONFIG_KEYS] }).then(
 			(exit) => {
 				if (Exit.isSuccess(exit)) {

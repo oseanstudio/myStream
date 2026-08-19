@@ -83,16 +83,29 @@ export interface ComputeResult {
  *  mode (the default) sends references, not bytes, so it has no such ceiling. */
 const WARN_ENTRIES = 3000;
 
+/**
+ * One of the source filters, as a matchable set: case-folded, trimmed, and with BLANK entries
+ * dropped.
+ *
+ * Blank is the load-bearing part. A game Playnite reports no source for matches as `""` below, so an
+ * empty string in `excludeSources` does not exclude nothing — it excludes every manual and
+ * standalone title in the library. That is a config an operator cannot author on purpose and the
+ * console's `+ Exclude source` button could until now leave behind by accident: one untyped row cut
+ * a reported library from ~50 titles to 3. The UI no longer saves those rows
+ * (`withoutBlankSources`); this is what makes the configs that already have one behave, and it is
+ * the half that cannot be worked around by hand-editing.
+ */
+const sourceSet = (list: ReadonlyArray<string>): ReadonlySet<string> =>
+	new Set(list.map((s) => s.trim().toLowerCase()).filter((s) => s.length > 0));
+
 export const computeEntries = ({
 	exp,
 	config,
 	artFor,
 }: ComputeInput): ComputeResult => {
 	const { filter } = config;
-	const includeSources = new Set(filter.sources.map((s) => s.toLowerCase()));
-	const excludeSources = new Set(
-		filter.excludeSources.map((s) => s.toLowerCase()),
-	);
+	const includeSources = sourceSet(filter.sources);
+	const excludeSources = sourceSet(filter.excludeSources);
 
 	const entries: ProviderEntry[] = [];
 	const skipped: SyncReport["skipped"][number][] = [];
@@ -121,7 +134,7 @@ export const computeEntries = ({
 			skip("hidden in Playnite");
 			continue;
 		}
-		const src = (g.source ?? "").toLowerCase();
+		const src = (g.source ?? "").trim().toLowerCase();
 		if (includeSources.size > 0 && !includeSources.has(src)) {
 			skip(`source "${g.source ?? "(none)"}" not in include list`);
 			continue;

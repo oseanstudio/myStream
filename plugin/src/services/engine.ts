@@ -36,7 +36,7 @@ import {
 	Stream,
 } from "effect";
 import { PLUGIN_NAME, PROVIDER_ID } from "../const.js";
-import { artPaths, buildArtwork, mimeFor } from "../domain/art.js";
+import { artPaths, buildArtwork, mimeFor, previewArt } from "../domain/art.js";
 import { locateExport, readExport } from "../domain/locate.js";
 import { computeEntries } from "../domain/reconcile.js";
 import { PlayniteCache } from "./cache.js";
@@ -50,7 +50,7 @@ export interface ArtFile {
 
 export interface PlayniteSyncService {
 	readonly engine: SyncEngine<SyncReport>;
-	/** Read + compute the desired state. NO art embedding, NO reconcile. */
+	/** Read + compute the desired state. Art by PATH only (never inlined), NO reconcile. */
 	readonly preview: Effect.Effect<PreviewResult, ExportUnavailable>;
 	readonly status: Effect.Effect<EngineStatus>;
 	/** The SSE feed: a full EngineStatus on every engine transition. */
@@ -157,10 +157,13 @@ function make(): Effect.Effect<
 				return computeEntries({
 					exp,
 					config,
-					// The preview skips the (heavy, in `dataurl` mode) art embed.
-					artFor: embedArt
-						? (g) => buildArtwork(g, config.art)
-						: () => undefined,
+					// The preview keeps its art, but always BY PATH (`previewArt`): the console's
+					// Library page renders `entry.art.portrait` through the `/api/art` proxy, so a
+					// preview that dropped art rendered every game as a placeholder and left that
+					// whole proxy unreachable. Only the `dataurl` embed is heavy, and that is the
+					// one thing `previewArt` takes back out.
+					artFor: (g) =>
+						buildArtwork(g, embedArt ? config.art : previewArt(config.art)),
 				});
 			});
 
