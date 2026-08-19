@@ -117,6 +117,36 @@ describe("computeEntries filtering", () => {
 		expect(without.entries.map((e) => e.external_id)).toEqual([G1]);
 	});
 
+	/**
+	 * The reported config: `+ Exclude source` left one untyped row next to `steam`, and every
+	 * installed title with NO Playnite source — manual and standalone games, shown as "None" in
+	 * Playnite — disappeared with it (~50 titles down to 3). A blank entry is not a source.
+	 */
+	test("a blank exclude entry excludes nothing", () => {
+		const { entries } = computeEntries({
+			exp: exp([
+				game({ id: G1, source: null }),
+				game({ id: G2, source: "Steam" }),
+			]),
+			config: cfg({ filter: { excludeSources: ["steam", "", "  "] } }),
+			artFor: noArt,
+		});
+		// Steam was named and goes; the source-less game stays.
+		expect(entries.map((e) => e.external_id)).toEqual([G1]);
+	});
+
+	test("a padded entry still matches the source it names", () => {
+		const { entries } = computeEntries({
+			exp: exp([
+				game({ id: G1, source: "GOG" }),
+				game({ id: G2, source: "Steam" }),
+			]),
+			config: cfg({ filter: { excludeSources: [" gog "] } }),
+			artFor: noArt,
+		});
+		expect(entries.map((e) => e.external_id)).toEqual([G2]);
+	});
+
 	test("invalid ids and empty titles are skipped", () => {
 		const { entries, report } = computeEntries({
 			exp: exp([game({ id: "bogus" }), game({ id: G2, name: "  " })]),

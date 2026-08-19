@@ -3,7 +3,11 @@
 // operator's config.json (the raw round-trip invariant the kit's ConfigService relies on).
 import { describe, expect, test } from "bun:test";
 import type { RawConfig } from "@playnite/contract";
-import { PlayniteConfigSchema, resolveConfig } from "@playnite/contract";
+import {
+	PlayniteConfigSchema,
+	resolveConfig,
+	withoutBlankSources,
+} from "@playnite/contract";
 import { Schema } from "effect";
 
 const encode = Schema.encodeUnknownSync(PlayniteConfigSchema);
@@ -71,5 +75,20 @@ describe("raw round-trip", () => {
 		expect(encode(resolveConfig(raw))).toEqual({ playniteDir: "D:\\Playnite" });
 		// …but the authored values themselves are only safe in the raw shape.
 		expect(resolveConfig(raw).filter.excludeSources).toEqual(["Xbox"]);
+	});
+});
+
+describe("withoutBlankSources", () => {
+	test("drops the untyped rows the console's + button leaves behind", () => {
+		expect(
+			withoutBlankSources({ filter: { excludeSources: ["steam", "", "  "] } }),
+		).toEqual({ filter: { excludeSources: ["steam"] } });
+	});
+
+	test("leaves absent keys absent — a save must not bake in a default", () => {
+		expect(withoutBlankSources({})).toEqual({});
+		expect(withoutBlankSources({ filter: { installedOnly: false } })).toEqual({
+			filter: { installedOnly: false },
+		});
 	});
 });
