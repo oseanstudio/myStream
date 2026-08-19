@@ -3,7 +3,12 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { ArtOptions, ExportedGame } from "@playnite/contract";
-import { artPaths, buildArtwork, fileToDataUrl } from "../src/domain/art.js";
+import {
+	artPaths,
+	buildArtwork,
+	fileToDataUrl,
+	previewArt,
+} from "../src/domain/art.js";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pf-playnite-art-"));
 const write = (name: string, bytes: Buffer): string => {
@@ -155,5 +160,35 @@ describe("artPaths (the /api/art allow-list)", () => {
 	test("a path the export never mentions is not allow-listed", () => {
 		const paths = artPaths(exp([game({ cover: "/a/cover.png" })]));
 		expect(paths.has("/etc/shadow")).toBe(false);
+	});
+});
+
+describe("what host mode is willing to publish", () => {
+	test("a cover the host could never serve is not published", () => {
+		// `.jfif` is a real thing a browser save leaves behind, and it is outside the host's
+		// extension allow-list — so publishing the path buys a blank cover and a host warning
+		// that reads like an art-root misconfiguration.
+		expect(
+			buildArtwork(game({ cover: "C:\\art\\cover.jfif" }), DEFAULT_ART),
+		).toBeUndefined();
+		// The servable ones still go through untouched, remote references included.
+		expect(
+			buildArtwork(game({ cover: "C:\\art\\c.jpg" }), DEFAULT_ART),
+		).toEqual({
+			portrait: "C:\\art\\c.jpg",
+		});
+		expect(
+			buildArtwork(game({ cover: "https://cdn/c.jpg" }), DEFAULT_ART),
+		).toEqual({ portrait: "https://cdn/c.jpg" });
+	});
+});
+
+describe("previewArt", () => {
+	test("a dataurl library previews by path, not inlined", () => {
+		expect(previewArt({ ...DEFAULT_ART, mode: "dataurl" }).mode).toBe("host");
+	});
+	test("host and off preview as themselves", () => {
+		expect(previewArt(DEFAULT_ART).mode).toBe("host");
+		expect(previewArt({ ...DEFAULT_ART, mode: "off" }).mode).toBe("off");
 	});
 });
