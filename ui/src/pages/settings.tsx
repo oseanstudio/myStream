@@ -259,6 +259,21 @@ export const SettingsPage = (_: PageProps) => {
 								onChange={(debounceMs) => patchSync({ debounceMs })}
 							/>
 						</SettingsRow>
+						{/* Surfaced rather than config-file-only, unlike the launcher tile was: the
+						    host ACTS on this — it ends the streaming session when the report says the
+						    game stopped — so the way back out has to be findable by whoever hits the
+						    problem, not by whoever reads the source. */}
+						<SettingsRow
+							label="Tell the host what's running"
+							description="Playnite knows when a game starts and stops; passing that on is what returns you to your library when you quit. Without it, a game with no install folder to recognise — emulated or manually added — can't end its own session."
+						>
+							<Switch
+								checked={resolved?.sync.reportRunning ?? true}
+								onCheckedChange={(checked) =>
+									patchSync({ reportRunning: checked === true })
+								}
+							/>
+						</SettingsRow>
 					</SettingsGroup>
 
 					<SettingsGroup

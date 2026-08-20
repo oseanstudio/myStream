@@ -15,7 +15,14 @@ const encode = Schema.encodeUnknownSync(PlayniteConfigSchema);
 describe("resolveConfig", () => {
 	test("an empty file resolves to the documented defaults", () => {
 		expect(resolveConfig({})).toEqual({
-			sync: { pollMinutes: 5, watch: true, debounceMs: 1500 },
+			// `reportRunning` is on by default: without it a Playnite game with no install
+			// directory to recognize can never end its own streaming session.
+			sync: {
+				pollMinutes: 5,
+				watch: true,
+				debounceMs: 1500,
+				reportRunning: true,
+			},
 			filter: {
 				installedOnly: true,
 				includeHidden: false,
