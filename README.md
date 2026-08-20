@@ -103,6 +103,25 @@ alone cannot fix it, because only the Playnite side can see any of this.
 Needs the **0.3.0 exporter** and a host on the release that shipped `detect`; older combinations
 degrade quietly rather than breaking.
 
+### …and what Playnite simply tells us (0.4.0 exporter)
+
+Recognising a process is guesswork; Playnite *knows*. It starts the game, tracks it in whatever mode
+you configured, and raises an event on both edges — so from the 0.4.0 exporter it also writes
+`punktfunk-running.json` beside the library export, and this plugin passes that on to the host
+(`PUT /library/provider/playnite/running`).
+
+That is what closes the case above rather than merely narrowing it: a game with **no** install
+directory, executable or process name still ends its streaming session when you quit it, because
+nobody had to recognise anything. Where a detect hint does exist, the report simply gets there first.
+
+The exporter re-stamps that file every 30s while a game is up, purely to prove Playnite is still
+there; if it stops (Playnite killed, the box slept), the plugin goes quiet, the host's claim expires,
+and it returns to recognising games by their processes exactly as before. Turn the whole thing off
+with **Settings → Sync → Tell the host what's running** if you would rather it did not.
+
+Needs the **0.4.0 exporter** and a host carrying that route; an older host answers 404 and the plugin
+carries on without it.
+
 ## Box art
 
 Playnite stores cover art as **local files** on the host. Rather than shipping image bytes in the

@@ -90,4 +90,48 @@ namespace PunktfunkSync
         [SerializationPropertyName("games")]
         public List<ExportedGame> Games { get; set; }
     }
+
+    // ---------------------------------------------------------------------------------------
+    // The RUNNING export — `punktfunk-running.json`, written beside the library one.
+    //
+    // Deliberately a SECOND document rather than a field on `ExportedGame`. Three reasons, and the
+    // first two are the ones that matter: the library export is the whole catalogue (1000+ games is
+    // ordinary), so rewriting it on every game start and stop would be absurd; and the plugin
+    // fingerprints the library to decide whether to reconcile, so folding a per-second-changing
+    // fact into it would turn every launch into a full library PUT. The third is compatibility — a
+    // NEW FILE needs no `Schema` bump at all, so an older plugin simply never looks at it, where a
+    // bumped library schema would be refused outright and cost the whole sync.
+
+    public class RunningGame
+    {
+        // Playnite's stable game Guid ("d" format) — the same key `ExportedGame.Id` uses, which is
+        // what lets the host map this to the library entry it already has.
+        [SerializationPropertyName("id")]
+        public string Id { get; set; }
+
+        // The process Playnite started for it, or 0 when it has none: the SDK's own docs say the
+        // pid "might not be valid for all started games depending on how the game was started".
+        // The host treats it as a hint — it re-resolves the pid and pins it to its start time
+        // before ever signalling it — so a wrong or recycled number costs nothing, while a right
+        // one is what gives "End game" something to aim at for a title nothing else can find.
+        [SerializationPropertyName("pid")]
+        public int Pid { get; set; }
+    }
+
+    public class RunningExport
+    {
+        [SerializationPropertyName("schema")]
+        public int Schema { get; set; }
+
+        // Stamped on every write INCLUDING the heartbeat, which is the point of it: the reader
+        // believes this document only while it is fresh, so a Playnite that died with a game
+        // running stops being believed instead of pinning a streaming session open forever.
+        [SerializationPropertyName("generatedAt")]
+        public string GeneratedAt { get; set; }
+
+        // Every game Playnite currently considers running. The COMPLETE set, not a delta — a
+        // reader that missed a write converges on the next one.
+        [SerializationPropertyName("running")]
+        public List<RunningGame> Running { get; set; }
+    }
 }

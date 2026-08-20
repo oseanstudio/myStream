@@ -23,30 +23,63 @@ namespace PunktfunkSync
     public class PunktfunkSyncPlugin : GenericPlugin
     {
         private const int Schema = 1;
+        /// <summary>Schema of the RUNNING export — its own document, so its own version.</summary>
+        private const int RunningSchema = 1;
         private static readonly ILogger logger = LogManager.GetLogger();
 
         // Stable id → stable ExtensionsData folder. Never change it (it's the folder name the reader
         // finds), and keep it distinct from every other extension.
         public override Guid Id { get; } = Guid.Parse("d9f1b3a2-7c64-4e58-9a1b-6f2e3c4d5a6b");
 
+        /// <summary>
+        /// How often the running export is re-stamped while anything is running.
+        ///
+        /// Its only job is to prove Playnite is still here. The host stops believing a report it has
+        /// not heard restated (90s at the time of writing), which is what lets it keep a streaming
+        /// session open for a game it cannot see any other way — so this must sit comfortably inside
+        /// that window, with room for a missed beat. It costs the reader one re-read of an unchanged
+        /// library on the same interval; that read is fingerprinted and reconciles nothing.
+        /// </summary>
+        private const int RunningHeartbeatMs = 30000;
+
         private readonly string exportPath;
         private readonly string ingestPath;
+        private readonly string runningPath;
+        private readonly string runningIngestPath;
         private readonly Timer debounce;
+        private readonly Timer heartbeat;
+
+        /// <summary>Every game Playnite currently reports running, and the pid it started for it.</summary>
+        /// <remarks>
+        /// Playnite raises the start/stop events on its UI thread while the heartbeat fires on a
+        /// timer thread, so every read and write of this goes through <see cref="runningLock"/>.
+        /// </remarks>
+        private readonly Dictionary<Guid, int> running = new Dictionary<Guid, int>();
+        private readonly object runningLock = new object();
 
         public PunktfunkSyncPlugin(IPlayniteAPI api) : base(api)
         {
             Properties = new GenericPluginProperties { HasSettings = false };
             exportPath = Path.Combine(GetPluginUserDataPath(), "punktfunk-library.json");
+            runningPath = Path.Combine(GetPluginUserDataPath(), "punktfunk-running.json");
             // The host runner is de-privileged and can't read our %APPDATA%; drop a copy in the
             // host's user-writable ingest inbox too (see WriteAtomic). Keep this in lockstep with the
             // TS reader's `ingestDir()` (`<config_dir>/ingest/playnite`).
-            ingestPath = Path.Combine(
+            var inbox = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
-                "punktfunk", "ingest", "playnite", "punktfunk-library.json");
+                "punktfunk", "ingest", "playnite");
+            ingestPath = Path.Combine(inbox, "punktfunk-library.json");
+            runningIngestPath = Path.Combine(inbox, "punktfunk-running.json");
 
             // Coalesce bursts of per-item events (a metadata download touches many games) into one write.
             debounce = new Timer(3000) { AutoReset = false };
             debounce.Elapsed += (s, e) => Export("changed");
+
+            // NOT debounced, unlike the library export: a start or a stop is a single event that the
+            // host acts on, and delaying a stop by three seconds delays the end of a streaming
+            // session by three seconds for no gain.
+            heartbeat = new Timer(RunningHeartbeatMs) { AutoReset = true };
+            heartbeat.Elapsed += (s, e) => ExportRunning("heartbeat");
         }
 
         public override void OnApplicationStarted(OnApplicationStartedEventArgs args)
@@ -56,6 +89,13 @@ namespace PunktfunkSync
             Export("app-started");
             PlayniteApi.Database.Games.ItemCollectionChanged += OnGamesCollectionChanged;
             PlayniteApi.Database.Games.ItemUpdated += OnGamesUpdated;
+
+            // Seed the running set from whatever Playnite already believes, rather than starting
+            // empty and waiting for an edge. Playnite can be restarted (or this extension installed)
+            // while a game is up, and an empty report would tell the host that game had stopped.
+            SeedRunning();
+            ExportRunning("app-started");
+            heartbeat.Start();
         }
 
         /// <summary>
@@ -75,6 +115,61 @@ namespace PunktfunkSync
             PlayniteApi.Database.Games.ItemUpdated -= OnGamesUpdated;
             debounce.Stop();
             debounce.Dispose();
+            heartbeat.Stop();
+            heartbeat.Dispose();
+            // DELETE the running export rather than writing an empty one.
+            //
+            // The two say different things and only one of them is true. An empty document asserts
+            // "nothing is running", and the host would end a streaming session on it — but a game
+            // Playnite launched keeps running perfectly well after Playnite closes, so that assertion
+            // could be a lie. No document at all says "no information", which is honest: the reader
+            // stops reporting, the host's claim expires, and it falls back to recognizing the game by
+            // its own process signals exactly as it does with no plugin at all.
+            DeleteRunning();
+        }
+
+        /// <summary>
+        /// A game has actually started — the authoritative edge, and the pid Playnite started.
+        /// </summary>
+        /// <remarks>
+        /// This is the whole point of the running export. The host otherwise has to recognize the
+        /// game by scanning for the signals in <see cref="Describe"/>, which needs something
+        /// identifiable on disk; an emulated title, a manually added one, or a library plugin that
+        /// records no install directory has none, and Playnite's launch is a `playnite://` hand-off,
+        /// so the host holds no process either. Playnite has known all along.
+        /// </remarks>
+        public override void OnGameStarted(OnGameStartedEventArgs args)
+        {
+            if (args?.Game == null) return;
+            lock (runningLock)
+            {
+                running[args.Game.Id] = args.StartedProcessId;
+            }
+            ExportRunning("game-started");
+        }
+
+        public override void OnGameStopped(OnGameStoppedEventArgs args)
+        {
+            if (args?.Game == null) return;
+            lock (runningLock)
+            {
+                running.Remove(args.Game.Id);
+            }
+            ExportRunning("game-stopped");
+        }
+
+        /// <summary>A launch that never became a game — the player cancelled it, or a startup
+        /// condition refused. No stop event follows one of these, so without this the title would
+        /// stay in the set until Playnite closed.</summary>
+        public override void OnGameStartupCancelled(OnGameStartupCancelledEventArgs args)
+        {
+            if (args?.Game == null) return;
+            bool had;
+            lock (runningLock)
+            {
+                had = running.Remove(args.Game.Id);
+            }
+            if (had) ExportRunning("startup-cancelled");
         }
 
         private void OnGamesCollectionChanged(object sender, ItemCollectionChangedEventArgs<Game> args)
@@ -360,6 +455,79 @@ namespace PunktfunkSync
             }
         }
 
+        /// <summary>Take Playnite's own word for what is running right now.</summary>
+        /// <remarks>
+        /// <c>Game.IsRunning</c> is live state, not something the database persists, so this is only
+        /// meaningful while Playnite is up — which is exactly when it is read. It exists so a restart
+        /// (of Playnite, or of this extension) converges on the truth instead of on an empty set.
+        /// </remarks>
+        private void SeedRunning()
+        {
+            try
+            {
+                var live = PlayniteApi.Database.Games.Where(g => g != null && g.IsRunning).ToList();
+                lock (runningLock)
+                {
+                    running.Clear();
+                    foreach (var g in live) running[g.Id] = 0;
+                }
+                if (live.Count > 0)
+                {
+                    logger.Info($"Punktfunk Sync: {live.Count} game(s) already running at startup");
+                }
+            }
+            catch (Exception ex)
+            {
+                logger.Warn(ex, "Punktfunk Sync: could not read the running set at startup");
+            }
+        }
+
+        /// <summary>Write the running export to both drop points.</summary>
+        private void ExportRunning(string reason)
+        {
+            try
+            {
+                List<RunningGame> games;
+                lock (runningLock)
+                {
+                    games = running
+                        .Select(kv => new RunningGame { Id = kv.Key.ToString("D"), Pid = kv.Value })
+                        .ToList();
+                }
+                var doc = new RunningExport
+                {
+                    Schema = RunningSchema,
+                    GeneratedAt = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ"),
+                    Running = games,
+                };
+                WriteBoth(runningPath, runningIngestPath, Serialization.ToJson(doc, true));
+                // Debug, not Info: the heartbeat writes this every 30s while a game is up, and an
+                // Info line each time would bury the log the moment anyone actually played anything.
+                logger.Debug($"Punktfunk Sync: {games.Count} game(s) running ({reason})");
+            }
+            catch (Exception ex)
+            {
+                logger.Error(ex, "Punktfunk Sync: running export failed");
+            }
+        }
+
+        /// <summary>Remove the running export from both drop points — see
+        /// <see cref="OnApplicationStopped"/> for why absence beats an empty document.</summary>
+        private void DeleteRunning()
+        {
+            foreach (var path in new[] { runningPath, runningIngestPath })
+            {
+                try
+                {
+                    if (File.Exists(path)) File.Delete(path);
+                }
+                catch (Exception ex)
+                {
+                    logger.Info($"Punktfunk Sync: could not remove '{path}' ({ex.Message})");
+                }
+            }
+        }
+
         /// <summary>
         /// Write the export to its ExtensionsData home (always) and to the host ingest inbox
         /// (best-effort — only when a punktfunk host is present on this box, so we never create a
@@ -367,13 +535,19 @@ namespace PunktfunkSync
         /// </summary>
         private void WriteAtomic(string json)
         {
-            WriteAtomicTo(exportPath, json);
+            WriteBoth(exportPath, ingestPath, json);
+        }
+
+        /// <summary>The two-destination write both exports share.</summary>
+        private void WriteBoth(string ownPath, string inboxPath, string json)
+        {
+            WriteAtomicTo(ownPath, json);
             try
             {
                 var pfDir = Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
                     "punktfunk");
-                if (Directory.Exists(pfDir)) WriteAtomicTo(ingestPath, json);
+                if (Directory.Exists(pfDir)) WriteAtomicTo(inboxPath, json);
             }
             catch (Exception ex)
             {

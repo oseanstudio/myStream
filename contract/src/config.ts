@@ -24,6 +24,18 @@ export const SyncOptions = Schema.Struct({
 	watch: withDefault(Schema.Boolean, true),
 	/** Debounce window for coalescing watch/poll-triggered re-reads (ms). */
 	debounceMs: withDefault(Schema.Number, 1500),
+	/**
+	 * Tell the host which games are running, from Playnite's own start/stop events.
+	 *
+	 * On by default, and what makes a Playnite-launched game end its streaming session when the
+	 * player quits it — the host cannot work that out for a title with no install directory or
+	 * executable to recognize, which is every emulated and manually added game.
+	 *
+	 * The escape hatch exists because the host ACTS on this: if a report were ever wrong, the
+	 * stream would end while a game was still up. Turning it off returns the host to recognizing
+	 * games by their process signals alone, exactly as it did before this existed.
+	 */
+	reportRunning: withDefault(Schema.Boolean, true),
 });
 export type SyncOptions = typeof SyncOptions.Type;
 
