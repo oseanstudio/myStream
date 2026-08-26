@@ -31,13 +31,27 @@ const HeroicConfig = Schema.Struct({
 		}),
 	),
 	/**
-	 * Publish a tile that opens the Heroic window itself (design D4) alongside the games. On by
-	 * default: it is what lets someone install, update or log in from the couch.
+	 * Publish a tile that opens Heroic's console mode (design D4) alongside the games. On by
+	 * default: it is the couch UI, and it is what lets someone install, update or log in from a
+	 * client without reaching for a mouse.
+	 */
+	consoleMode: Schema.Boolean.annotate({
+		title: "Show a Heroic Console Mode tile",
+		description:
+			"Add a tile that opens Heroic's fullscreen console mode — its gamepad UI. Needs Heroic 2.21 or newer; an older one opens fullscreen on the normal UI.",
+	}).pipe(
+		Schema.withDecodingDefaultKey(Effect.succeed(true), {
+			encodingStrategy: "omit",
+		}),
+	),
+	/**
+	 * Publish a tile that opens the ordinary Heroic window (design D4) alongside the games. On by
+	 * default because it predates the console tile — see `launcherEntries`.
 	 */
 	launcher: Schema.Boolean.annotate({
 		title: "Show a Heroic tile",
 		description:
-			"Add a tile that opens Heroic itself, so you can manage games from a client.",
+			"Add a tile that opens Heroic's normal window, so you can manage games from a client.",
 	}).pipe(
 		Schema.withDecodingDefaultKey(Effect.succeed(true), {
 			encodingStrategy: "omit",
@@ -45,12 +59,48 @@ const HeroicConfig = Schema.Struct({
 	),
 });
 
-/** Heroic's three backends: (store_cache file, runner id, the electron-store key holding games). */
+/**
+ * Heroic's three backends, and the TWO files each of them needs to be read from.
+ *
+ * `store_cache/<runner>_library.json` is the library cache: every OWNED title, with its art. What it
+ * is not is a reliable record of what is INSTALLED, and the three runners differ in a way that is
+ * the whole reason this plugin used to list Epic titles and nothing else:
+ *
+ * - **gog strips install data out of the cache on purpose.** `gog/library.ts` writes a copy of each
+ *   title with the comment "Create new object to not write install data into library store", so
+ *   every GOG entry on disk reads `is_installed: false` with an empty `install`; Heroic merges the
+ *   real state back in at read time, in the backend and again in the frontend. A scan that trusted
+ *   the cache therefore dropped **every GOG game**, which is exactly what was reported.
+ * - **legendary and nile do bake it in** — but only when a full library refresh rewrites the file.
+ *   Installing a game mutates their in-memory map (`installState`) and leaves the cache stale, so
+ *   even for those two the cache lags reality until Heroic next refreshes.
+ *
+ * So each runner's own `installed.json` is the authority on what is installed and where, and the
+ * cache is what supplies the title and the art. Verified against Heroic 2.22.1.
+ */
 const RUNNERS = [
-	{ file: "legendary_library.json", runner: "legendary", key: "library" },
-	{ file: "gog_library.json", runner: "gog", key: "games" },
-	{ file: "nile_library.json", runner: "nile", key: "library" },
+	{
+		runner: "legendary",
+		file: "legendary_library.json",
+		key: "library",
+		installed: "legendaryConfig/legendary/installed.json",
+	},
+	{
+		runner: "gog",
+		file: "gog_library.json",
+		key: "games",
+		installed: "gog_store/installed.json",
+	},
+	{
+		runner: "nile",
+		file: "nile_library.json",
+		key: "library",
+		installed: "nile_config/nile/installed.json",
+	},
 ] as const;
+
+/** One of {@link RUNNERS} — the pair of files plus the runner id that ends up in every entry id. */
+export type Runner = (typeof RUNNERS)[number];
 
 /** Candidate Heroic config roots: XDG config dir, the classic path, Flatpak. */
 const rootCandidates = (): string[] => {
@@ -67,10 +117,12 @@ const rootCandidates = (): string[] => {
 	return out;
 };
 
-const findRoot = (cfg: { configRoot?: string }): string | undefined =>
-	[...(cfg.configRoot ? [cfg.configRoot] : []), ...rootCandidates()].find(
-		isDir,
-	);
+const findRoot = (cfg: { configRoot?: string }): string | undefined => {
+	// Trimmed: this is a path someone pasted into a settings field, and a trailing newline would
+	// otherwise send them silently back to auto-discovery with no hint that their path was ignored.
+	const configured = cfg.configRoot?.trim();
+	return [...(configured ? [configured] : []), ...rootCandidates()].find(isDir);
+};
 
 /** One entry in a runner's cached library array — only the fields we read. */
 interface HeroicGame {
@@ -93,40 +145,98 @@ interface HeroicGame {
 const httpArt = (v: string | undefined): string | undefined =>
 	v && (v.startsWith("http://") || v.startsWith("https://")) ? v : undefined;
 
-/** The installed titles in one runner's `store_cache/*_library.json`. */
-export const runnerGames = (
+/** One row of a runner's `installed.json` — the union of all three runners' field names. */
+interface InstalledRow {
+	/** legendary */
+	app_name?: string;
+	/** gog */
+	appName?: string;
+	/** nile */
+	id?: string;
+	/** legendary, gog */
+	install_path?: string;
+	/** nile */
+	path?: string;
+}
+
+/**
+ * `appName → install directory`, read from the runner's own `installed.json` — the file Heroic keeps
+ * current, and for GOG the only place install state exists at all (see {@link RUNNERS}).
+ *
+ * Three runners, three shapes, disagreeing on both the key and the field names:
+ *
+ * | runner | file | shape |
+ * |---|---|---|
+ * | legendary | `legendaryConfig/legendary/installed.json` | object keyed by app name → `{ app_name, install_path }` |
+ * | gog | `gog_store/installed.json` | `{ "installed": [ { appName, install_path } ] }` |
+ * | nile | `nile_config/nile/installed.json` | bare array of `{ id, path }` |
+ *
+ * All three collapse to "a list of rows carrying a name and a directory", which is what this
+ * returns. A missing, unreadable or unrecognised file is an EMPTY MAP rather than an error: that is
+ * the ordinary "this backend is unused" case, and it leaves the cache to answer for legendary and
+ * nile exactly as before.
+ */
+export const installedPaths = (
 	root: string,
 	file: string,
-	runner: string,
-	key: string,
-): ProviderEntry[] => {
+): Map<string, string> => {
+	const doc = readJsonCapped<unknown>(path.join(root, file));
+	const rows: unknown[] =
+		// nile: the document IS the array.
+		Array.isArray(doc)
+			? doc
+			: typeof doc === "object" && doc !== null
+				? // gog: one wrapper key. legendary: the app names are the keys, so the values are
+					// the rows. Checking for `installed` first is what keeps those two apart.
+					Array.isArray((doc as { installed?: unknown }).installed)
+					? (doc as { installed: unknown[] }).installed
+					: Object.values(doc)
+				: [];
+
+	const out = new Map<string, string>();
+	for (const row of rows) {
+		if (typeof row !== "object" || row === null) continue;
+		const r = row as InstalledRow;
+		const app = r.app_name ?? r.appName ?? r.id;
+		const dir = r.install_path ?? r.path;
+		if (app && dir) out.set(app, dir);
+	}
+	return out;
+};
+
+/** The installed titles of one runner: its library cache, with install state from its own store. */
+export const runnerGames = (root: string, r: Runner): ProviderEntry[] => {
 	// A missing cache file is the normal "this backend is unused" case, not an error.
 	const doc = readJsonCapped<Record<string, unknown>>(
-		path.join(root, "store_cache", file),
+		path.join(root, "store_cache", r.file),
 		// These caches carry every OWNED title with its art URLs, so they run large on a big
 		// account — well past the default manifest cap.
 		32 * 1024 * 1024,
 	);
-	const arr = doc?.[key];
+	const arr = doc?.[r.key];
 	if (!Array.isArray(arr)) return [];
+	const installed = installedPaths(root, r.installed);
 
 	const out: ProviderEntry[] = [];
 	for (const g of arr as HeroicGame[]) {
-		// The cache also lists owned-but-not-installed titles.
-		if (g.is_installed !== true) continue;
-		// Requiring the install dir to EXIST works around Heroic's gog `is_installed` bug (#2691),
-		// and the dir doubles as this title's detect signal.
-		const installPath = g.install?.install_path;
-		if (!installPath || !isDir(installPath)) continue;
 		const appName = g.app_name;
 		if (!appName) continue;
+		// The installed store first — it is current, and for GOG it is the only source there is. The
+		// cache is the fallback, so a runner whose installed.json we cannot read still lists whatever
+		// its last refresh baked in, which is the pre-existing behaviour rather than nothing.
+		const installPath =
+			installed.get(appName) ??
+			(g.is_installed === true ? g.install?.install_path : undefined);
+		// Requiring the install dir to EXIST works around Heroic's gog `is_installed` bug (#2691) and
+		// prunes a stale cache, and the dir doubles as this title's detect signal.
+		if (!installPath || !isDir(installPath)) continue;
 
 		out.push({
 			// `<runner>:<appName>` — the host composes `heroic:<that>`, byte-identical to what the
 			// built-in scanner produced.
-			external_id: `${runner}:${appName}`,
+			external_id: `${r.runner}:${appName}`,
 			title: g.title || appName,
-			launch: { kind: "heroic", value: `${runner}:${appName}` },
+			launch: { kind: "heroic", value: `${r.runner}:${appName}` },
 			art: {
 				portrait: httpArt(g.art_square) ?? null,
 				header: httpArt(g.art_cover) ?? null,
@@ -148,40 +258,64 @@ export const runnerGames = (
 };
 
 /**
- * The tile that opens Heroic itself (design D4).
+ * The tiles that open Heroic itself rather than a game (design D4) — its console mode, and its
+ * ordinary window.
  *
- * `launcher_ui` is valued by *store id*, never a command: the host resolves "heroic" to the
- * native binary or the Flatpak, minus the `--no-gui` and the URI that game entries carry, so
- * the window itself opens (D1). A plugin cannot publish a `command` kind at all since the
- * 2026-08-05 review made that operator-only.
+ * `launcher_ui` is valued by which launcher UI to open, never by a command: the host resolves
+ * `heroic` to the native binary or the Flatpak (minus the `--no-gui` and the URI that game entries
+ * carry, so the window itself opens) and `heroic-console` to the same prefix plus the two flags
+ * console mode needs (D1). A plugin cannot publish a `command` kind at all since the 2026-08-05
+ * review made that operator-only, which is exactly why the flags live in the host and not here.
  *
- * CAVEAT: Heroic is a single-instance Electron app, so if a Heroic window is ALREADY open on
- * the box the spawned process forwards to it and exits. The host's launch path documents the
- * same caveat for game launches; keeping the session alive across it is WP-B1.
+ * Console mode is Heroic's couch front end — the Big Picture of this launcher — and it is the tile
+ * worth having on a stream, so it is the one that is on by default. The window tile stays on too:
+ * it was there before this pair existed, and quietly removing a tile someone uses is worse than
+ * showing two. Either can be switched off in the plugin's settings.
+ *
+ * CAVEAT: Heroic is a single-instance Electron app, so if a Heroic window is ALREADY open on the box
+ * the spawned process forwards to it and exits — which for the console tile also means it opens in
+ * whatever mode that existing window is in. The host's launch path documents the same caveat for
+ * game launches; keeping the session alive across it is WP-B1.
  *
  * No art on purpose - see the lutris plugin: a square app icon cover-cropped into a 2:3 tile
  * looks broken, and every client renders an art-less launcher entry deliberately. `icon` is how
  * the tile gets its mark anyway — a token each client resolves against the vector it bundles,
- * falling back to the named accent face on a client that ships no Heroic mark.
+ * falling back to the named accent face on a client that ships no Heroic mark. Both tiles carry the
+ * same mark, because they open the same app; their titles are what tell them apart (the Steam
+ * plugin's Big Picture / desktop pair does exactly this).
  *
  * A standalone exported function so it is testable without standing up the whole plugin —
  * the same reason `artFile` is exported.
  */
 export const launcherEntries = (cfg: {
 	launcher?: boolean;
-}): ProviderEntry[] =>
-	cfg.launcher === false
-		? []
-		: [
-				{
-					external_id: "launcher",
-					title: "Heroic",
-					role: "launcher",
-					icon: "heroic",
-					launch: { kind: "launcher_ui", value: "heroic" },
-					platform: "PC",
-				},
-			];
+	consoleMode?: boolean;
+}): ProviderEntry[] => {
+	const out: ProviderEntry[] = [];
+	if (cfg.consoleMode !== false) {
+		out.push({
+			// The host composes `heroic:console`; game ids are `<runner>:<appName>`, so neither this
+			// nor `launcher` can collide with one.
+			external_id: "console",
+			title: "Heroic Console Mode",
+			role: "launcher",
+			icon: "heroic",
+			launch: { kind: "launcher_ui", value: "heroic-console" },
+			platform: "PC",
+		});
+	}
+	if (cfg.launcher !== false) {
+		out.push({
+			external_id: "launcher",
+			title: "Heroic",
+			role: "launcher",
+			icon: "heroic",
+			launch: { kind: "launcher_ui", value: "heroic" },
+			platform: "PC",
+		});
+	}
+	return out;
+};
 
 export const plugin = defineLibraryPlugin({
 	// One string: plugin id, provider id, store claim, and the id of the built-in scanner this
@@ -195,14 +329,21 @@ export const plugin = defineLibraryPlugin({
 		Effect.sync(() => {
 			const root = findRoot(cfg);
 			if (!root) return [];
-			return RUNNERS.flatMap((r) => runnerGames(root, r.file, r.runner, r.key));
+			return RUNNERS.flatMap((r) => runnerGames(root, r));
 		}),
 
 	launchers: launcherEntries,
 
-	// Heroic rewrites these caches when a game is installed or removed.
+	// Both halves of what a scan reads. `store_cache` is rewritten on a library refresh; each
+	// runner's installed.json is written the moment a game finishes installing — so watching only
+	// the caches (as this did) left a new game waiting for the next poll even once its install state
+	// was on disk. A dir that doesn't exist is simply unwatchable and the poll covers it.
 	watchDirs: (cfg) => {
 		const root = findRoot(cfg);
-		return root ? [path.join(root, "store_cache")] : [];
+		if (!root) return [];
+		return [
+			path.join(root, "store_cache"),
+			...RUNNERS.map((r) => path.join(root, path.dirname(r.installed))),
+		];
 	},
 });
