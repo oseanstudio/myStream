@@ -18,21 +18,62 @@ set the path in **Library → Game sources → Heroic → Settings**.
 Punktfunk used to scan Heroic from inside the host. This plugin is that scanner, lifted out — so you
 install it only if you use Heroic, and it can be updated without updating the host.
 
-It claims the `heroic` store, which means your games keep **exactly** the ids they had before
-(`heroic:legendary:<appName>`): Moonlight pins, cached box art, and your enabled/disabled state all
-carry over, and the host's built-in scanner switches itself off while this is installed. Remove the
-plugin and the built-in comes straight back.
+It claims the `heroic` store, which means your games keep **exactly** the ids the host's own scanner
+gave them (`heroic:legendary:<appName>`): Moonlight pins, cached box art, and your enabled/disabled
+state all carry over. Hosts through v0.27.x also had the scanner compiled in and switched it off
+while this plugin was installed; from v0.28.0 the built-ins are gone and this plugin is the only way
+to get Heroic titles into the library.
 
 ## What gets listed
 
-Only titles Heroic reports as installed **and** whose install directory still exists — the second
-check works around Heroic's GOG `is_installed` bug
-([#2691](https://github.com/Heroic-Games-Launcher/HeroicGamesLauncher/issues/2691)), which otherwise
-leaves uninstalled games sitting in your library.
+Titles Heroic has **installed**, whose install directory still exists. The directory check works
+around Heroic's GOG `is_installed` bug
+([#2691](https://github.com/Heroic-Games-Launcher/HeroicGamesLauncher/issues/2691)) and prunes a
+library cache that has gone stale, either of which would otherwise leave uninstalled games sitting in
+your library.
+
+Where "installed" is read from matters, and getting it wrong is what made this plugin list Epic
+titles and nothing else before v0.2.0. Heroic keeps two files per backend:
+
+| | library cache (`store_cache/…`) | installed state |
+|---|---|---|
+| **Epic** (legendary) | every owned title + art; install state baked in on refresh | `legendaryConfig/legendary/installed.json` |
+| **GOG** | every owned title + art; **install state deliberately stripped out** | `gog_store/installed.json` |
+| **Amazon** (nile) | every owned title + art; install state baked in on refresh | `nile_config/nile/installed.json` |
+
+Heroic writes the GOG cache from a copy with the install data removed on purpose and merges the real
+state back in when it reads it, so **every GOG row on disk says `is_installed: false`**. A scan that
+believed the cache dropped your whole GOG library. Epic and Amazon do bake it in, but only when a
+full library refresh rewrites the file — installing a game leaves the cache stale until then. So this
+plugin takes each runner's own `installed.json` as the authority and uses the cache for the title and
+the art, which also means a game you just installed appears without waiting for Heroic to refresh.
 
 Art comes straight from Heroic's cached CDN URLs, so the client fetches it directly. A sideloaded
 title whose art is a local `file://` path is listed without art rather than with a picture nothing
 can load.
+
+Heroic's **sideloaded** titles are not listed. They live in a different file again
+(`sideload_apps/library.json`) and record an executable rather than an install directory, and the
+host's `heroic` launch kind does not accept a `sideload` runner — so listing them would only produce
+tiles that refuse to start.
+
+## The launcher tiles
+
+Two tiles open Heroic itself rather than a game, both on by default and each switchable in
+**Library → Game sources → Heroic → Settings**:
+
+- **Heroic Console Mode** — Heroic's fullscreen gamepad UI, the one worth having on a stream. Needs
+  Heroic **2.21 or newer**; an older Heroic ignores the flag and opens fullscreen on the normal UI.
+- **Heroic** — the ordinary window.
+
+The host builds both command lines; the plugin only names which UI to open. Console mode in
+particular needs *two* flags (`--console` routes the UI, `--fullscreen` fills the screen) and cannot
+be reached through a `heroic://` URI at all, which is why that knowledge lives in the host.
+
+> **Packaging note.** The console tile publishes `launch.value = "heroic-console"`, which a host
+> older than the release that added it refuses — and a refused reconcile takes the whole batch with
+> it. The plugin index entry for any version from 0.2.0 on **must** carry a `minHost` at or above
+> that release.
 
 ## Commands
 
@@ -44,25 +85,30 @@ punktfunk-plugin-heroic uninstall         # drop the games and release the store
 
 ## Parity — the release gate
 
-Unit tests pin the parsing. What actually has to hold is that this plugin reproduces the in-host
-scanner it replaces, down to the ids — one that parses perfectly but emits a subtly different
-`external_id` breaks every Moonlight pin on the host, and no unit test notices.
+Unit tests pin the parsing. What actually has to hold is that an upgrade does not silently change
+the ids: one that parses perfectly but emits a subtly different `external_id` breaks every Moonlight
+pin on the host, and no unit test notices.
 
-So, on a box with Heroic installed, **before** installing this plugin:
+`parity --snapshot` captures the host's CURRENT library for the `heroic` store — whatever produced
+it. So, on a box with Heroic installed, snapshot with the **old** version still running, upgrade,
+then compare:
 
 ```sh
-punktfunk-plugin-heroic parity --snapshot before.json   # host still on its built-in scanner
+punktfunk-plugin-heroic parity --snapshot before.json   # host still on the previous version
 punktfunk-plugin-heroic parity --compare  before.json   # offline; exits non-zero on any difference
 ```
 
 `--compare` runs this plugin's own scan and diffs it: ids, titles, launch recipes, roles and
 metadata exactly; art by **presence, not value**.
 
+Read the 0.2.0 diff rather than requiring it to be empty — it is *expected* to be non-empty, and the
+additions are the point: every GOG title, every Amazon title, and the new `heroic:console` tile.
+What must NOT appear is a changed or removed `heroic:legendary:*` id.
+
 Worth re-checking on-glass specifically: a game launched under **Proton**. Heroic hands off to
 legendary/gogdl/nile, so the `HEROIC_APP_NAME` environment marker is what lets the host recognise
-the running game and end the session when you quit it.
-
-Do not publish a version whose parity run is red.
+the running game and end the session when you quit it. And the console tile itself — that it opens
+Heroic's gamepad UI fullscreen, on both a native and a Flatpak Heroic.
 
 ## Development
 
@@ -74,7 +120,8 @@ bun run typecheck && bun test && bun run build
 The framework — store claim, sync engine, `__config`, CLI verbs, and the launcher-file parsers —
 lives in [`@punktfunk/plugin-kit/library`](https://git.unom.io/unom/punktfunk/src/branch/main/plugin-kit).
 This package is the Heroic-specific part: find the config root, read the three `store_cache`
-libraries, map entries. See `design/library-scanner-plugins.md` in the main repo.
+libraries and the three `installed.json` files behind them, map entries. See
+`design/library-scanner-plugins.md` in the main repo.
 
 ## License
 

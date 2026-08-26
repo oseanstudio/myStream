@@ -1,4 +1,4 @@
-# CI for the lutris library source (Gitea Actions).
+# CI for the heroic library source (Gitea Actions).
 #   build   — install, lint, typecheck, unit tests, bundle.
 #   publish — npm publish to the Gitea registry on a `v*` tag.
 #
@@ -9,8 +9,8 @@
 # @punktfunk/* resolves from the Gitea registry via bunfig's scope map + REGISTRY_TOKEN;
 # everything else (effect) comes from npm.
 #
-# NOT covered here, and it is the gate that actually matters: `punktfunk-plugin-lutris parity`
-# against a host with Lutris installed. CI has no Lutris and no host, so parity is a release
+# NOT covered here, and it is the gate that actually matters: `punktfunk-plugin-heroic parity`
+# against a host with Heroic installed. CI has no Heroic and no host, so parity is a release
 # step run on a real box — see the README.
 name: CI
 
