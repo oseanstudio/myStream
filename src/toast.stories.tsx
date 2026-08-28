@@ -75,7 +75,9 @@ export const WithAction: Story = {
 	),
 };
 
-export const Promise: Story = {
+// Not `Promise` — that shadows the global inside this module.
+export const PromiseToast: Story = {
+	name: "Promise",
 	render: () => (
 		<>
 			<Toaster />

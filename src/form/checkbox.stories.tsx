@@ -26,19 +26,26 @@ export const Controlled: Story = {
 	render: () => {
 		const [checked, setChecked] = useState<boolean | "indeterminate">(false);
 		return (
-			<label className="flex items-center gap-2 text-sm">
-				<Checkbox checked={checked} onCheckedChange={setChecked} />
-				Toggle me — state: {String(checked)}
-			</label>
+			<div className="flex items-center gap-2 text-sm">
+				<Checkbox
+					id="checkbox-controlled"
+					checked={checked}
+					onCheckedChange={setChecked}
+				/>
+				<label htmlFor="checkbox-controlled">
+					Toggle me — state: {String(checked)}
+				</label>
+			</div>
 		);
 	},
 };
 
 export const WithLabel: Story = {
 	render: () => (
-		<label className="flex items-center gap-2 text-sm">
-			<Checkbox defaultChecked />I agree to the terms
-		</label>
+		<div className="flex items-center gap-2 text-sm">
+			<Checkbox id="checkbox-with-label" defaultChecked />
+			<label htmlFor="checkbox-with-label">I agree to the terms</label>
+		</div>
 	),
 };
 

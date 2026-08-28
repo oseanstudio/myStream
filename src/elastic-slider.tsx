@@ -395,7 +395,7 @@ export function ElasticSlider({
 	// when it would overlap either text.
 	const [dodge, setDodge] = useState({ left: 38, right: 72 });
 
-	// biome-ignore lint/correctness/useExhaustiveDependencies: <explanation>
+	// biome-ignore lint/correctness/useExhaustiveDependencies: label/displayValue are deliberate extra deps — the effect never reads them, but their text changes the element widths it measures, so a change must re-trigger the measurement.
 	useLayoutEffect(() => {
 		const wrapper = wrapperRef.current;
 		if (!wrapper) return;

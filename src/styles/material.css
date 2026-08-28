@@ -299,8 +299,13 @@
 
 @media (prefers-reduced-motion: reduce) {
 	.material-spot {
+		/* biome-ignore-start lint/complexity/noImportantStyles: parking the spotlight for
+		   reduced motion has to beat `.material-card .material-spot` (two classes, so more
+		   specific than this one-class rule). !important is the only lever short of
+		   duplicating every descendant selector here. */
 		left: 50% !important;
 		top: -18% !important;
+		/* biome-ignore-end lint/complexity/noImportantStyles: only the two above need it. */
 	}
 	.material-fx,
 	.material-input {

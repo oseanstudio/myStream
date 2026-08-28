@@ -48,9 +48,9 @@ export function useControllableState<T>({
 	// code block entirely in production.
 	/* eslint-disable react-hooks/rules-of-hooks */
 	if (process.env.NODE_ENV !== "production") {
-		// biome-ignore lint/correctness/useHookAtTopLevel: <explanation>
+		// biome-ignore lint/correctness/useHookAtTopLevel: dev-only controlled/uncontrolled warning; NODE_ENV is constant per bundle so the branch is taken consistently and hook order never changes, and production strips the block entirely.
 		const isControlledRef = React.useRef(prop !== undefined);
-		// biome-ignore lint/correctness/useHookAtTopLevel: <explanation>
+		// biome-ignore lint/correctness/useHookAtTopLevel: same dev-only branch as above — constant per bundle, so hook order is stable.
 		React.useEffect(() => {
 			const wasControlled = isControlledRef.current;
 			if (wasControlled !== isControlled) {
@@ -98,13 +98,12 @@ function useUncontrolledState<T>({
 		onChangeRef.current = onChange;
 	}, [onChange]);
 
-	// biome-ignore lint/correctness/useExhaustiveDependencies: <explanation>
 	React.useEffect(() => {
 		if (prevValueRef.current !== value) {
 			onChangeRef.current?.(value);
 			prevValueRef.current = value;
 		}
-	}, [value, prevValueRef]);
+	}, [value]);
 
 	return [value, setValue, onChangeRef];
 }
