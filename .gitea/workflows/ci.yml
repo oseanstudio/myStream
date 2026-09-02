@@ -1,0 +1,60 @@
+# CI for punktfunk-seats. The Linux lane covers the portable core plus the writing gate in the
+# same builder image punktfunk uses; the Windows lane is the only build of `src/windows/`.
+name: ci
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    container:
+      image: 192.168.1.58:5010/punktfunk-rust-ci:latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The writing gate reads commit messages against the base branch.
+          fetch-depth: 0
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - name: Test
+        run: cargo test --locked
+      - name: Writing gate
+        run: scripts/ci/check-writing.sh
+
+  windows:
+    runs-on: windows-amd64
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Configure
+        shell: pwsh
+        # Own target dir: C:\t belongs to the host lane and its doctests link against it.
+        run: |
+          "CARGO_TARGET_DIR=C:\t-seats" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          # The secret root is SYSTEM + Administrators only, so the tests need one of those.
+          whoami /all | Select-String -Pattern 'User Name|^[a-z]|S-1-5-18\b|S-1-5-32-544\b|Mandatory Label|SeTakeOwnership'
+          Write-Output "TEMP=$env:TEMP"
+      - name: Build (release)
+        shell: pwsh
+        run: cargo build --release --locked; if ($LASTEXITCODE) { throw "build" }
+      - name: Clippy
+        shell: pwsh
+        run: cargo clippy --all-targets --locked -- -D warnings; if ($LASTEXITCODE) { throw "clippy" }
+      - name: Test
+        shell: pwsh
+        env:
+          RUST_BACKTRACE: "1"
+        run: cargo test --locked; if ($LASTEXITCODE) { throw "test" }
