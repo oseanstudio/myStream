@@ -41,7 +41,7 @@ impl RdpBootstrap {
         pin: [u8; PIN_BYTES],
     ) -> io::Result<Self> {
         if account.is_empty()
-            || account.len() > 20
+            || account.len() > crate::model::MAX_ACCOUNT_LEN
             || !account
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))

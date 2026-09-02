@@ -18,6 +18,8 @@ pub const MAX_SEATS: usize = 4;
 pub const DISPLAY_SLOTS: [u8; MAX_SEATS] = [12, 13, 14, 15];
 pub const DEFAULT_NATIVE_PORTS: [u16; MAX_SEATS] = [9777, 9778, 9779, 9780];
 pub const DEFAULT_MGMT_PORTS: [u16; MAX_SEATS] = [47990, 47991, 47992, 47993];
+/// `LM20_UNLEN`: NetUserAdd rejects longer SAM account names.
+pub const MAX_ACCOUNT_LEN: usize = 20;
 
 #[derive(Clone, PartialEq, Eq, Hash, Serialize)]
 #[serde(transparent)]
@@ -317,7 +319,7 @@ pub enum ValidationError {
     InvalidId,
     #[error("seat name must be 1..=64 characters without surrounding whitespace or controls")]
     InvalidName,
-    #[error("account must be 1..=64 ASCII letters, digits, '.', '_', or '-'")]
+    #[error("account must be 1..=20 ASCII letters, digits, '.', '_', or '-'")]
     InvalidAccount,
     #[error("display slot {0} is outside the reserved 12..=15 range")]
     InvalidDisplaySlot(u8),
@@ -344,7 +346,7 @@ fn validate_name(value: &str) -> Result<(), ValidationError> {
 fn validate_account(value: &str) -> Result<(), ValidationError> {
     if value.trim() != value
         || value.is_empty()
-        || value.len() > 64
+        || value.len() > MAX_ACCOUNT_LEN
         || matches!(value, "." | "..")
         || !value
             .bytes()
