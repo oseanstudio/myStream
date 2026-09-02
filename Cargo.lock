@@ -1117,6 +1117,7 @@ checksum = "20226e8e12da999061891e6ebd51647063d0d96a69ce28a31a866248b5e2b403"
 dependencies = [
  "ironrdp-connector",
  "ironrdp-graphics",
+ "ironrdp-pdu",
  "ironrdp-session",
 ]
 
