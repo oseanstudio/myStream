@@ -26,6 +26,8 @@ pub const DEFAULT_NATIVE_PORTS: [u16; MAX_SEATS] = [9778, 9779, 9780, 9781];
 pub const DEFAULT_MGMT_PORTS: [u16; MAX_SEATS] = [47995, 47996, 47997, 47998];
 /// `LM20_UNLEN`: NetUserAdd rejects longer SAM account names.
 pub const MAX_ACCOUNT_LEN: usize = 20;
+/// Bytes of backend error text a seat's runtime status keeps.
+pub const MAX_RUNTIME_DETAIL: usize = 512;
 
 #[derive(Clone, PartialEq, Eq, Hash, Serialize)]
 #[serde(transparent)]
@@ -118,10 +120,20 @@ impl RuntimeStatus {
         }
     }
 
+    /// Backend error text is unbounded; capping it here keeps one long
+    /// message from failing every later ledger save.
     pub fn failed(detail: impl Into<String>) -> Self {
+        let mut detail = detail.into();
+        if detail.len() > MAX_RUNTIME_DETAIL {
+            let mut end = MAX_RUNTIME_DETAIL;
+            while !detail.is_char_boundary(end) {
+                end -= 1;
+            }
+            detail.truncate(end);
+        }
         Self {
             state: RuntimeState::Failed,
-            detail: Some(detail.into()),
+            detail: Some(detail),
         }
     }
 }
@@ -190,7 +202,12 @@ impl Ledger {
             if seat.mgmt_port == 0 || RESERVED_PORTS.contains(&seat.mgmt_port) {
                 return Err(ValidationError::InvalidPort("mgmt", seat.mgmt_port));
             }
-            if seat.runtime.detail.as_ref().is_some_and(|v| v.len() > 512) {
+            if seat
+                .runtime
+                .detail
+                .as_ref()
+                .is_some_and(|v| v.len() > MAX_RUNTIME_DETAIL)
+            {
                 return Err(ValidationError::RuntimeDetailTooLong);
             }
 
@@ -424,6 +441,17 @@ mod tests {
         let replacement = ledger.allocate(request(3), &pool).unwrap();
         assert_eq!(replacement.display_slot, 12);
         assert_ne!(replacement.id, first_id);
+    }
+
+    #[test]
+    fn a_long_backend_error_still_persists() {
+        let status = RuntimeStatus::failed("€".repeat(300));
+        assert!(status.detail.as_ref().unwrap().len() <= MAX_RUNTIME_DETAIL);
+        let mut ledger = Ledger::new();
+        let mut seat = ledger.allocate(request(1), &PortPool::default()).unwrap();
+        seat.runtime = status;
+        ledger.seats = vec![seat];
+        assert!(ledger.validate().is_ok());
     }
 
     #[test]
