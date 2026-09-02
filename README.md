@@ -16,12 +16,31 @@ source reports "absent" and lists nothing — Heroic or Lutris cover Ubisoft tit
 
 Ubisoft Connect registers every install in the registry, and that is all this plugin touches:
 
-- `HKLM\SOFTWARE\WOW6432Node\Ubisoft\Launcher\Installs\<gameId>` — one subkey per installed game;
-  its `InstallDir` is where the game lives. Entries whose folder no longer exists are skipped.
+- `SOFTWARE\Ubisoft\Launcher\Installs\<gameId>` — one subkey per installed game; its `InstallDir`
+  is where the game lives. A machine-wide client writes it under `HKLM\SOFTWARE\WOW6432Node`; a
+  current per-user client writes it in the user's own hive, so the plugin reads `HKLM`, then
+  `HKCU`, then every signed-in user under `HKU\<SID>`, and keeps the first record per game.
+  Records without an `InstallDir`, or whose folder no longer exists, are skipped.
 - `HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Uplay Install <gameId>` —
   its `DisplayName` is the title. When Ubisoft wrote none, the install folder's name is used.
 
 No art: Ubisoft Connect keeps nothing usable on disk, and the plugin makes no network calls.
+
+## Letting the host read your hive
+
+The plugin runs under the host's plugin runner, `NT AUTHORITY\LocalService`. That account reads
+`HKLM` freely but has no right to your user hive, so games a per-user Ubisoft Connect installed
+stay invisible until you grant it read access once. In PowerShell, **as the user who installs
+Ubisoft games**:
+
+```powershell
+$k = 'HKCU:\SOFTWARE\Ubisoft\Launcher'; $acl = Get-Acl $k; $acl.AddAccessRule((New-Object System.Security.AccessControl.RegistryAccessRule('NT AUTHORITY\LocalService', 'ReadKey', 'ContainerInherit', 'None', 'Allow'))); Set-Acl $k $acl
+```
+
+That adds one inheritable read-only entry on `Ubisoft\Launcher` and everything below it — nothing
+else in your profile becomes readable. The hive is only loaded while you are signed in, which on a
+streaming host you are. To check what the runner would see, `punktfunk-plugin-ubisoft scan
+--preview` run as yourself lists the same games through `HKCU`.
 
 ## How launching works
 
@@ -51,11 +70,11 @@ bun install
 bun run typecheck && bun test && bun run build
 ```
 
-The framework — store claim, sync engine, `__config`, CLI verbs, and the `reg.exe` reader — lives
-in [`@punktfunk/plugin-kit/library`](https://git.unom.io/unom/punktfunk/src/branch/main/plugin-kit).
-This package is the Ubisoft-specific part: walk the `Installs` key, normalize `InstallDir`, look up
-the title, map to entries. The unit tests pin that mapping against real `reg.exe` output, so they
-run without Windows.
+The framework — store claim, sync engine, `__config`, CLI verbs, and the `reg.exe` output parsers —
+lives in [`@punktfunk/plugin-kit/library`](https://git.unom.io/unom/punktfunk/src/branch/main/plugin-kit).
+This package is the Ubisoft-specific part: walk the `Installs` keys, normalize `InstallDir`, look
+up the title, map to entries. The unit tests pin that mapping against real `reg.exe` output, so
+they run without Windows.
 
 ## License
 

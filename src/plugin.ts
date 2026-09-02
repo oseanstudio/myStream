@@ -1,28 +1,29 @@
 // The Ubisoft Connect library source: your installed Ubisoft games, in the host's library.
+// Connect registers each install as a numeric subkey of `SOFTWARE\Ubisoft\Launcher\Installs`:
+// machine-wide under HKLM `WOW6432Node`, per-user in the user's own hive. Launching goes through
+// `uplay://launch/<id>/0`, so Connect owns the process and `detect.install_dir` shows the exit.
 //
-// Ubisoft Connect registers every install under HKLM `WOW6432Node\Ubisoft\Launcher\Installs`, one
-// subkey per numeric game id. The host launches through `uplay://launch/<id>/0`, so Connect owns
-// the game process and `detect.install_dir` is what lets the host see the game exit.
-//
-// Windows only. There is no Linux client (Heroic and Lutris cover it there), and the kit's registry
-// helpers answer empty off Windows, so `detect` is false and `scan` is `[]` with no platform branch.
+// Windows only: no Linux client exists (Heroic and Lutris cover it there), and `reg.exe` never
+// runs elsewhere, so `detect` is false and `scan` is `[]` with no platform branch.
+import { spawnSync } from "node:child_process";
 import * as path from "node:path";
 import {
 	defineLibraryPlugin,
 	isDir,
+	parseRegQuery,
+	parseRegSubKeys,
 	type RegValue,
-	regQueryValue,
-	regQueryValues,
-	regSubKeys,
 } from "@punktfunk/plugin-kit/library";
 import type { ProviderEntry } from "@punktfunk/plugin-kit/wire";
 import { Effect, Schema } from "effect";
 
+const INSTALLS = "SOFTWARE\\Ubisoft\\Launcher\\Installs";
 /** 32-bit Ubisoft Connect writes under `WOW6432Node`; a 64-bit reader takes the explicit path. */
-const LAUNCHER_KEY = "HKLM\\SOFTWARE\\WOW6432Node\\Ubisoft\\Launcher";
-const INSTALLS_KEY = `${LAUNCHER_KEY}\\Installs`;
+const HKLM_LAUNCHER =
+	"HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Ubisoft\\Launcher";
+const HKLM_INSTALLS = `${HKLM_LAUNCHER}\\Installs`;
 const UNINSTALL_KEY =
-	"HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall";
+	"HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall";
 
 /** Nothing to configure: the registry is the only source, and its location never changes. */
 const UbisoftConfig = Schema.Struct({});
@@ -34,6 +35,13 @@ export type UbisoftEntry = ProviderEntry & {
 
 /** Digits only — the host refuses anything else as a `uplay` launch value. */
 export const validGameId = (id: string): boolean => /^\d+$/.test(id);
+
+/**
+ * Is this `HKEY_USERS` subkey a signed-in user's own hive? Service accounts (`S-1-5-18`…),
+ * `.DEFAULT` and the `<SID>_Classes` twins never hold a Ubisoft install.
+ */
+export const userSid = (name: string): boolean =>
+	/^S-1-5-21(-\d+)+$/.test(name);
 
 /**
  * `InstallDir` as Ubisoft writes it (`D:/Games/Far Cry 6/`) into the shape the host compares
@@ -64,7 +72,8 @@ const value = (
 /**
  * One entry from what the registry says about `id`: the `Installs\<id>` values and the matching
  * `Uplay Install <id>` uninstall entry's values (empty when Ubisoft wrote none). `undefined` for a
- * non-numeric id or a missing `InstallDir`. Pure — whether the dir exists is `scan`'s check.
+ * non-numeric id or a missing `InstallDir` — a record carrying only `InstallState` is a residual,
+ * not an install. Pure — whether the dir exists is `scan`'s check.
  */
 export const toEntry = (
 	id: string,
@@ -84,16 +93,66 @@ export const toEntry = (
 	};
 };
 
-/** Every install the registry lists whose directory still exists. */
-const installed = (): UbisoftEntry[] =>
-	regSubKeys(INSTALLS_KEY).flatMap((id) => {
-		const entry = toEntry(
-			id,
-			regQueryValues(`${INSTALLS_KEY}\\${id}`),
-			regQueryValues(`${UNINSTALL_KEY}\\Uplay Install ${id}`),
-		);
-		return entry && isDir(entry.detect.install_dir) ? [entry] : [];
+/** First record per id wins: the roots are walked most authoritative first. */
+export const dedupeById = (
+	entries: ReadonlyArray<UbisoftEntry>,
+): UbisoftEntry[] => {
+	const seen = new Set<string>();
+	return entries.filter((e) => {
+		if (seen.has(e.external_id)) return false;
+		seen.add(e.external_id);
+		return true;
 	});
+};
+
+/**
+ * `reg.exe query <key>` stdout, or `undefined` off Windows and for a key the caller cannot read.
+ * The kit's reader is HKLM-only by design; the user hives need the same spawn with full hive
+ * names, which is what `parseRegSubKeys` matches output rows against.
+ */
+const reg = (key: string): string | undefined => {
+	if (process.platform !== "win32") return undefined;
+	const r = spawnSync("reg.exe", ["query", key], {
+		encoding: "utf8",
+		windowsHide: true,
+		timeout: 10_000,
+		maxBuffer: 4 * 1024 * 1024,
+	});
+	return r.status === 0 && typeof r.stdout === "string" ? r.stdout : undefined;
+};
+const subKeys = (key: string): string[] => parseRegSubKeys(reg(key) ?? "", key);
+const values = (key: string): RegValue[] => parseRegQuery(reg(key) ?? "");
+
+/**
+ * Every `Installs` key that can hold a record, machine hive first. `HKEY_CURRENT_USER` is the
+ * operator's hive only when the CLI runs as the operator; under the runner's LocalService it is
+ * an empty service hive, and the signed-in user's records are reached through `HKEY_USERS\<SID>`
+ * once that key is granted to LocalService (README).
+ */
+const installRoots = (): string[] => [
+	HKLM_INSTALLS,
+	`HKEY_CURRENT_USER\\${INSTALLS}`,
+	...subKeys("HKEY_USERS")
+		.filter(userSid)
+		.map((sid) => `HKEY_USERS\\${sid}\\${INSTALLS}`),
+];
+
+/** Every install any hive lists whose directory still exists, one entry per game id. */
+const installed = (): UbisoftEntry[] =>
+	dedupeById(
+		installRoots().flatMap((root) =>
+			subKeys(root)
+				.filter(validGameId)
+				.flatMap((id) => {
+					const entry = toEntry(
+						id,
+						values(`${root}\\${id}`),
+						values(`${UNINSTALL_KEY}\\Uplay Install ${id}`),
+					);
+					return entry && isDir(entry.detect.install_dir) ? [entry] : [];
+				}),
+		),
+	);
 
 export const plugin = defineLibraryPlugin({
 	// One string: plugin id, provider id and store claim, matching the package and repo names.
@@ -104,8 +163,8 @@ export const plugin = defineLibraryPlugin({
 	detect: () =>
 		Effect.sync(
 			() =>
-				regQueryValue(LAUNCHER_KEY, "InstallDir") !== undefined ||
-				regSubKeys(INSTALLS_KEY).length > 0,
+				value(values(HKLM_LAUNCHER), "InstallDir") !== undefined ||
+				installRoots().some((root) => subKeys(root).length > 0),
 		),
 
 	scan: () => Effect.sync(installed),

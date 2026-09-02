@@ -4,15 +4,20 @@
 import { describe, expect, test } from "bun:test";
 import { parseRegQuery, parseRegSubKeys } from "@punktfunk/plugin-kit/library";
 import {
+	dedupeById,
 	normalizeInstallDir,
 	titleFor,
 	toEntry,
+	type UbisoftEntry,
+	userSid,
 	validGameId,
 } from "../src/plugin.js";
 
 const INSTALLS = "HKLM\\SOFTWARE\\WOW6432Node\\Ubisoft\\Launcher\\Installs";
 const INSTALLS_FULL =
 	"HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Ubisoft\\Launcher\\Installs";
+const USER_INSTALLS =
+	"HKEY_CURRENT_USER\\SOFTWARE\\Ubisoft\\Launcher\\Installs";
 const UNINSTALL_FULL =
 	"HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall";
 
@@ -24,6 +29,10 @@ const regOut = (key: string, rows: ReadonlyArray<[string, string, string]>) =>
 		...rows.map(([name, type, data]) => `    ${name}    ${type}    ${data}`),
 		"",
 	].join("\r\n");
+
+/** One install record as `reg.exe` prints it under `root`. */
+const install = (root: string, id: string, dir: string) =>
+	parseRegQuery(regOut(`${root}\\${id}`, [["InstallDir", "REG_SZ", dir]]));
 
 describe("InstallDir normalization", () => {
 	test("turns Ubisoft's forward slashes into a trailing-free Windows path", () => {
@@ -71,7 +80,7 @@ describe("registry values to entries", () => {
 
 	test("maps a real reg.exe dump to a uplay entry with an install-dir hint", () => {
 		expect(ids).toEqual(["5595", "abc"]);
-		const install = parseRegQuery(
+		const values = parseRegQuery(
 			regOut(`${INSTALLS_FULL}\\5595`, [
 				["InstallDir", "REG_SZ", "D:/Games/Far Cry 6/"],
 				["Language", "REG_SZ", "en-US"],
@@ -83,7 +92,7 @@ describe("registry values to entries", () => {
 				["DisplayIcon", "REG_SZ", "D:/Games/Far Cry 6/FarCry6.exe"],
 			]),
 		);
-		expect(toEntry("5595", install, uninstall)).toEqual({
+		expect(toEntry("5595", values, uninstall)).toEqual({
 			external_id: "5595",
 			title: "Far Cry 6",
 			launch: { kind: "uplay", value: "5595" },
@@ -93,24 +102,71 @@ describe("registry values to entries", () => {
 	});
 
 	test("falls back to the folder name when there is no uninstall entry", () => {
-		const install = parseRegQuery(
-			regOut(`${INSTALLS_FULL}\\5595`, [
-				["InstallDir", "REG_SZ", "D:/Games/Far Cry 6/"],
-			]),
-		);
-		expect(toEntry("5595", install, [])?.title).toBe("Far Cry 6");
+		expect(
+			toEntry("5595", install(INSTALLS_FULL, "5595", "D:/Games/Far Cry 6/"), [])
+				?.title,
+		).toBe("Far Cry 6");
 	});
 
-	test("refuses a non-numeric id or a missing InstallDir", () => {
-		const install = parseRegQuery(
-			regOut(`${INSTALLS_FULL}\\abc`, [
-				["InstallDir", "REG_SZ", "D:/Games/Whatever/"],
-			]),
-		);
-		expect(toEntry("abc", install, [])).toBeUndefined();
+	test("refuses a non-numeric id, a missing InstallDir, or a bare InstallState", () => {
+		expect(
+			toEntry("abc", install(INSTALLS_FULL, "abc", "D:/Games/Whatever/"), []),
+		).toBeUndefined();
 		expect(
 			toEntry("5595", parseRegQuery(regOut(`${INSTALLS_FULL}\\5595`, [])), []),
 		).toBeUndefined();
-		expect(toEntry("5595", [], [])).toBeUndefined();
+		// The residual a current client leaves behind: the .173 box's id 1843.
+		expect(
+			toEntry(
+				"1843",
+				parseRegQuery(
+					regOut(`${USER_INSTALLS}\\1843`, [
+						["InstallState", "REG_DWORD", "0x1"],
+					]),
+				),
+				[],
+			),
+		).toBeUndefined();
+	});
+});
+
+describe("user hives", () => {
+	test("keeps only signed-in users' SIDs from a real HKEY_USERS listing", () => {
+		const stdout = [
+			"",
+			"HKEY_USERS\\.DEFAULT",
+			"HKEY_USERS\\S-1-5-18",
+			"HKEY_USERS\\S-1-5-19",
+			"HKEY_USERS\\S-1-5-20",
+			"HKEY_USERS\\S-1-5-21-1234567890-987654321-1122334455-1001",
+			"HKEY_USERS\\S-1-5-21-1234567890-987654321-1122334455-1001_Classes",
+			"",
+		].join("\r\n");
+		expect(parseRegSubKeys(stdout, "HKEY_USERS").filter(userSid)).toEqual([
+			"S-1-5-21-1234567890-987654321-1122334455-1001",
+		]);
+		expect(userSid("S-1-5-21")).toBe(false);
+	});
+
+	test("the first hive to list an id wins, in walk order", () => {
+		const machine = toEntry(
+			"5595",
+			install(INSTALLS_FULL, "5595", "C:/Games/Far Cry 6/"),
+			[],
+		) as UbisoftEntry;
+		const user = toEntry(
+			"5595",
+			install(USER_INSTALLS, "5595", "D:/Games/Far Cry 6/"),
+			[],
+		) as UbisoftEntry;
+		const other = toEntry(
+			"1843",
+			install(USER_INSTALLS, "1843", "D:/Games/AC/"),
+			[],
+		) as UbisoftEntry;
+		expect(
+			dedupeById([machine, user, other]).map((e) => e.detect.install_dir),
+		).toEqual(["C:\\Games\\Far Cry 6", "D:\\Games\\AC"]);
+		expect(dedupeById([])).toEqual([]);
 	});
 });
