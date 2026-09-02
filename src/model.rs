@@ -16,8 +16,14 @@ use std::str::FromStr;
 pub const LEDGER_SCHEMA_VERSION: u32 = 1;
 pub const MAX_SEATS: usize = 4;
 pub const DISPLAY_SLOTS: [u8; MAX_SEATS] = [12, 13, 14, 15];
-pub const DEFAULT_NATIVE_PORTS: [u16; MAX_SEATS] = [9777, 9778, 9779, 9780];
-pub const DEFAULT_MGMT_PORTS: [u16; MAX_SEATS] = [47990, 47991, 47992, 47993];
+/// The console host's own defaults and the seats control port. A seat on any
+/// of these could never run beside the console host.
+pub const RESERVED_PORTS: [u16; 3] = [CONSOLE_NATIVE_PORT, CONSOLE_MGMT_PORT, CONTROL_PORT];
+pub const CONSOLE_NATIVE_PORT: u16 = 9777;
+pub const CONSOLE_MGMT_PORT: u16 = 47990;
+pub const CONTROL_PORT: u16 = 47994;
+pub const DEFAULT_NATIVE_PORTS: [u16; MAX_SEATS] = [9778, 9779, 9780, 9781];
+pub const DEFAULT_MGMT_PORTS: [u16; MAX_SEATS] = [47995, 47996, 47997, 47998];
 /// `LM20_UNLEN`: NetUserAdd rejects longer SAM account names.
 pub const MAX_ACCOUNT_LEN: usize = 20;
 
@@ -178,11 +184,11 @@ impl Ledger {
             if !DISPLAY_SLOTS.contains(&seat.display_slot) {
                 return Err(ValidationError::InvalidDisplaySlot(seat.display_slot));
             }
-            if seat.native_port == 0 {
-                return Err(ValidationError::InvalidPort("native", 0));
+            if seat.native_port == 0 || RESERVED_PORTS.contains(&seat.native_port) {
+                return Err(ValidationError::InvalidPort("native", seat.native_port));
             }
-            if seat.mgmt_port == 0 {
-                return Err(ValidationError::InvalidPort("mgmt", 0));
+            if seat.mgmt_port == 0 || RESERVED_PORTS.contains(&seat.mgmt_port) {
+                return Err(ValidationError::InvalidPort("mgmt", seat.mgmt_port));
             }
             if seat.runtime.detail.as_ref().is_some_and(|v| v.len() > 512) {
                 return Err(ValidationError::RuntimeDetailTooLong);
@@ -301,7 +307,7 @@ impl PortPool {
     pub fn validate(&self) -> Result<(), ValidationError> {
         let mut ports = HashSet::new();
         for port in self.native.into_iter().chain(self.mgmt) {
-            if port == 0 || !ports.insert(port) {
+            if port == 0 || RESERVED_PORTS.contains(&port) || !ports.insert(port) {
                 return Err(ValidationError::InvalidPortPool);
             }
         }
@@ -323,7 +329,7 @@ pub enum ValidationError {
     InvalidAccount,
     #[error("display slot {0} is outside the reserved 12..=15 range")]
     InvalidDisplaySlot(u8),
-    #[error("{0} port {1} is invalid")]
+    #[error("{0} port {1} is zero or reserved for the console host")]
     InvalidPort(&'static str, u16),
     #[error("duplicate {kind} '{value}'")]
     Duplicate { kind: &'static str, value: String },
@@ -407,17 +413,34 @@ mod tests {
         let second = ledger.allocate(request(2), &pool).unwrap();
         assert_eq!(
             (first.display_slot, first.native_port, first.mgmt_port),
-            (12, 9777, 47990)
+            (12, 9778, 47995)
         );
         assert_eq!(
             (second.display_slot, second.native_port, second.mgmt_port),
-            (13, 9778, 47991)
+            (13, 9779, 47996)
         );
         assert_eq!(ledger.seat(&first_id).unwrap().id, first_id);
         ledger.remove(&first_id).unwrap();
         let replacement = ledger.allocate(request(3), &pool).unwrap();
         assert_eq!(replacement.display_slot, 12);
         assert_ne!(replacement.id, first_id);
+    }
+
+    #[test]
+    fn console_host_and_control_ports_are_never_seat_ports() {
+        let mut ledger = Ledger::new();
+        let mut seat = ledger.allocate(request(1), &PortPool::default()).unwrap();
+        for port in RESERVED_PORTS {
+            seat.native_port = port;
+            ledger.seats = vec![seat.clone()];
+            assert!(matches!(
+                ledger.validate(),
+                Err(ValidationError::InvalidPort("native", found)) if found == port
+            ));
+        }
+        let mut pool = PortPool::default();
+        pool.mgmt[0] = CONSOLE_MGMT_PORT;
+        assert_eq!(pool.validate(), Err(ValidationError::InvalidPortPool));
     }
 
     #[test]
@@ -430,8 +453,8 @@ mod tests {
         second.name = "Other".into();
         second.account = "other".into();
         second.display_slot = 13;
-        second.native_port = 9778;
-        second.mgmt_port = 47991;
+        second.native_port = 9779;
+        second.mgmt_port = 47996;
         ledger.seats = vec![first, second];
         assert!(ledger.validate().is_ok());
 
