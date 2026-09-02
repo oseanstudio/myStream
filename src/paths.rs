@@ -166,7 +166,9 @@ fn restrict_dir_to_system_admins(dir: &Path, deep: bool) {
 /// Unix: create and re-chmod 0600. Windows: `OpenOptions` cannot pass
 /// `SECURITY_ATTRIBUTES` and this module forbids `unsafe`, so the file is
 /// created empty, `icacls`'d, then written. A DACL failure unlinks the
-/// still-empty file rather than leaving a readable stub.
+/// still-empty file rather than leaving a readable stub. The bytes are
+/// synced on this write handle: Windows refuses a flush through a
+/// read-only handle, so callers must not reopen the file to sync it.
 pub fn write_secret_file(path: &Path, contents: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     #[cfg(windows)]
@@ -202,6 +204,7 @@ pub fn write_secret_file(path: &Path, contents: &[u8]) -> std::io::Result<()> {
     }
     f.write_all(contents)?;
     f.flush()?;
+    f.sync_all()?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

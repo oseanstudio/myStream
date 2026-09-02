@@ -103,7 +103,6 @@ impl SecretRoot {
         }
 
         crate::paths::write_secret_file(&temp, contents)?;
-        std::fs::File::open(&temp)?.sync_all()?;
         self.replace(&live, &temp, &backup, &backup_temp)?;
         sync_directory(&self.root)?;
         Ok(())
@@ -177,7 +176,6 @@ impl SecretRoot {
     ) -> io::Result<()> {
         if let Some(old) = read_regular(live, MAX_SECRET_BYTES)? {
             crate::paths::write_secret_file(backup_temp, &old)?;
-            std::fs::File::open(backup_temp)?.sync_all()?;
             replace_path(backup_temp, backup)?;
         }
         replace_path(temp, live)
