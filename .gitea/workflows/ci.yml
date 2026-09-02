@@ -44,6 +44,9 @@ jobs:
         # Own target dir: C:\t belongs to the host lane and its doctests link against it.
         run: |
           "CARGO_TARGET_DIR=C:\t-seats" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          # The secret root is SYSTEM + Administrators only, so the tests need one of those.
+          whoami /all | Select-String -Pattern 'User Name|^[a-z]|S-1-5-18\b|S-1-5-32-544\b|Mandatory Label|SeTakeOwnership'
+          Write-Output "TEMP=$env:TEMP"
       - name: Build (release)
         shell: pwsh
         run: cargo build --release --locked; if ($LASTEXITCODE) { throw "build" }
@@ -52,4 +55,6 @@ jobs:
         run: cargo clippy --all-targets --locked -- -D warnings; if ($LASTEXITCODE) { throw "clippy" }
       - name: Test
         shell: pwsh
+        env:
+          RUST_BACKTRACE: "1"
         run: cargo test --locked; if ($LASTEXITCODE) { throw "test" }
