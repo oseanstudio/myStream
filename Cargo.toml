@@ -1,12 +1,12 @@
 [package]
 name = "punktfunk-seats"
 description = "Windows multi-seat supervisor and local control service"
-version = "0.34.0"
+version = "0.1.0"
 edition = "2024"
 rust-version = "1.89"
 license = "MIT OR Apache-2.0"
 authors = ["unom"]
-repository = "https://git.unom.io/unom/punktfunk"
+repository = "https://git.unom.io/unom/punktfunk-seats"
 publish = false
 
 [[bin]]
@@ -16,7 +16,6 @@ path = "src/main.rs"
 [dependencies]
 aws-lc-rs = { version = "1", features = ["prebuilt-nasm"] }
 hex = "0.4"
-pf-paths = { path = "../pf-paths" }
 rand = "0.9"
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std"] }
@@ -24,6 +23,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 subtle = "2"
 thiserror = "2"
+tracing = "0.1"
 zeroize = "1"
 
 [target.'cfg(windows)'.dependencies]
@@ -65,5 +65,3 @@ opt-level = 3
 lto = "thin"
 codegen-units = 1
 
-[workspace]
-resolver = "2"

@@ -3,8 +3,8 @@
 //! The portable core owns the validated ledger, crash-recoverable secret root,
 //! pinned loopback control protocol, and serialized command dispatch. Windows
 //! adds account ownership, DPAPI credentials, NLA session keepers, WTS selection,
-//! job-contained supervision, and SCM lifecycle. This separate Cargo workspace
-//! carries the RDP stack's newer Rust floor without raising the streaming repo's.
+//! job-contained supervision, and SCM lifecycle. This repository stays outside
+//! the streaming workspace so the RDP stack's Rust floor never binds the host.
 //! Platform effects cross `PlatformBackend`, so portable tests use a fake.
 
 #![cfg_attr(not(windows), forbid(unsafe_code))]
@@ -15,6 +15,7 @@ mod bootstrap;
 pub mod cli;
 pub mod control;
 pub mod model;
+pub mod paths;
 pub mod persistence;
 pub mod protocol;
 pub mod service;

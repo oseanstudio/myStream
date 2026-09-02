@@ -62,7 +62,7 @@ pub fn parse(args: &[String]) -> Result<Cli, CliError> {
 }
 
 pub fn default_root() -> PathBuf {
-    pf_paths::config_dir().join("seats")
+    crate::paths::config_dir().join("seats")
 }
 
 fn parse_service(args: &[String]) -> Result<Cli, CliError> {
@@ -217,7 +217,7 @@ fn parse_create(args: &[String]) -> Result<CreateSeat, CliError> {
             other => {
                 return Err(CliError(format!(
                     "create: unknown or repeated argument '{other}'"
-                )))
+                )));
             }
         }
         index += 1;

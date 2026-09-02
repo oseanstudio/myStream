@@ -38,7 +38,7 @@ impl SecretRoot {
             std::env::current_dir()?.join(requested)
         };
         reject_links_in_path(&root)?;
-        pf_paths::create_secret_dir(&root)?;
+        crate::paths::create_secret_dir(&root)?;
         reject_links_in_path(&root)?;
         if !std::fs::metadata(&root)?.is_dir() {
             return Err(io::Error::new(
@@ -102,7 +102,7 @@ impl SecretRoot {
             reject_link(path)?;
         }
 
-        pf_paths::write_secret_file(&temp, contents)?;
+        crate::paths::write_secret_file(&temp, contents)?;
         std::fs::File::open(&temp)?.sync_all()?;
         self.replace(&live, &temp, &backup, &backup_temp)?;
         sync_directory(&self.root)?;
@@ -149,7 +149,7 @@ impl SecretRoot {
 
     fn harden(&self) -> io::Result<()> {
         reject_links_in_path(&self.root)?;
-        pf_paths::create_secret_dir(&self.root)?;
+        crate::paths::create_secret_dir(&self.root)?;
         reject_links_in_path(&self.root)
     }
 
@@ -176,7 +176,7 @@ impl SecretRoot {
         backup_temp: &Path,
     ) -> io::Result<()> {
         if let Some(old) = read_regular(live, MAX_SECRET_BYTES)? {
-            pf_paths::write_secret_file(backup_temp, &old)?;
+            crate::paths::write_secret_file(backup_temp, &old)?;
             std::fs::File::open(backup_temp)?.sync_all()?;
             replace_path(backup_temp, backup)?;
         }
@@ -397,7 +397,7 @@ fn link_error(path: &Path) -> io::Error {
 fn replace_path(source: &Path, destination: &Path) -> io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     use windows::Win32::Storage::FileSystem::{
-        MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+        MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
     };
     let source: Vec<u16> = source
         .as_os_str()
