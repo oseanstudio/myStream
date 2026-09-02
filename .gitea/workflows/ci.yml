@@ -65,5 +65,12 @@ jobs:
           TAG="${GITHUB_REF_NAME#v}"
           PKG="$(node -p "require('./package.json').version")"
           test "$TAG" = "$PKG" || { echo "tag $GITHUB_REF_NAME != package version $PKG"; exit 1; }
+      # Skipped when the version is already up (a hand publish while the runner queue was stuck).
       - name: Publish (prepublishOnly builds the bundle)
-        run: bun publish
+        run: |
+          PKG="$(node -p "require('./package.json').version")"
+          if V="$PKG" bun -e 'fetch("https://git.unom.io/api/packages/unom/npm/@punktfunk%2Fplugin-rtss").then(r=>r.json()).then(d=>process.exit(d.versions?.[process.env.V]?0:1)).catch(()=>process.exit(1))'; then
+            echo "@punktfunk/plugin-rtss@$PKG is already on the registry — nothing to publish"
+          else
+            bun publish
+          fi

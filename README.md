@@ -27,13 +27,16 @@ punktfunk-host plugins add rtss
 punktfunk-host plugins enable      # once, if the runner isn't on yet
 ```
 
-Then, from an elevated PowerShell, let the runner's account write the profile:
+Then, from an elevated PowerShell, let the runner's account write the profiles:
 
 ```powershell
-icacls "C:\Program Files (x86)\RivaTuner Statistics Server\Profiles\Global" /grant "NT AUTHORITY\LocalService":M
+icacls "C:\Program Files (x86)\RivaTuner Statistics Server\Profiles" /grant "NT AUTHORITY\LocalService:(OI)(CI)M"
 ```
 
-The plugin runner runs as `LocalService`, and RTSS's install directory is admin-owned. Check with:
+The plugin runner runs as `LocalService`, and RTSS's install directory is admin-owned. A fresh
+RTSS has no `Profiles\Global` yet — RTSS creates it from `ProfileTemplates\Global` on its first
+edit, and so does the first stream. RTSS itself must be running for the cap to bite: it is the
+RTSS hook inside the game that enforces it. Check with:
 
 ```powershell
 punktfunk-plugin-rtss doctor

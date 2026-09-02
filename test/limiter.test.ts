@@ -105,10 +105,10 @@ describe("limiter", () => {
 		expect(fs.readFileSync(profile, "latin1")).toBe(ORIGINAL);
 	});
 
-	test("an unreadable profile fails apply and writes no journal", async () => {
-		fs.unlinkSync(profile);
+	test("a Profiles folder we cannot write fails apply and writes no journal", async () => {
+		fs.rmSync(path.dirname(profile), { recursive: true });
 		await expect(run((l) => l.apply("native:tv", HZ60))).rejects.toThrow(
-			/cannot read/,
+			/cannot create/,
 		);
 		expect(fs.existsSync(journal)).toBe(false);
 	});
@@ -117,5 +117,26 @@ describe("limiter", () => {
 		const detail = await run((l) => l.release("native:ghost"));
 		expect(detail).toMatch(/no cap held/);
 		expect(fs.readFileSync(profile, "latin1")).toBe(ORIGINAL);
+	});
+});
+
+describe("fresh RTSS", () => {
+	test("seeds Profiles\\Global from the template, caps it, and restores it to the template", async () => {
+		const template = path.join(root, "rtss", "ProfileTemplates", "Global");
+		fs.mkdirSync(path.dirname(template), { recursive: true });
+		fs.writeFileSync(template, ORIGINAL, "latin1");
+		fs.unlinkSync(profile);
+		await run((l) => l.apply("native:tv", HZ60));
+		expect(limitOnDisk()).toEqual(HZ60);
+		await run((l) => l.restoreAll);
+		expect(fs.readFileSync(profile, "latin1")).toBe(ORIGINAL);
+	});
+
+	test("no template either: a minimal profile is created", async () => {
+		fs.unlinkSync(profile);
+		await run((l) => l.apply("native:tv", HZ60));
+		expect(fs.readFileSync(profile, "latin1")).toBe(
+			"[Framerate]\nLimit=60\nLimitDenominator=1\n",
+		);
 	});
 });

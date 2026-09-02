@@ -8,15 +8,19 @@ import { Effect } from "effect";
 import pkg from "../package.json" with { type: "json" };
 import { RtssConfig } from "./config.js";
 import { PLUGIN_NAME, type RtssServices, rtssLayer } from "./index.js";
-import { RtssLimiter } from "./limiter.js";
+import { globalTemplate, RtssLimiter } from "./limiter.js";
 import { capFor, describe } from "./profile.js";
 
 const print = (line: string) => Effect.sync(() => console.log(line));
 
-/** A real ACL check: opening for write is what the runner will do. */
+/** A real ACL check: open the profile for write, or create in its folder while it is not there yet. */
 const writable = (file: string): boolean => {
+	const probe = fs.existsSync(file)
+		? file
+		: path.join(path.dirname(file), `.pf-rtss-${process.pid}`);
 	try {
-		fs.closeSync(fs.openSync(file, "r+"));
+		fs.closeSync(fs.openSync(probe, probe === file ? "r+" : "w"));
+		if (probe !== file) fs.unlinkSync(probe);
 		return true;
 	} catch {
 		return false;
@@ -45,14 +49,14 @@ const commands: Record<string, CliCommand<RtssServices>> = {
 						"install RTSS, or set installDir in config.json",
 					],
 					[
-						fs.existsSync(profile),
-						"Global profile present",
-						"start RTSS once so it writes its profiles",
+						fs.existsSync(profile) || fs.existsSync(globalTemplate(installDir)),
+						"Global profile or its template present",
+						"reinstall RTSS — ProfileTemplates\\Global is missing",
 					],
 					[
 						writable(profile),
-						"Global profile writable by this account",
-						`icacls "${profile}" /grant "NT AUTHORITY\\LocalService":M`,
+						"Profiles folder writable by this account",
+						`icacls "${path.dirname(profile)}" /grant "NT AUTHORITY\\LocalService:(OI)(CI)M"`,
 					],
 				];
 				for (const [ok, label, remedy] of checks) {
@@ -63,8 +67,11 @@ const commands: Record<string, CliCommand<RtssServices>> = {
 					"        the runner writes as NT AUTHORITY\\LocalService — grant that account, not yourself",
 				);
 				const pending = yield* limiter.pending;
-				if (fs.existsSync(profile))
-					yield* print(`\nlimit now: ${describe(yield* limiter.current)}`);
+				yield* print(
+					fs.existsSync(profile)
+						? `\nlimit now: ${describe(yield* limiter.current)}`
+						: "\nno Global profile yet — the first stream seeds it from the template",
+				);
 				yield* print(
 					`config: ${enabled ? "enabled" : "disabled"}, offset ${offset}`,
 				);

@@ -35,6 +35,9 @@ export interface Restore extends Framerate {
 export const JOURNAL_FILE = "restore.json";
 export const globalProfile = (installDir: string): string =>
 	path.join(installDir, "Profiles", "Global");
+/** A fresh RTSS has no `Profiles\Global`; it copies this on the first edit, and so do we. */
+export const globalTemplate = (installDir: string): string =>
+	path.join(installDir, "ProfileTemplates", "Global");
 
 export interface LimiterService {
 	/** Cap for one stream. The first cap journals the operator's limit; later ones overwrite the cap. */
@@ -66,12 +69,13 @@ export class RtssLimiter extends Context.Service<RtssLimiter, LimiterService>()(
 			// Live caps in arrival order; memory only — the journal is what survives a crash.
 			const active = yield* Ref.make(new Map<string, Framerate>());
 
-			const profile = config.load.pipe(
-				Effect.map((c) => globalProfile(c.installDir)),
+			const installDir = config.load.pipe(
+				Effect.map((c) => c.installDir),
 				Effect.mapError(
 					(e) => new RtssError({ detail: `config: ${e.message}` }),
 				),
 			);
+			const profile = installDir.pipe(Effect.map(globalProfile));
 			const readText = (file: string) =>
 				Effect.try({
 					try: () => fs.readFileSync(file, "latin1"),
@@ -91,6 +95,32 @@ export class RtssLimiter extends Context.Service<RtssLimiter, LimiterService>()(
 							cause,
 						}),
 				});
+			// Missing profile: seed it from the template (or empty) — exactly what RTSS does on its
+			// first edit, so the hook and the GUI see a file that reads like one RTSS wrote.
+			const seed = (file: string, template: string) =>
+				Effect.try({
+					try: () => {
+						let text = "";
+						try {
+							text = fs.readFileSync(template, "latin1");
+						} catch {}
+						fs.writeFileSync(file, text, { encoding: "latin1", flag: "wx" });
+						return text;
+					},
+					catch: (cause) =>
+						new RtssError({
+							detail: `cannot create ${file} — run: doctor`,
+							cause,
+						}),
+				});
+			const readOrSeed = (dir: string) =>
+				readText(globalProfile(dir)).pipe(
+					Effect.catch((e) =>
+						(e.cause as NodeJS.ErrnoException | undefined)?.code === "ENOENT"
+							? seed(globalProfile(dir), globalTemplate(dir))
+							: Effect.fail(e),
+					),
+				);
 			const setLimit = (file: string, fr: Framerate) =>
 				readText(file).pipe(
 					Effect.flatMap((text) => writeText(file, writeFramerate(text, fr))),
@@ -132,9 +162,10 @@ export class RtssLimiter extends Context.Service<RtssLimiter, LimiterService>()(
 
 			const apply = (key: string, fr: Framerate) =>
 				Effect.gen(function* () {
-					const file = yield* profile;
+					const dir = yield* installDir;
+					const file = globalProfile(dir);
 					if ((yield* pending) === undefined) {
-						const before = readFramerate(yield* readText(file));
+						const before = readFramerate(yield* readOrSeed(dir));
 						// Journal BEFORE the cap: a crash between the two leaves a restore, never loses one.
 						yield* remember({ profile: file, ...before });
 					}
