@@ -1,0 +1,212 @@
+// The desktop-entry half: which files become games, what the Exec line turns into, and what the
+// host is told to run. Everything else this plugin does is the kit's and is tested there.
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import {
+	applicationDirs,
+	cleanExec,
+	iconFile,
+	parseDesktopEntry,
+	resolveLaunch,
+	scanDirs,
+	toEntry,
+} from "../src/plugin.js";
+
+// A throwaway XDG tree: a user-level applications dir that shadows a system-level one.
+let root: string;
+let user: string;
+let system: string;
+
+const entry = (dir: string, file: string, body: string) => {
+	fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+	fs.writeFileSync(path.join(dir, file), `[Desktop Entry]\n${body}\n`);
+};
+
+beforeAll(() => {
+	root = fs.mkdtempSync(path.join(os.tmpdir(), "pf-desktop-"));
+	user = path.join(root, "home/applications");
+	system = path.join(root, "usr/applications");
+	fs.mkdirSync(path.join(root, "home/icons/hicolor/128x128/apps"), {
+		recursive: true,
+	});
+	fs.writeFileSync(
+		path.join(root, "home/icons/hicolor/128x128/apps/quail.png"),
+		"png",
+	);
+	fs.writeFileSync(path.join(root, "cover.png"), "png");
+	fs.writeFileSync(path.join(root, "cover.svg"), "<svg/>");
+
+	entry(
+		user,
+		"quail.desktop",
+		[
+			"Type=Application",
+			"Name=Quail",
+			"Name[de]=Wachtel",
+			"# a comment",
+			'Exec=quail --map %f --title %c 100%% "a\\sb" %U',
+			"Path=/opt/quail",
+			"Icon=quail",
+			"Categories=Game;ActionGame;",
+		].join("\n"),
+	);
+	entry(
+		system,
+		"org.example.Flap.desktop",
+		[
+			"Type=Application",
+			"Name=Flap",
+			"Exec=/usr/bin/flatpak run --branch=stable --arch=x86_64 --command=flap --file-forwarding org.example.Flap @@u %U @@",
+			`Icon=${path.join(root, "cover.png")}`,
+			"X-Flatpak=org.example.Flap",
+			"Categories=Game;",
+		].join("\n"),
+	);
+	// Hidden in the user dir, visible in the system dir: the user's copy owns the id.
+	entry(
+		user,
+		"hidden.desktop",
+		"Type=Application\nName=Hidden\nExec=hidden\nCategories=Game;\nNoDisplay=true",
+	);
+	entry(
+		system,
+		"hidden.desktop",
+		"Type=Application\nName=Hidden\nExec=hidden\nCategories=Game;",
+	);
+	entry(
+		system,
+		"editor.desktop",
+		"Type=Application\nName=Editor\nExec=editor\nCategories=Utility;TextEditor;",
+	);
+	entry(
+		user,
+		"Half-Life.desktop",
+		"Type=Application\nName=Half-Life\nExec=steam steam://rungameid/70\nCategories=Game;",
+	);
+	entry(
+		user,
+		"dup.desktop",
+		"Type=Application\nName=First\nExec=first\nCategories=Game;",
+	);
+	entry(
+		system,
+		"dup.desktop",
+		"Type=Application\nName=Second\nExec=second\nCategories=Game;",
+	);
+	entry(
+		system,
+		"gone.desktop",
+		`Type=Application\nName=Gone\nExec=gone\nTryExec=${path.join(root, "nope/gone")}\nCategories=Game;`,
+	);
+	entry(
+		system,
+		"sub/nested.desktop",
+		"Type=Application\nName=Nested\nExec=nested\nCategories=Game;",
+	);
+	entry(
+		system,
+		"net.lutris.Lutris.desktop",
+		"Type=Application\nName=Lutris\nExec=lutris %U\nCategories=Game;",
+	);
+});
+
+afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
+
+const scan = () => scanDirs([user, system]);
+
+describe("scan", () => {
+	test("lists games, first dir wins, launchers and their shortcuts are skipped", () => {
+		const ids = scan().map((g) => g.id);
+		expect(ids).toEqual([
+			"dup.desktop",
+			"quail.desktop",
+			"org.example.Flap.desktop",
+			"sub-nested.desktop",
+		]);
+		expect(scan().find((g) => g.id === "dup.desktop")?.name).toBe("First");
+	});
+
+	test("a game becomes a plugin-launched entry with its icon as art", () => {
+		const roots = [path.join(root, "home"), path.join(root, "usr")];
+		const quail = toEntry(scan().find((g) => g.id === "quail.desktop")!, roots);
+		expect(quail).toEqual({
+			external_id: "quail.desktop",
+			title: "Quail",
+			launch: { kind: "plugin", value: "quail.desktop" },
+			art: {
+				header: `file://${path.join(root, "home/icons/hicolor/128x128/apps/quail.png")}`,
+			},
+			platform: "PC",
+		});
+		const flap = toEntry(
+			scan().find((g) => g.id === "org.example.Flap.desktop")!,
+			roots,
+		);
+		expect(flap.art?.header).toBe(`file://${path.join(root, "cover.png")}`);
+	});
+
+	test("an icon is never SVG, and a relative icon path is refused", () => {
+		expect(iconFile(path.join(root, "cover.svg"), [])).toBeUndefined();
+		expect(iconFile("../cover.png", [root])).toBeUndefined();
+		expect(iconFile("quail.png", [path.join(root, "home")])).toBe(
+			path.join(root, "home/icons/hicolor/128x128/apps/quail.png"),
+		);
+	});
+});
+
+describe("launch", () => {
+	test("a native game runs its cleaned Exec from Path", () => {
+		expect(resolveLaunch([user, system], "quail.desktop")).toEqual({
+			command: 'quail --map --title 100% "a b"',
+			cwd: "/opt/quail",
+		});
+	});
+
+	test("a Flatpak game runs through flatpak run", () => {
+		expect(resolveLaunch([user, system], "org.example.Flap.desktop")).toEqual({
+			command: "flatpak run org.example.Flap",
+		});
+	});
+
+	test("an id that was never published answers null", () => {
+		expect(resolveLaunch([user, system], "nope.desktop")).toBeNull();
+		// Present on disk but filtered out: still not launchable.
+		expect(resolveLaunch([user, system], "Half-Life.desktop")).toBeNull();
+		expect(resolveLaunch([user, system], "hidden.desktop")).toBeNull();
+	});
+});
+
+describe("parsing", () => {
+	test("field codes go, %% folds, desktop escapes unescape", () => {
+		expect(cleanExec("game %f %F %u %U %d %D %n %N %i %c %k %v %m")).toBe(
+			"game",
+		);
+		expect(cleanExec("game 50%% --x")).toBe("game 50% --x");
+		const kv = parseDesktopEntry(
+			"[Desktop Entry]\nExec=a\\sb\\\\c\n[Other]\nExec=other\n",
+		);
+		expect(kv.get("Exec")).toBe("a b\\c");
+	});
+});
+
+describe("directories", () => {
+	test("follow XDG precedence, then the Flatpak exports", () => {
+		const saved = { ...process.env };
+		process.env.XDG_DATA_HOME = "/h";
+		process.env.XDG_DATA_DIRS = "/a:/b/:";
+		try {
+			expect(applicationDirs({ extraDirs: ["/x"] })).toEqual([
+				"/h/applications",
+				"/a/applications",
+				"/b/applications",
+				"/h/flatpak/exports/share/applications",
+				"/var/lib/flatpak/exports/share/applications",
+				"/x",
+			]);
+		} finally {
+			process.env = saved;
+		}
+	});
+});

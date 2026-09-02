@@ -1,0 +1,49 @@
+{
+	"name": "@punktfunk/plugin-desktop",
+	"version": "0.1.0",
+	"private": false,
+	"type": "module",
+	"description": "Punktfunk plugin: adds every Linux desktop entry and Flatpak that calls itself a game to the host's library, with its icon as art.",
+	"license": "MIT OR Apache-2.0",
+	"homepage": "https://git.unom.io/unom/punktfunk-plugin-desktop",
+	"repository": {
+		"type": "git",
+		"url": "https://git.unom.io/unom/punktfunk-plugin-desktop.git"
+	},
+	"keywords": [
+		"punktfunk",
+		"plugin",
+		"desktop-entry",
+		"flatpak",
+		"xdg",
+		"game-library",
+		"game-streaming"
+	],
+	"main": "./dist/index.js",
+	"module": "./dist/index.js",
+	"bin": {
+		"punktfunk-plugin-desktop": "./dist/cli.js"
+	},
+	"files": [
+		"dist"
+	],
+	"publishConfig": {
+		"registry": "https://git.unom.io/api/packages/unom/npm/"
+	},
+	"scripts": {
+		"typecheck": "tsc --noEmit",
+		"test": "bun test",
+		"build": "bun build src/index.ts src/cli.ts --target=bun --outdir dist --external effect --external '@punktfunk/*'",
+		"prepublishOnly": "bun run build",
+		"check": "bunx biome check ."
+	},
+	"dependencies": {
+		"@punktfunk/plugin-kit": "^0.4.5",
+		"effect": "4.0.0-beta.99"
+	},
+	"devDependencies": {
+		"@biomejs/biome": "^2.5.2",
+		"@types/bun": "^1.3.0",
+		"typescript": "^5.9.3"
+	}
+}
