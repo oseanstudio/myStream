@@ -102,7 +102,8 @@ impl<B: PlatformBackend> SeatService<B> {
         let seat = next.allocate(request, &self.pool).map_err(ApiError::from)?;
         self.backend.provision(&seat).map_err(ApiError::from)?;
         if let Err(error) = self.commit(&mut current, next) {
-            let _ = self.backend.stop(&seat);
+            // The account exists but no ledger row does, so delete could never reach it.
+            let _ = self.backend.remove(&seat);
             return Err(error);
         }
         Ok(CommandResult::Created { seat })
