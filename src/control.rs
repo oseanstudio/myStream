@@ -113,6 +113,11 @@ impl<B: PlatformBackend> ControlServer<B> {
             reap_workers(&mut workers);
             match self.listener.accept() {
                 Ok((stream, peer)) => {
+                    // Windows and BSD hand an accepted socket the listener's non-blocking
+                    // mode, which turns the handshake's read timeout into WouldBlock.
+                    if stream.set_nonblocking(false).is_err() {
+                        continue;
+                    }
                     let Some(permit) = acquire_connection(&self.active) else {
                         drop(stream);
                         continue;
@@ -688,6 +693,21 @@ mod tests {
         let signal = stop.clone();
         let serving = std::thread::spawn(move || server.serve_until(&signal));
         std::thread::sleep(Duration::from_millis(75));
+        stop.store(true, Ordering::Release);
+        serving.join().unwrap().unwrap();
+    }
+
+    #[test]
+    fn accept_loop_serves_a_request_before_it_stops() {
+        let temp = tempfile::tempdir().unwrap();
+        let server =
+            ControlServer::bind("127.0.0.1:0".parse().unwrap(), service(temp.path())).unwrap();
+        let client = ControlClient::open(temp.path()).unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let signal = stop.clone();
+        let serving = std::thread::spawn(move || server.serve_until(&signal));
+        let response = client.request(Command::List).unwrap();
+        assert!(matches!(response, Response::Success { .. }));
         stop.store(true, Ordering::Release);
         serving.join().unwrap().unwrap();
     }
