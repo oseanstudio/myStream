@@ -295,15 +295,14 @@ impl Supervisor {
             }
             drop(snapshot);
             let _ = wts::logoff_account_if_present(&runtime.account);
-            if runtime.status().finished {
-                if let Some(worker) = runtime
+            if runtime.status().finished
+                && let Some(worker) = runtime
                     .join
                     .lock()
                     .unwrap_or_else(|poison| poison.into_inner())
                     .take()
-                {
-                    let _ = worker.join();
-                }
+            {
+                let _ = worker.join();
             }
         }
         self.runtimes

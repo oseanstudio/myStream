@@ -34,6 +34,9 @@ const ACTIVE_READ_TIMEOUT: Duration = Duration::from_secs(2);
 
 type TlsStream = rustls::StreamOwned<rustls::ClientConnection, TcpStream>;
 type RdpFramed = ironrdp_blocking::Framed<TlsStream>;
+/// Connector after negotiation, the TLS-wrapped framed stream, the leaf public
+/// key CredSSP binds to, and the observed leaf pin.
+type Negotiated = (ClientConnector, RdpFramed, Vec<u8>, Option<[u8; 32]>);
 
 pub fn trust(root: &SecretRoot, replace: bool) -> WinResult<[u8; 32]> {
     let config = connector_config(String::new(), String::new(), None);
@@ -44,17 +47,18 @@ pub fn trust(root: &SecretRoot, replace: bool) -> WinResult<[u8; 32]> {
             "RDP TLS handshake did not expose a leaf certificate",
         )
     })?;
-    if let Some(existing) = load_pin_optional(root)? {
-        if existing != pin && !replace {
-            return Err(backend_error(
-                "rdp_pin_changed",
-                format!(
-                    "RDP leaf changed from {} to {}; rerun with --replace only after verification",
-                    hex::encode(existing),
-                    hex::encode(pin)
-                ),
-            ));
-        }
+    if let Some(existing) = load_pin_optional(root)?
+        && existing != pin
+        && !replace
+    {
+        return Err(backend_error(
+            "rdp_pin_changed",
+            format!(
+                "RDP leaf changed from {} to {}; rerun with --replace only after verification",
+                hex::encode(existing),
+                hex::encode(pin)
+            ),
+        ));
     }
     root.write_atomic(PIN_FILE, format!("{}\n", hex::encode(pin)).as_bytes())
         .map_err(|error| io_error("rdp_pin_store", "write RDP certificate pin", error))?;
@@ -185,7 +189,7 @@ fn connector_config(
 fn negotiate_tls(
     config: connector::Config,
     expected_pin: Option<[u8; 32]>,
-) -> WinResult<(ClientConnector, RdpFramed, Vec<u8>, Option<[u8; 32]>)> {
+) -> WinResult<Negotiated> {
     let stream = TcpStream::connect_timeout(&RDP_ADDRESS, CONNECT_TIMEOUT)
         .map_err(|error| io_error("rdp_connect", "connect to 127.0.0.2:3389", error))?;
     stream
