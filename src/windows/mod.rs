@@ -200,8 +200,8 @@ impl WindowsBackend {
             Err(error) => diagnostics.push(Diagnostic::error("termservice", error.to_string())),
         }
         diagnostics.push(Diagnostic::error(
-            "patch_ready_unavailable",
-            "patch-ready status is unavailable until the display patch module exposes it",
+            "session_provider",
+            "no session provider is built yet, so this host cannot mint a seat session",
         ));
         for seat in &ledger.seats {
             self.doctor_seat(seat, &mut diagnostics);
