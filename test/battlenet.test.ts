@@ -6,6 +6,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import {
 	gameFor,
+	normalizeInstallDir,
 	type ProductInstall,
 	parseProductDb,
 	readProductDb,
@@ -98,7 +99,7 @@ const records: ProductInstall[] = [
 	{
 		uid: "osi",
 		productCode: "osi",
-		installPath: path.join(tmp, "gone"),
+		installPath: "C:/Program Files (x86)/Diablo II Resurrected/",
 		installed: true,
 		playable: true,
 	},
@@ -137,27 +138,39 @@ describe("product.db decoding", () => {
 });
 
 describe("entries", () => {
-	test("installed games become tiles; the client, the uninstalled and the missing do not", () => {
+	test("installed games become tiles; the client and the uninstalled do not", () => {
 		const entries = records.flatMap((p) => toEntry(p) ?? []);
 		expect(entries.map((e) => e.external_id)).toEqual([
 			"hsb",
 			"fenris",
+			"osi",
 			"newgame",
 		]);
 		expect(entries[0]).toEqual({
 			external_id: "hsb",
 			title: "Hearthstone",
 			launch: { kind: "battlenet", value: "WTCG" },
-			detect: { install_dir: path.join(tmp, "Hearthstone") },
+			detect: {
+				install_dir: path.win32.normalize(path.join(tmp, "Hearthstone")),
+			},
 			platform: "PC",
 		});
 		// `installed` without `playable` (mid-update) still counts.
 		expect(entries[1]?.launch).toEqual({ kind: "battlenet", value: "Fen" });
+		// The Agent writes forward slashes; the host compares against process image paths.
+		expect(entries[2]?.detect).toEqual({
+			install_dir: "C:\\Program Files (x86)\\Diablo II Resurrected",
+		});
 		// Unknown product: folder name as the title, the db code as the launch code.
-		expect(entries[2]).toMatchObject({
+		expect(entries[3]).toMatchObject({
 			title: "Brand New Game",
 			launch: { kind: "battlenet", value: "newgame" },
 		});
+	});
+
+	test("a drive root keeps its separator; an empty path is no entry", () => {
+		expect(normalizeInstallDir("D:/")).toBe("D:\\");
+		expect(normalizeInstallDir("  ")).toBeUndefined();
 	});
 
 	test("a code the host would refuse drops the entry", () => {

@@ -254,12 +254,26 @@ export const gameFor = (p: {
 const LAUNCH_CODE = /^[A-Za-z0-9_]{1,32}$/;
 
 /**
- * The entry for one record, or `undefined` for anything not worth a tile: the client's own
- * records, a product that is neither installed nor playable, or one whose install dir is gone.
- * An unknown product is still emitted — its db code is the best available launch code — with
- * the install folder's name as its title.
+ * `install_path` as the Agent writes it (`C:/Program Files (x86)/Game`) into the shape the host
+ * compares process image paths against: backslashes, no trailing separator. A drive root keeps
+ * its separator — `C:` alone would be drive-relative. Empty in, `undefined` out.
  */
-export const toEntry = (p: ProductInstall): ProviderEntry | undefined => {
+export const normalizeInstallDir = (raw: string): string | undefined => {
+	const trimmed = raw.trim();
+	if (!trimmed) return undefined;
+	const p = path.win32.normalize(trimmed);
+	return p.length > 3 && p.endsWith("\\") ? p.slice(0, -1) : p;
+};
+
+/**
+ * The entry for one record, or `undefined` for anything not worth a tile: the client's own
+ * records, or a product that is neither installed nor playable. An unknown product is still
+ * emitted — its db code is the best available launch code — with the install folder's name as
+ * its title. Whether the install dir exists is the scan's check, so this stays pure.
+ */
+export const toEntry = (
+	p: ProductInstall,
+): (ProviderEntry & { detect: { install_dir: string } }) | undefined => {
 	const id = p.productCode || p.uid;
 	if (
 		!id ||
@@ -268,19 +282,18 @@ export const toEntry = (p: ProductInstall): ProviderEntry | undefined => {
 	) {
 		return undefined;
 	}
-	if (!(p.installed || p.playable) || !p.installPath || !isDir(p.installPath)) {
-		return undefined;
-	}
+	const dir = normalizeInstallDir(p.installPath);
+	if (!(p.installed || p.playable) || !dir) return undefined;
 	const game = gameFor(p);
 	const launch = game?.launch ?? id;
 	if (!LAUNCH_CODE.test(launch)) return undefined;
 	return {
 		external_id: id,
-		title: game?.title ?? path.basename(p.installPath),
+		title: game?.title ?? path.win32.basename(dir),
 		launch: { kind: "battlenet", value: launch },
 		// The host spawns the Battle.net client, which hands off: the install dir is how it tells
 		// when the game itself exits.
-		detect: { install_dir: p.installPath },
+		detect: { install_dir: dir },
 		platform: "PC",
 	};
 };
@@ -302,7 +315,8 @@ export const plugin = defineLibraryPlugin({
 			if (process.platform !== "win32") return out;
 			for (const p of readProductDb(productDbPath(cfg))) {
 				const entry = toEntry(p);
-				if (!entry) continue;
+				// A product whose folder is gone (moved drive, manual delete) gets no tile.
+				if (!entry || !isDir(entry.detect.install_dir)) continue;
 				if (!gameFor(p)) {
 					yield* Effect.logDebug(
 						`unknown Battle.net product ${entry.external_id}: launching with the db code as-is`,
