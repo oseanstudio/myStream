@@ -1,0 +1,184 @@
+// The Bottles library source: the programs you added to your Bottles prefixes, in the host's
+// library. `scan` reads each bottle's `bottle.yml`; `launch` answers the host's launch-time ask
+// with a `bottles-cli run` line, since the host has no launch kind of its own for Bottles.
+// Everything else — store claim, sync engine, `__config`, the CLI verbs — is the kit's.
+import * as os from "node:os";
+import * as path from "node:path";
+import type { PluginLaunchTarget } from "@punktfunk/plugin-kit";
+import {
+	confinedJoin,
+	defineLibraryPlugin,
+	isDir,
+	isFile,
+	listDir,
+	readTextCapped,
+} from "@punktfunk/plugin-kit/library";
+import type { ProviderEntry } from "@punktfunk/plugin-kit/wire";
+import { Effect, Schema } from "effect";
+import { parse as parseYaml } from "yaml";
+
+const BottlesConfig = Schema.Struct({
+	/** Where the bottle folders live, when not in one of the standard places. */
+	bottlesDir: Schema.optionalKey(
+		Schema.String.annotate({
+			title: "Bottles directory",
+			description:
+				"Absolute path to the directory holding your bottle folders. Leave empty to find it automatically.",
+		}),
+	),
+});
+
+/** The Flatpak build's data dir. A bottle under it is only reachable through the Flatpak's CLI. */
+const flatpakData = (): string =>
+	path.join(os.homedir(), ".var/app/com.usebottles.bottles/data");
+
+/** Bottle roots that exist: the override, `$XDG_DATA_HOME`, the classic path, Flatpak. */
+export const bottleRoots = (cfg: { bottlesDir?: string }): string[] => {
+	const home = os.homedir();
+	const xdg = process.env.XDG_DATA_HOME || path.join(home, ".local/share");
+	const roots = new Set([
+		...(cfg.bottlesDir ? [cfg.bottlesDir] : []),
+		path.join(xdg, "bottles/bottles"),
+		path.join(home, ".local/share/bottles/bottles"),
+		path.join(flatpakData(), "bottles/bottles"),
+	]);
+	return [...roots].filter(isDir);
+};
+
+/** One stored program: what `bottles-cli run -b <bottle> -p <name>` needs, plus detect hints. */
+export interface BottleProgram {
+	readonly bottleDir: string;
+	/** The program's uuid — its `External_Programs` key. */
+	readonly id: string;
+	/** `Name` from bottle.yml: what `-b` resolves. */
+	readonly bottle: string;
+	/** What `-p` matches. */
+	readonly name: string;
+	readonly exe?: string;
+	readonly installDir?: string;
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+	typeof v === "object" && v !== null && !Array.isArray(v);
+
+/**
+ * A program's exe as a host path. Bottles stores either the Unix path its file chooser returned
+ * or a Windows path inside the prefix; only `C:\` maps (Bottles' own `get_exe_parent_dir` does the
+ * same), confined to `drive_c` because the value comes from a user-editable file.
+ */
+const exePath = (bottleDir: string, p: unknown): string | undefined => {
+	if (typeof p !== "string") return undefined;
+	if (p.startsWith("/")) return p;
+	const win = /^[Cc]:\\(.+)$/.exec(p);
+	return win?.[1]
+		? confinedJoin(path.join(bottleDir, "drive_c"), win[1])
+		: undefined;
+};
+
+/** Programs stored in `<dir>/bottle.yml`. Empty for a missing, oversized or unparsable file. */
+export const parseBottle = (dir: string): BottleProgram[] => {
+	const text = readTextCapped(path.join(dir, "bottle.yml"));
+	if (text === undefined) return [];
+	let doc: unknown;
+	try {
+		doc = parseYaml(text);
+	} catch {
+		return [];
+	}
+	if (!isRecord(doc)) return [];
+	const bottle =
+		typeof doc.Name === "string" && doc.Name !== ""
+			? doc.Name
+			: path.basename(dir);
+	const programs = isRecord(doc.External_Programs) ? doc.External_Programs : {};
+	const out: BottleProgram[] = [];
+	for (const [id, p] of Object.entries(programs)) {
+		// `removed: true` is how Bottles hides a program without forgetting its settings.
+		if (!isRecord(p) || p.removed === true) continue;
+		if (typeof p.name !== "string" || p.name === "") continue;
+		const exe = exePath(dir, p.path);
+		const folder =
+			typeof p.folder === "string" && p.folder.startsWith("/")
+				? p.folder
+				: exe && path.dirname(exe);
+		out.push({
+			bottleDir: dir,
+			id,
+			bottle,
+			name: p.name,
+			...(exe && isFile(exe) ? { exe } : {}),
+			...(folder && isDir(folder) ? { installDir: folder } : {}),
+		});
+	}
+	return out;
+};
+
+/** Every stored program under a bottles root, bottles in name order. */
+export const scanRoot = (root: string): BottleProgram[] =>
+	listDir(root)
+		.sort()
+		.flatMap((name) => parseBottle(path.join(root, name)));
+
+export const toEntry = (p: BottleProgram): ProviderEntry => ({
+	external_id: `${path.basename(p.bottleDir)}/${p.id}`,
+	title: p.name,
+	launch: { kind: "plugin", value: `${p.bottleDir}/${p.id}` },
+	// `bottles-cli run` hands off to wine, so the install dir is what lets the host see the
+	// program exit.
+	...(p.installDir
+		? {
+				detect: { install_dir: p.installDir, ...(p.exe ? { exe: p.exe } : {}) },
+			}
+		: {}),
+	platform: "PC",
+});
+
+/** POSIX single-quoting: the host runs the line through a shell. */
+const sq = (s: string): string => `'${s.replace(/'/g, "'\\''")}'`;
+
+/**
+ * The line the host runs. `-p` is matched by bottles-cli against the stored program's `name`,
+ * `-b` against the bottle's `Name`, so both go through verbatim, quoted.
+ */
+export const launchCommand = (p: BottleProgram, flatpak: boolean): string =>
+	`${flatpak ? "flatpak run --command=bottles-cli com.usebottles.bottles" : "bottles-cli"} run -b ${sq(p.bottle)} -p ${sq(p.name)}`;
+
+/**
+ * Answer a launch key (`<bottleDir>/<id>`) against a fresh scan; `null` for anything not
+ * published, which the kit turns into the 404 that keeps a forged entry inert. A bottle under the
+ * Flatpak data dir is invisible to a native `bottles-cli` and vice versa, so the bottle's location
+ * picks the CLI; PATH only breaks the tie for a custom directory.
+ */
+export const resolveLaunch = (
+	roots: ReadonlyArray<string>,
+	key: string,
+): PluginLaunchTarget | null => {
+	const p = roots
+		.flatMap(scanRoot)
+		.find((p) => `${p.bottleDir}/${p.id}` === key);
+	if (!p) return null;
+	const flatpak =
+		p.bottleDir.startsWith(`${flatpakData()}/`) ||
+		Bun.which("bottles-cli") === null;
+	return { command: launchCommand(p, flatpak) };
+};
+
+const linux = process.platform === "linux";
+
+export const plugin = defineLibraryPlugin({
+	// One string: plugin id, provider id and store claim, matching the package and repo names.
+	name: "bottles",
+	configSchema: BottlesConfig,
+
+	detect: (cfg) => Effect.sync(() => linux && bottleRoots(cfg).length > 0),
+
+	scan: (cfg) =>
+		Effect.sync(() =>
+			linux ? bottleRoots(cfg).flatMap(scanRoot).map(toEntry) : [],
+		),
+
+	launch: (cfg, key) => Effect.sync(() => resolveLaunch(bottleRoots(cfg), key)),
+
+	// `bottle.yml` sits one level below each root; the kit's watcher is recursive on Linux.
+	watchDirs: bottleRoots,
+});
