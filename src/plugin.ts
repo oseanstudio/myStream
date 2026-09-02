@@ -1,0 +1,224 @@
+// The itch.io library source: the games the itch app installed, in the host's library.
+//
+// Everything below `scan` is itch-specific: find butler's database, join caves to their games and
+// install locations, and pick the executable butler's configurator found for this platform. The
+// store claim, sync engine, `__config` surface, console registration and CLI verbs come from
+// `defineLibraryPlugin`. The host never had a built-in itch scanner, so there is no parity baseline.
+import * as os from "node:os";
+import * as path from "node:path";
+import type { PluginLaunchTarget } from "@punktfunk/plugin-kit";
+import {
+	confinedJoin,
+	defineLibraryPlugin,
+	isFile,
+	listDir,
+	type ReadOnlyDb,
+	withReadOnlyDb,
+} from "@punktfunk/plugin-kit/library";
+import type { ProviderEntry } from "@punktfunk/plugin-kit/wire";
+import { Effect, Schema } from "effect";
+
+const ItchConfig = Schema.Struct({
+	/** Where `butler.db` lives, when it isn't in one of the standard places. */
+	databasePath: Schema.optionalKey(
+		Schema.String.annotate({
+			title: "itch database",
+			description:
+				"Absolute path to butler.db. Leave empty to find it automatically.",
+		}),
+	),
+});
+
+/** Which of butler's executable flavors the host can run directly. */
+export type Platform = "linux" | "windows";
+
+const hostPlatform = (): Platform =>
+	process.platform === "win32" ? "windows" : "linux";
+
+/**
+ * Candidate `butler.db` locations. On Linux: the itch app's config dir and its Flatpak. On Windows
+ * the runner is LocalService, whose own %AppData% holds nothing, so every profile under `C:\Users`
+ * is tried — the one the operator granted read access to is the one that answers.
+ */
+const databaseCandidates = (): string[] => {
+	if (process.platform === "win32") {
+		const users = "C:\\Users";
+		return listDir(users).map((name) =>
+			path.join(users, name, "AppData\\Roaming\\itch\\db\\butler.db"),
+		);
+	}
+	const out: string[] = [];
+	const xdg = process.env.XDG_CONFIG_HOME;
+	if (xdg) out.push(path.join(xdg, "itch/db/butler.db"));
+	const home = os.homedir();
+	if (home) {
+		out.push(path.join(home, ".config/itch/db/butler.db"));
+		out.push(path.join(home, ".var/app/io.itch.itch/config/itch/db/butler.db"));
+	}
+	return out;
+};
+
+const findDatabase = (cfg: { databasePath?: string }): string | undefined =>
+	[
+		...(cfg.databasePath ? [cfg.databasePath] : []),
+		...databaseCandidates(),
+	].find(isFile);
+
+/** One entry of a butler verdict's `candidates` — only the fields the pick reads. */
+interface Candidate {
+	path?: string;
+	flavor?: string;
+	arch?: string;
+}
+
+/**
+ * The candidate path butler's configurator found that this platform runs directly: the native
+ * flavor (amd64 first), else a shell or batch script. `html`, `jar` and `love` need the itch app's
+ * own runtime, so they yield nothing and the cave is skipped.
+ */
+export const pickCandidate = (
+	verdict: string | null | undefined,
+	platform: Platform,
+): string | undefined => {
+	let parsed: { candidates?: unknown } | null;
+	try {
+		parsed = JSON.parse(verdict ?? "");
+	} catch {
+		return undefined;
+	}
+	const all = Array.isArray(parsed?.candidates)
+		? (parsed.candidates as (Candidate | null)[])
+		: [];
+	const native = platform === "linux" ? "linux" : "windows";
+	const script = platform === "linux" ? "script" : "windows-script";
+	const pick =
+		all.find((c) => c?.flavor === native && c.arch === "amd64") ??
+		all.find((c) => c?.flavor === native) ??
+		all.find((c) => c?.flavor === script);
+	return pick?.path || undefined;
+};
+
+/** One joined cave row. Columns a butler version lacks arrive as NULL. */
+interface CaveRow {
+	id: string;
+	title: string | null;
+	classification: string | null;
+	cover_url: string | null;
+	still_cover_url: string | null;
+	verdict: string | null;
+	install_folder_name: string | null;
+	custom_install_folder: string | null;
+	location: string | null;
+}
+
+const columns = (h: ReadOnlyDb, table: string): Set<string> =>
+	new Set(
+		h.query<{ name: string }>(`PRAGMA table_info(${table})`).map((r) => r.name),
+	);
+
+/** Only `https://` art is published: a client fetches it directly, so nothing else is loadable. */
+const httpsArt = (v: string | null): string | undefined =>
+	v?.startsWith("https://") ? v : undefined;
+
+/**
+ * The launchable caves in one `butler.db`, for the given platform. Exported with the platform as
+ * a parameter so both branches run under test on any OS.
+ *
+ * A cave is skipped when its game is not classified `game`, when no candidate suits the platform,
+ * or when the executable is gone. The candidate path comes from the database and is confined to
+ * the install dir: an escape refuses the cave rather than publishing a launch outside it.
+ */
+export const scanDb = (db: string, platform: Platform): ProviderEntry[] =>
+	withReadOnlyDb(db, (h) => {
+		const caves = columns(h, "caves");
+		const games = columns(h, "games");
+		// A column this butler version lacks costs its field, never the whole source.
+		const opt = (have: Set<string>, alias: string, name: string) =>
+			have.has(name) ? `${alias}.${name} AS ${name}` : `NULL AS ${name}`;
+		const rows = h.query<CaveRow>(
+			"SELECT c.id AS id, c.verdict AS verdict, " +
+				"c.install_folder_name AS install_folder_name, " +
+				`${opt(caves, "c", "custom_install_folder")}, g.title AS title, ` +
+				`${opt(games, "g", "classification")}, ${opt(games, "g", "cover_url")}, ` +
+				`${opt(games, "g", "still_cover_url")}, l.path AS location ` +
+				"FROM caves c JOIN games g ON g.id = c.game_id " +
+				"LEFT JOIN install_locations l ON l.id = c.install_location_id " +
+				"ORDER BY g.title COLLATE NOCASE",
+		);
+		const out: ProviderEntry[] = [];
+		for (const row of rows) {
+			const title = row.title?.trim();
+			if (!row.id || !title) continue;
+			if ((row.classification ?? "game") !== "game") continue;
+			const dir =
+				row.custom_install_folder ||
+				(row.location && row.install_folder_name
+					? confinedJoin(row.location, row.install_folder_name)
+					: undefined);
+			if (!dir) continue;
+			const rel = pickCandidate(row.verdict, platform);
+			if (!rel) continue;
+			const exe = confinedJoin(dir, rel);
+			if (!exe || !isFile(exe)) continue;
+			const portrait = httpsArt(row.still_cover_url) ?? httpsArt(row.cover_url);
+			out.push({
+				external_id: String(row.id),
+				title,
+				// The host cannot name an itch game itself: it hands the cave id back at launch
+				// time and `launchTarget` answers with the command.
+				launch: { kind: "plugin", value: String(row.id) },
+				detect: { install_dir: dir, exe },
+				...(portrait ? { art: { portrait } } : {}),
+				platform: "PC",
+			});
+		}
+		return out;
+	}) ?? [];
+
+/**
+ * What the host runs for a cave id: the executable, quoted for the platform's shell, from its
+ * install dir. `null` for an id the scan does not publish — a forged entry gets a 404, never a
+ * command.
+ */
+export const launchTarget = (
+	db: string,
+	platform: Platform,
+	entry: string,
+): PluginLaunchTarget | null => {
+	const hit = scanDb(db, platform).find((e) => e.external_id === entry);
+	const exe = hit?.detect?.exe;
+	const cwd = hit?.detect?.install_dir;
+	if (!exe || !cwd) return null;
+	const command =
+		platform === "windows" ? `"${exe}"` : `'${exe.replace(/'/g, "'\\''")}'`;
+	return { command, cwd };
+};
+
+export const plugin = defineLibraryPlugin({
+	// One string: plugin id, provider id and store claim, matching the package and repo names.
+	name: "itch",
+	title: "itch.io",
+	configSchema: ItchConfig,
+
+	// On Windows a readable database is the whole test: the itch app's own files sit in the same
+	// unreadable profile, so nothing else can be checked.
+	detect: (cfg) => Effect.sync(() => findDatabase(cfg) !== undefined),
+
+	scan: (cfg) =>
+		Effect.sync(() => {
+			const db = findDatabase(cfg);
+			return db ? scanDb(db, hostPlatform()) : [];
+		}),
+
+	launch: (cfg, entry) =>
+		Effect.sync(() => {
+			const db = findDatabase(cfg);
+			return db ? launchTarget(db, hostPlatform(), entry) : null;
+		}),
+
+	// The itch app rewrites butler.db on every install and uninstall.
+	watchDirs: (cfg) => {
+		const db = findDatabase(cfg);
+		return db ? [path.dirname(db)] : [];
+	},
+});
