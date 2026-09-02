@@ -1,0 +1,48 @@
+{
+	"name": "@punktfunk/plugin-amazon",
+	"version": "0.1.0",
+	"private": false,
+	"type": "module",
+	"description": "Punktfunk plugin: adds your installed Amazon Games titles to the host's library, launched through the Amazon Games app.",
+	"license": "MIT OR Apache-2.0",
+	"homepage": "https://git.unom.io/unom/punktfunk-plugin-amazon",
+	"repository": {
+		"type": "git",
+		"url": "https://git.unom.io/unom/punktfunk-plugin-amazon.git"
+	},
+	"keywords": [
+		"punktfunk",
+		"plugin",
+		"amazon",
+		"amazon-games",
+		"game-library",
+		"game-streaming"
+	],
+	"main": "./dist/index.js",
+	"module": "./dist/index.js",
+	"bin": {
+		"punktfunk-plugin-amazon": "./dist/cli.js"
+	},
+	"files": [
+		"dist"
+	],
+	"publishConfig": {
+		"registry": "https://git.unom.io/api/packages/unom/npm/"
+	},
+	"scripts": {
+		"typecheck": "tsc --noEmit",
+		"test": "bun test",
+		"build": "bun build src/index.ts src/cli.ts --target=bun --outdir dist --external effect --external '@punktfunk/*'",
+		"prepublishOnly": "bun run build",
+		"check": "bunx biome check ."
+	},
+	"dependencies": {
+		"@punktfunk/plugin-kit": "^0.4.4",
+		"effect": "4.0.0-beta.99"
+	},
+	"devDependencies": {
+		"@biomejs/biome": "^2.5.2",
+		"@types/bun": "^1.3.0",
+		"typescript": "^5.9.3"
+	}
+}

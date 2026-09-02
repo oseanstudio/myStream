@@ -1,0 +1,172 @@
+// The Amazon Games library source: your installed Amazon Games titles, in the host's library.
+// Everything below `scan` is Amazon-specific; the store claim, sync engine, `__config` surface,
+// console registration and CLI verbs come from `defineLibraryPlugin`. Windows only — Heroic
+// covers Amazon on Linux.
+import * as path from "node:path";
+import {
+	confinedJoin,
+	defineLibraryPlugin,
+	isDir,
+	isFile,
+	listDir,
+	readJsonCapped,
+	withReadOnlyDb,
+} from "@punktfunk/plugin-kit/library";
+import type { ProviderEntry } from "@punktfunk/plugin-kit/wire";
+import { Effect, Schema } from "effect";
+
+const WINDOWS = process.platform === "win32";
+
+const AmazonConfig = Schema.Struct({
+	/**
+	 * Where `GameInstallInfo.sqlite` lives, when discovery cannot find it. Annotated because the
+	 * console's generic settings form derives its label and help text from exactly these.
+	 */
+	databasePath: Schema.optionalKey(
+		Schema.String.annotate({
+			title: "Amazon Games database",
+			description:
+				"Absolute path to GameInstallInfo.sqlite. Leave empty to find it automatically.",
+		}),
+	),
+});
+
+/** The install database, relative to a profile's `%LocalAppData%` — the path Playnite reads. */
+const DB_UNDER_LOCALAPPDATA = path.join(
+	"Amazon Games",
+	"Data",
+	"Games",
+	"Sql",
+	"GameInstallInfo.sqlite",
+);
+/** The app's default library root: present means Amazon Games is installed, db readable or not. */
+const LIBRARY_ROOT = "C:\\Amazon Games\\Library";
+const USERS_ROOT = "C:\\Users";
+/** Profile folders that never hold a real user's Amazon Games data. */
+const NOT_A_USER = new Set(["public", "default", "default user", "all users"]);
+
+/**
+ * What the operator runs once. The runner is `NT AUTHORITY\LocalService`, which cannot read a
+ * user profile; it has bypass-traverse, so only the `Sql` folder needs the grant.
+ */
+const GRANT_HINT =
+	"Amazon Games is installed but GameInstallInfo.sqlite is unreadable from the plugin runner " +
+	"(NT AUTHORITY\\LocalService). Grant it once, as the user who runs Amazon Games: " +
+	'icacls "%LocalAppData%\\Amazon Games\\Data\\Games\\Sql" /grant "NT AUTHORITY\\LocalService":(OI)(CI)R';
+
+/** The database path every profile under `usersRoot` would have, readable or not. */
+export const profileDatabases = (usersRoot: string): string[] =>
+	listDir(usersRoot)
+		.filter((name) => !NOT_A_USER.has(name.toLowerCase()))
+		.map((name) =>
+			path.join(usersRoot, name, "AppData", "Local", DB_UNDER_LOCALAPPDATA),
+		);
+
+/** Config path, then the runner's own profile, then every profile on the box. */
+const findDatabase = (cfg: { databasePath?: string }): string | undefined => {
+	const local = process.env.LOCALAPPDATA;
+	return [
+		...(cfg.databasePath ? [cfg.databasePath] : []),
+		...(local ? [path.join(local, DB_UNDER_LOCALAPPDATA)] : []),
+		...profileDatabases(USERS_ROOT),
+	].find(isFile);
+};
+
+/**
+ * The game's own exe from `<install>\fuel.json` — `Main.Command`, relative to the install dir,
+ * the shape Playnite and nile both read. Confined to the install dir: the file is user-writable,
+ * and an escaping path would name an arbitrary program as the process the host watches.
+ * `undefined` when absent, malformed or escaping.
+ */
+export const fuelExe = (install: string): string | undefined => {
+	const fuel = readJsonCapped<{ Main?: { Command?: unknown } }>(
+		path.join(install, "fuel.json"),
+	);
+	const command = fuel?.Main?.Command;
+	return typeof command === "string"
+		? confinedJoin(install, command)
+		: undefined;
+};
+
+interface Row {
+	Id: unknown;
+	ProductTitle: unknown;
+	InstallDirectory?: unknown;
+}
+
+/** The host interpolates the id into `amazon-games://play/<id>` and refuses anything else. */
+const VALID_ID = /^[A-Za-z0-9._-]{1,128}$/;
+
+/**
+ * Every installed title in a `GameInstallInfo.sqlite`, or `undefined` when the file cannot be
+ * opened — the LocalService-without-a-grant case, which the caller reports and a plain `[]`
+ * would hide. Columns are checked before they are selected, so a launcher upgrade that drops one
+ * costs that field, not the library: no `Installed` lists every row, no `InstallDirectory` lists
+ * titles without a detect hint.
+ */
+export const scanDatabase = (file: string): ProviderEntry[] | undefined =>
+	withReadOnlyDb(file, (db) => {
+		const have = new Set(
+			db.query<{ name: string }>("PRAGMA table_info(DbSet)").map((c) => c.name),
+		);
+		if (!have.has("Id") || !have.has("ProductTitle")) return [];
+		const dirCol = have.has("InstallDirectory");
+		const rows = db.query<Row>(
+			`SELECT Id, ProductTitle${dirCol ? ", InstallDirectory" : ""} FROM DbSet` +
+				(have.has("Installed") ? " WHERE Installed = 1" : "") +
+				" ORDER BY ProductTitle COLLATE NOCASE",
+		);
+		const out: ProviderEntry[] = [];
+		for (const row of rows) {
+			const id = typeof row.Id === "string" ? row.Id : "";
+			const title =
+				typeof row.ProductTitle === "string" ? row.ProductTitle.trim() : "";
+			if (!VALID_ID.test(id) || title === "") continue;
+			const dir =
+				typeof row.InstallDirectory === "string" ? row.InstallDirectory : "";
+			// A folder that is gone means the title was removed outside the app; its tile would
+			// only fail to start. Playnite skips these too.
+			if (dirCol && !isDir(dir)) continue;
+			const exe = dirCol ? fuelExe(dir) : undefined;
+			out.push({
+				external_id: id,
+				title,
+				launch: { kind: "amazon", value: id },
+				...(dirCol
+					? { detect: { install_dir: dir, ...(exe ? { exe } : {}) } }
+					: {}),
+				platform: "PC",
+			});
+		}
+		return out;
+	});
+
+export const plugin = defineLibraryPlugin({
+	// One string: plugin id, provider id and store claim, matching the package and repo names.
+	name: "amazon",
+	configSchema: AmazonConfig,
+
+	// The database is the real signal; the default library root keeps "present" true while the
+	// database exists but LocalService cannot read it yet, so `scan` gets to say why.
+	detect: (cfg) =>
+		Effect.sync(
+			() => WINDOWS && (findDatabase(cfg) !== undefined || isDir(LIBRARY_ROOT)),
+		),
+
+	scan: (cfg) =>
+		Effect.gen(function* () {
+			if (!WINDOWS) return [];
+			const db = findDatabase(cfg);
+			const entries = db ? scanDatabase(db) : undefined;
+			if (entries) return entries;
+			yield* Effect.logWarning(GRANT_HINT);
+			return [];
+		}),
+
+	// No art: the database carries none, and the store's CDN needs an entitlement token.
+	// Installing or removing a game rewrites the database, so its folder is the one to watch.
+	watchDirs: (cfg) => {
+		const db = findDatabase(cfg);
+		return db ? [path.dirname(db)] : [];
+	},
+});
