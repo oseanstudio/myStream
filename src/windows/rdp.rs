@@ -156,6 +156,8 @@ fn connector_config(
         keyboard_functional_keys_count: 12,
         ime_file_name: String::new(),
         dig_product_id: String::new(),
+        alternate_shell: String::new(),
+        work_dir: String::new(),
         desktop_size: connector::DesktopSize {
             width: 640,
             height: 480,
@@ -175,6 +177,8 @@ fn connector_config(
         hardware_id: None,
         license_cache: None,
         timezone_info: TimezoneInfo::default(),
+        compression_type: None,
+        multitransport_flags: None,
     }
 }
 
@@ -310,11 +314,15 @@ fn active_loop(result: ConnectionResult, mut framed: RdpFramed) -> WinResult<()>
                         "RDP server deactivated the managed session",
                     ));
                 }
+                // No sideband UDP transport and no use for the server's RTT
+                // figures: the keeper only has to hold the session open.
                 ActiveStageOutput::GraphicsUpdate(_)
                 | ActiveStageOutput::PointerDefault
                 | ActiveStageOutput::PointerHidden
                 | ActiveStageOutput::PointerPosition { .. }
-                | ActiveStageOutput::PointerBitmap(_) => {}
+                | ActiveStageOutput::PointerBitmap(_)
+                | ActiveStageOutput::MultitransportRequest(_)
+                | ActiveStageOutput::AutoDetect(_) => {}
             }
         }
     }

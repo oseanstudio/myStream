@@ -27,7 +27,7 @@ tracing = "0.1"
 zeroize = "1"
 
 [target.'cfg(windows)'.dependencies]
-ironrdp = { version = "=0.16.0", default-features = false, features = ["connector", "graphics", "session"] }
+ironrdp = { version = "=0.16.0", default-features = false, features = ["connector", "graphics", "pdu", "session"] }
 ironrdp-blocking = "=0.9.0"
 windows-service = "0.8"
 winreg = "0.56"
