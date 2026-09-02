@@ -33,9 +33,10 @@ Nothing to configure. If `product.db` lives somewhere else, set the path in
 
 ## Launching
 
-The host starts `Battle.net.exe --exec="launch <code>"`. The client must be signed in; if it is
-not, it opens its login window instead of the game. Once the game is running, the host recognizes
-it by its install folder, so quitting the game ends the streaming session.
+The host starts `Battle.net.exe --exec="launch <code>"`. The client must already be running and
+signed in: a cold client only opens itself (or its login window) on that first launch, so pick the
+tile again once it is up. Once the game is running, the host recognizes it by its install folder,
+so quitting the game ends the streaming session.
 
 ## Commands
 
