@@ -44,6 +44,23 @@ describe("locateExport", () => {
 		const loc = locateExport(resolveConfig({ playniteDir: dir }));
 		expect(loc.dir).toBe(dir);
 		expect(loc.file).toBeNull();
+		expect(loc.deniedDir).toBeNull();
+	});
+
+	test("a Playnite dir we cannot read is named, not reported as absent", () => {
+		// Under LocalService every profile candidate reads this way. "Not found" would send the
+		// operator looking for an install that is right there.
+		if (process.platform === "win32" || process.getuid?.() === 0) return;
+		const dir = path.join(root, "locked");
+		fs.mkdirSync(dir, { recursive: true });
+		fs.chmodSync(dir, 0o000);
+		try {
+			const loc = locateExport(resolveConfig({ playniteDir: dir }));
+			expect(loc.file).toBeNull();
+			expect(loc.deniedDir).toBe(dir);
+		} finally {
+			fs.chmodSync(dir, 0o700);
+		}
 	});
 
 	test("reads the ingest inbox first — the de-privileged runner's source", () => {

@@ -169,6 +169,34 @@ const ExportProblem = ({ status }: { status: EngineStatus }) => {
 	);
 };
 
+/**
+ * Playnite is installed but its data dir is closed to the plugin runner. The fix is the exporter,
+ * NOT a permission grant: the exporter writes to the host's ingest inbox, which this account can
+ * already read — that is the whole reason the ingest lane exists.
+ */
+const UnreadableDir = ({ status }: { status: EngineStatus }) => {
+	const dir = status.location.deniedDir;
+	if (dir === null) return null;
+	return (
+		<Card className="border-warn/40">
+			<div className="flex items-start gap-3">
+				<TriangleAlert className="mt-0.5 size-4 shrink-0 text-warn" />
+				<div className="space-y-1">
+					<p className="text-sm font-medium">
+						Playnite is installed, but this plugin can't read it
+					</p>
+					<p className="text-sm text-muted-foreground">
+						<span className="font-mono text-xs">{dir}</span> exists and the
+						plugin runner has no permission to read it. Install the Punktfunk
+						exporter extension in Playnite — it writes to the host's ingest
+						inbox, which needs no permission change.
+					</p>
+				</div>
+			</div>
+		</Card>
+	);
+};
+
 const Warnings = ({ status }: { status: EngineStatus }) => {
 	const warnings = status.lastReport?.warnings ?? [];
 	if (warnings.length === 0) return null;
@@ -286,6 +314,7 @@ const Dashboard = ({ status }: { status: EngineStatus }) => {
 				</div>
 			</Card>
 			<ExportProblem status={status} />
+			<UnreadableDir status={status} />
 			<Warnings status={status} />
 			<ActivityFeed />
 		</div>

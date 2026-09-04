@@ -104,6 +104,7 @@ const NO_LOCATION: Location = {
 	file: null,
 	mtime: null,
 	viaIngest: false,
+	deniedDir: null,
 };
 
 /** The art allow-list, pinned to the export document it was derived from. */

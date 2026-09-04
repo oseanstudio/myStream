@@ -22,6 +22,12 @@ export const Location = Schema.Struct({
 	mtime: Schema.NullOr(Schema.Number),
 	/** True when the file came from `<config_dir>/ingest/playnite` (the reliable lane). */
 	viaIngest: Schema.Boolean,
+	/**
+	 * A Playnite data dir that is THERE but unreadable by the plugin runner, or null. Distinct
+	 * from `dir: null`: Playnite is installed, and the fix is the exporter (which writes to the
+	 * ingest inbox this account can read), not a permission hunt.
+	 */
+	deniedDir: Schema.NullOr(Schema.String),
 });
 export type Location = typeof Location.Type;
 
