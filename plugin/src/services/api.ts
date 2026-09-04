@@ -42,7 +42,8 @@ const emulatorsPayload = (
 	Effect.gen(function* () {
 		const detected = yield* deps.sync.detect(force);
 		const at = (yield* deps.cache.get).detect?.at ?? null;
-		return { detected, detectedAt: at };
+		const blocked = yield* deps.sync.blocked;
+		return { detected, detectedAt: at, blocked };
 	});
 
 export const makeApi = (

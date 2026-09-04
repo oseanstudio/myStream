@@ -14,6 +14,7 @@ import {
 import type { ProviderEntry } from "@punktfunk/plugin-kit/wire";
 import {
 	type ArtSearchResult,
+	type BlockedPath,
 	type Config,
 	type DetectedEmulator,
 	type EngineStatus,
@@ -28,6 +29,7 @@ import {
 	warmArt,
 } from "../art/provider.js";
 import {
+	blockedPaths,
 	detectAll,
 	realDetectEnv,
 	resolveEmulators,
@@ -58,6 +60,11 @@ export interface RomSyncService {
 	readonly detect: (
 		force: boolean,
 	) => Effect.Effect<ReadonlyArray<DetectedEmulator>>;
+	/**
+	 * Candidate paths that exist but the runner may not read. Never cached: it is a permission
+	 * state the operator changes out from under us, and the walk is a few dozen stats.
+	 */
+	readonly blocked: Effect.Effect<ReadonlyArray<BlockedPath>>;
 	/** Candidate games for a term — the Library page's cover picker (`POST /api/art/search`). */
 	readonly searchArt: (term: string) => Effect.Effect<ArtSearchResult, string>;
 	/**
@@ -153,6 +160,17 @@ function make(): Effect.Effect<
 					.pipe(Effect.ignore);
 				return emulators as ReadonlyArray<DetectedEmulator>;
 			});
+
+		// Permission state, not detection state: re-walked on every ask so a grant the operator
+		// just made shows up without a forced re-detect.
+		const blocked = Effect.gen(function* () {
+			const config = yield* loadOrDefault;
+			const defs = resolveEmulators(config.emulators);
+			return blockedPaths(
+				detectEnv,
+				defs.values(),
+			) as ReadonlyArray<BlockedPath>;
+		});
 
 		/**
 		 * Warm the art AND metadata caches for everything the current scan will include
@@ -342,6 +360,7 @@ function make(): Effect.Effect<
 			engine,
 			preview: computeWith(false),
 			detect,
+			blocked,
 			searchArt,
 			resolveLaunch,
 			status,
