@@ -6,6 +6,7 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { dirAccess, fileAccess } from "@punktfunk/plugin-kit/library";
 // The DefaultLaunch/EmulatorDef/DetectedEmulator TYPES are contract-owned (shared with
 // the UI); this module owns the DATA and the detection logic (DetectEnv stays an
 // injectable IO seam local to the plugin).
@@ -536,15 +537,11 @@ export const realDetectEnv = (): DetectEnv => {
 			if (bun?.which) return bun.which(cmd);
 			return null;
 		},
+		// The errno classification lives in the kit so every scanner agrees on what "denied" means.
+		// A candidate is an emulator (a file) or a RetroArch cores dir, so both shapes are tried.
 		access(p) {
-			try {
-				fs.statSync(p);
-				return "ok";
-			} catch (e) {
-				const code = (e as NodeJS.ErrnoException).code;
-				// EACCES/EPERM means the path is THERE and closed to us — the operator can grant it.
-				return code === "EACCES" || code === "EPERM" ? "denied" : "missing";
-			}
+			const asFile = fileAccess(p);
+			return asFile === "missing" ? dirAccess(p) : asFile;
 		},
 		flatpakInstalled(appId) {
 			if (o === "windows") return false;
