@@ -158,15 +158,6 @@ pub(super) fn require_elevated_admin() -> WinResult<()> {
     }
 }
 
-#[cfg(test)]
-mod live_tests {
-    #[test]
-    #[ignore = "requires a live elevated Windows service host"]
-    fn process_identity_is_queryable() {
-        assert!(super::is_local_system().is_ok());
-    }
-}
-
 /// Whether something accepts a loopback connection on `port`.
 ///
 /// The supervisor's readiness wait and the doctor both ask this; a seat host
@@ -178,4 +169,13 @@ pub(super) fn port_open(port: u16) -> bool {
         std::time::Duration::from_millis(100),
     )
     .is_ok()
+}
+
+#[cfg(test)]
+mod live_tests {
+    #[test]
+    #[ignore = "requires a live elevated Windows service host"]
+    fn process_identity_is_queryable() {
+        assert!(super::is_local_system().is_ok());
+    }
 }
