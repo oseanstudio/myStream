@@ -6,7 +6,13 @@ import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { fuelExe, profileDatabases, scanDatabase } from "../src/plugin.js";
+import {
+	deniedDatabase,
+	fuelExe,
+	grantHint,
+	profileDatabases,
+	scanDatabase,
+} from "../src/plugin.js";
 
 const tmp = (prefix: string) => fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 
@@ -180,5 +186,40 @@ describe("user-profile discovery", () => {
 		expect(
 			profileDatabases(path.join(os.tmpdir(), "pf-amazon-no-such-root")),
 		).toEqual([]);
+	});
+});
+
+describe("why a scan found nothing", () => {
+	// "Grant this" and "Amazon Games is not installed" are different problems, and telling the
+	// operator the wrong one is what made the runner's permission trap so hard to spot.
+	test("an unreadable database is reported, an absent one is not", () => {
+		const dir = tmp("pf-amazon-denied-");
+		const db = path.join(dir, "GameInstallInfo.sqlite");
+		fs.writeFileSync(db, "x");
+
+		expect(deniedDatabase({ databasePath: db })).toBeUndefined();
+		expect(
+			deniedDatabase({ databasePath: path.join(dir, "absent.sqlite") }),
+		).toBeUndefined();
+
+		// Root ignores the mode bits, so it cannot observe a denial.
+		if (process.platform === "win32" || process.getuid?.() === 0) return;
+		fs.chmodSync(dir, 0o000);
+		try {
+			expect(deniedDatabase({ databasePath: db })).toBe(db);
+		} finally {
+			fs.chmodSync(dir, 0o700);
+		}
+	});
+
+	test("the hint names the database it actually found", () => {
+		const hint = grantHint(
+			"C:\\Users\\e\\AppData\\Local\\Amazon Games\\x.sqlite",
+		);
+		expect(hint).toContain(
+			"C:\\Users\\e\\AppData\\Local\\Amazon Games\\x.sqlite",
+		);
+		// The SID form, not a localised account name — this gets pasted verbatim.
+		if (process.platform === "win32") expect(hint).toContain("*S-1-5-19");
 	});
 });

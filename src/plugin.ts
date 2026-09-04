@@ -6,6 +6,8 @@ import * as path from "node:path";
 import {
 	confinedJoin,
 	defineLibraryPlugin,
+	fileAccess,
+	grantCommand,
 	isDir,
 	isFile,
 	listDir,
@@ -47,13 +49,19 @@ const USERS_ROOT = `${process.env.SystemDrive ?? "C:"}\\Users`;
 const NOT_A_USER = new Set(["public", "default", "default user", "all users"]);
 
 /**
- * What the operator runs once. The runner is `NT AUTHORITY\LocalService`, which cannot read a
- * user profile; it has bypass-traverse, so only the `Sql` folder needs the grant.
+ * What the operator runs once, naming the database we actually found. The runner is
+ * `NT AUTHORITY\LocalService`, which cannot read a user profile; it has bypass-traverse, so only
+ * the `Sql` folder needs the grant.
  */
-const GRANT_HINT =
-	"Amazon Games is installed but GameInstallInfo.sqlite is unreadable from the plugin runner " +
-	"(NT AUTHORITY\\LocalService). Grant it once, as the user who runs Amazon Games: " +
-	'icacls "%LocalAppData%\\Amazon Games\\Data\\Games\\Sql" /grant "NT AUTHORITY\\LocalService":(OI)(CI)R';
+export const grantHint = (db: string): string =>
+	`Amazon Games is installed but ${db} is unreadable from the plugin runner ` +
+	"(NT AUTHORITY\\LocalService). Grant it once, from an elevated prompt: " +
+	`${grantCommand(db) ?? "(no grant applies on this platform)"}`;
+
+/** Nothing to grant — the scan found no database at all, on any profile. */
+const NO_DATABASE =
+	"No Amazon Games database found. If Amazon Games is installed, point `databasePath` at its " +
+	"GameInstallInfo.sqlite.";
 
 /** The database path every profile under `usersRoot` would have, readable or not. */
 export const profileDatabases = (usersRoot: string): string[] =>
@@ -64,14 +72,27 @@ export const profileDatabases = (usersRoot: string): string[] =>
 		);
 
 /** Config path, then the runner's own profile, then every profile on the box. */
-const findDatabase = (cfg: { databasePath?: string }): string | undefined => {
+const databaseCandidates = (cfg: { databasePath?: string }): string[] => {
 	const local = process.env.LOCALAPPDATA;
 	return [
 		...(cfg.databasePath ? [cfg.databasePath] : []),
 		...(local ? [path.join(local, DB_UNDER_LOCALAPPDATA)] : []),
 		...profileDatabases(USERS_ROOT),
-	].find(isFile);
+	];
 };
+
+const findDatabase = (cfg: { databasePath?: string }): string | undefined =>
+	databaseCandidates(cfg).find(isFile);
+
+/**
+ * A database this process can see but not read — the case an operator can fix, as opposed to
+ * Amazon Games simply not being installed. Only consulted once a scan has already come up empty,
+ * so the extra stats cost nothing on the happy path.
+ */
+export const deniedDatabase = (cfg: {
+	databasePath?: string;
+}): string | undefined =>
+	databaseCandidates(cfg).find((p) => fileAccess(p) === "denied");
 
 /**
  * The game's own exe from `<install>\fuel.json` — `Main.Command`, relative to the install dir,
@@ -160,7 +181,9 @@ export const plugin = defineLibraryPlugin({
 			const db = findDatabase(cfg);
 			const entries = db ? scanDatabase(db) : undefined;
 			if (entries) return entries;
-			yield* Effect.logWarning(GRANT_HINT);
+			// Say which of the two it is: a grant the operator can make, or nothing installed.
+			const denied = deniedDatabase(cfg);
+			yield* Effect.logWarning(denied ? grantHint(denied) : NO_DATABASE);
 			return [];
 		}),
 
