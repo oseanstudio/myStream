@@ -36,9 +36,21 @@ export const PreviewResult = Schema.Struct({
 });
 export type PreviewResult = typeof PreviewResult.Type;
 
+/**
+ * A candidate path that is installed but unreadable by the plugin runner — on Windows the runner is
+ * `NT AUTHORITY\LocalService`, which holds no ACE inside a user profile. Surfaced instead of a
+ * silent "not detected", with the grant that opens it.
+ */
+export const BlockedPath = Schema.Struct({
+	path: Schema.String,
+	grant: Schema.NullOr(Schema.String),
+});
+export type BlockedPath = typeof BlockedPath.Type;
+
 export const EmulatorsPayload = Schema.Struct({
 	detected: Schema.Array(DetectedEmulator),
 	detectedAt: Schema.NullOr(Schema.Number),
+	blocked: Schema.Array(BlockedPath),
 });
 export type EmulatorsPayload = typeof EmulatorsPayload.Type;
 

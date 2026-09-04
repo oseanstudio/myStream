@@ -94,6 +94,24 @@ emulator? Add a `custom-*` template.
 Disc games are folded so a set is **one entry**: `.m3u` playlists absorb their discs, `.cue`/`.gdi`
 sheets hide their tracks, `.chd` stands alone.
 
+### Windows: emulators inside your user profile
+
+The plugin runner is `NT AUTHORITY\LocalService`, which holds no permission anywhere under
+`C:\Users\<you>`. An emulator installed there — anything under `%APPDATA%` or `%LOCALAPPDATA%`,
+which is where Ryujinx, Azahar, RPCS3, Cemu, Vita3K and Xenia typically land — is therefore
+invisible to detection, and looks exactly like one that is not installed.
+
+Detection probes every real profile, so the path is found; reading it needs one grant:
+
+```powershell
+icacls "C:\Users\<you>\AppData\Roaming\Ryujinx" /grant "*S-1-5-19:(OI)(CI)(RX)"
+```
+
+The Emulators page lists any path in this state under **Found, but not readable**, with the exact
+command to copy — you should not have to work out the SID. The grant covers that directory only;
+the rest of your profile stays closed, because Windows skips the permission check on the parent
+directories it passes through.
+
 ## The UI
 
 `servePluginUi` serves the SPA on a loopback ephemeral port behind a per-boot secret and registers it

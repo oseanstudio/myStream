@@ -25,7 +25,7 @@ import { Spinner } from "@unom/ui/spinner";
 import { toast } from "@unom/ui/toast";
 import { Cause, Exit } from "effect";
 import { AsyncResult } from "effect/unstable/reactivity";
-import { Plus, RefreshCw } from "lucide-react";
+import { Lock, Plus, RefreshCw } from "lucide-react";
 import { useMemo, useState } from "react";
 import { EmulatorEditor } from "@/components/emulator-editor";
 import { Gate } from "@/components/gate";
@@ -149,6 +149,56 @@ const AddEmulatorButton = () => {
 				/>
 			) : null}
 		</>
+	);
+};
+
+/**
+ * Emulators the runner can SEE but not read. On Windows the plugin runner is
+ * `NT AUTHORITY\LocalService`, which holds no ACE inside a user profile — so an emulator under
+ * `%APPDATA%` looks exactly like one that is not installed. Naming the grant is the whole point:
+ * without it the operator has nothing to act on.
+ */
+const BlockedList = ({ blocked }: { blocked: EmulatorsPayload["blocked"] }) => {
+	if (blocked.length === 0) return null;
+	return (
+		<Card>
+			<div className="mb-2 flex items-center gap-2">
+				<Lock className="size-4 text-muted-foreground" aria-hidden />
+				<h2 className="text-lg font-semibold tracking-tight">
+					Found, but not readable
+				</h2>
+			</div>
+			<p className="text-sm text-muted-foreground">
+				These are installed. The plugin runner has no permission to read them,
+				so they cannot be detected — run the command beside each to grant it.
+			</p>
+			<div className="mt-3 divide-y divide-border">
+				{blocked.map((b) => (
+					<div key={b.path} className="py-3">
+						<p className="truncate font-mono text-xs">{b.path}</p>
+						{b.grant ? (
+							<div className="mt-1 flex items-center gap-2">
+								<code className="min-w-0 flex-1 truncate rounded bg-muted px-2 py-1 font-mono text-xs">
+									{b.grant}
+								</code>
+								<Button
+									variant="outline"
+									size="sm"
+									onClick={() => {
+										navigator.clipboard
+											.writeText(b.grant ?? "")
+											.then(() => toast.success("Command copied"))
+											.catch(() => toast.error("Could not copy the command"));
+									}}
+								>
+									Copy
+								</Button>
+							</div>
+						) : null}
+					</div>
+				))}
+			</div>
+		</Card>
 	);
 };
 
@@ -325,6 +375,7 @@ const EmulatorsContent = ({
 	};
 	return (
 		<div className="space-y-6">
+			<BlockedList blocked={emulators.blocked} />
 			<DetectedList emulators={emulators} platforms={platforms} />
 			<SettingsGroup
 				title="Per-platform launch"

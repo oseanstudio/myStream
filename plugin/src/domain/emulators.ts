@@ -10,13 +10,14 @@ import * as path from "node:path";
 // the UI); this module owns the DATA and the detection logic (DetectEnv stays an
 // injectable IO seam local to the plugin).
 import type {
+	BlockedPath,
 	DefaultLaunch,
 	DetectedEmulator,
 	EmulatorDef,
 } from "@rom-manager/contract";
 import { type Os, quoteFor } from "./quote.js";
 
-export type { DefaultLaunch, DetectedEmulator, EmulatorDef };
+export type { BlockedPath, DefaultLaunch, DetectedEmulator, EmulatorDef };
 
 export const EMULATORS: EmulatorDef[] = [
 	{
@@ -152,7 +153,14 @@ export const EMULATORS: EmulatorDef[] = [
 		name: "Ryujinx (Switch)",
 		detect: {
 			linux: ["Ryujinx", "ryujinx", "flatpak:org.ryujinx.Ryujinx"],
-			windows: ["%APPDATA%\\Ryujinx\\Ryujinx.exe"],
+			// Ships as a portable archive, so there is no install path — only conventions. `%APPDATA%`
+			// is where its DATA lives and so where people extract it; the other two are the next most
+			// common. A copy anywhere else needs a `custom-*` entry.
+			windows: [
+				"%APPDATA%\\Ryujinx\\Ryujinx.exe",
+				"%USERPROFILE%\\Ryujinx\\Ryujinx.exe",
+				"C:\\Ryujinx\\Ryujinx.exe",
+			],
 		},
 		template: "{exe} {rom}",
 		supportsArchives: false,
@@ -258,19 +266,29 @@ export const resolveEmulators = (
 
 // ---------------------------------------------------------------- detection
 
+/**
+ * Why a candidate path is unusable. `denied` is not a missing install: the path is there and this
+ * process may not read it, which is a grant the operator can make (see {@link grantCommand}).
+ */
+export type Access = "ok" | "missing" | "denied";
+
 /** The I/O surface detection needs — injected so detection is unit-testable. */
 export interface DetectEnv {
 	os: Os;
 	/** Resolve a bare command on PATH to an absolute path, or `null`. */
 	which(cmd: string): string | null;
-	/** Does this absolute path exist? */
-	fileExists(p: string): boolean;
+	/** Is this absolute path present, absent, or present but unreadable? */
+	access(p: string): Access;
 	/** Is a Flatpak app installed? */
 	flatpakInstalled(appId: string): boolean;
 	/** List a directory's entries (`[]` if missing/unreadable). */
 	listDir(p: string): string[];
-	/** Expand `~` and env vars (`%VAR%` on Windows, `$VAR` on POSIX). */
-	expandPath(p: string): string;
+	/**
+	 * Every absolute path one candidate could mean, most likely first. Usually one — but a Windows
+	 * `%APPDATA%` expands once per real user profile, because the process doing the expanding is
+	 * the plugin runner and its own profile is never the operator's.
+	 */
+	candidates(p: string): string[];
 }
 
 const FLATPAK_ID_RE = /^[A-Za-z][A-Za-z0-9._-]+$/;
@@ -297,8 +315,8 @@ const scanCores = (
 	dirs: ReadonlyArray<string>,
 ): { coresDir?: string; cores: string[] } => {
 	const suffix = `_libretro${coreSuffix(env.os)}`;
-	for (const raw of dirs) {
-		const dir = env.expandPath(raw);
+	const expanded = dirs.flatMap((raw) => env.candidates(raw));
+	for (const dir of expanded) {
 		const names = env
 			.listDir(dir)
 			.filter((f) => f.endsWith(suffix))
@@ -307,7 +325,7 @@ const scanCores = (
 		if (names.length > 0) return { coresDir: dir, cores: names };
 	}
 	// No cores found, but report the first candidate dir so launch can still form a path.
-	const firstExisting = dirs.map((d) => env.expandPath(d)).find(env.fileExists);
+	const firstExisting = expanded.find((d) => env.access(d) === "ok");
 	return { coresDir: firstExisting, cores: [] };
 };
 
@@ -332,8 +350,8 @@ export const detectEmulator = (
 				break;
 			}
 		} else if (looksLikePath(entry)) {
-			const abs = env.expandPath(entry);
-			if (env.fileExists(abs)) {
+			const abs = env.candidates(entry).find((c) => env.access(c) === "ok");
+			if (abs) {
 				const t = exeTokenFor(env.os, abs);
 				if (t) {
 					exeToken = t;
@@ -394,16 +412,55 @@ export const detectAll = (
 	return out;
 };
 
+/**
+ * The command granting the plugin runner read on `p`'s directory. Windows only: the runner is
+ * `NT AUTHORITY\LocalService` (SID `S-1-5-19`), which holds no ACE anywhere inside a user profile.
+ * A grant on the emulator's own directory is enough — "bypass traverse checking" means the locked
+ * parents above it are never access-checked, so the profile itself stays shut.
+ */
+export const grantCommand = (o: Os, p: string): string | null =>
+	o === "windows"
+		? `icacls "${path.win32.dirname(p)}" /grant "*S-1-5-19:(OI)(CI)(RX)"`
+		: null;
+
+/**
+ * Candidate paths that EXIST but this process may not read — reported so the operator sees a grant
+ * to make instead of a silent "not installed". This is the whole Windows per-user story: an
+ * emulator under `%APPDATA%` is invisible to the runner until its directory is granted.
+ *
+ * Deliberately a second pass rather than a channel out of {@link detectEmulator}: a denied path is
+ * operator-facing diagnostics, not part of the detection result, and the walk is a few dozen stats.
+ */
+export const blockedPaths = (
+	env: DetectEnv,
+	defs: Iterable<EmulatorDef> = EMULATORS,
+): BlockedPath[] => {
+	const out: BlockedPath[] = [];
+	for (const def of defs) {
+		const entries =
+			env.os === "windows" ? def.detect.windows : def.detect.linux;
+		for (const entry of entries) {
+			if (entry.startsWith("flatpak:") || !looksLikePath(entry)) continue;
+			for (const c of env.candidates(entry)) {
+				if (env.access(c) !== "denied") continue;
+				if (out.some((b) => b.path === c)) continue;
+				out.push({ path: c, grant: grantCommand(env.os, c) });
+			}
+		}
+	}
+	return out;
+};
+
 // ---------------------------------------------------------------- default DetectEnv (Bun/node)
 
-const expandPathReal = (o: Os, p: string): string => {
+const expandPathReal = (o: Os, p: string, profile?: string): string => {
 	let out = p;
 	if (out.startsWith("~")) out = path.join(os.homedir(), out.slice(1));
 	if (o === "windows") {
-		out = out.replace(
-			/%([^%]+)%/g,
-			(_m, name: string) => process.env[name] ?? "",
-		);
+		out = out.replace(/%([^%]+)%/g, (_m, name: string) => {
+			const known = profile && USER_VARS[name.toUpperCase()];
+			return known ? known(profile) : (process.env[name] ?? "");
+		});
 	} else {
 		out = out.replace(
 			/\$(\w+)/g,
@@ -411,6 +468,43 @@ const expandPathReal = (o: Os, p: string): string => {
 		);
 	}
 	return out;
+};
+
+/** The Windows variables that name a place inside ONE user's profile, as offsets from its root. */
+const USER_VARS: Record<string, (profile: string) => string> = {
+	USERPROFILE: (p) => p,
+	APPDATA: (p) => `${p}\\AppData\\Roaming`,
+	LOCALAPPDATA: (p) => `${p}\\AppData\\Local`,
+};
+
+/** Every real user profile directory on this box (`Public`/`Default` are not people). */
+const windowsProfiles = (): string[] => {
+	const base = `${process.env.SystemDrive ?? "C:"}\\Users`;
+	try {
+		return fs
+			.readdirSync(base, { withFileTypes: true })
+			.filter(
+				(e) => e.isDirectory() && !/^(Public|Default|All Users)$/i.test(e.name),
+			)
+			.map((e) => `${base}\\${e.name}`);
+	} catch {
+		return [];
+	}
+};
+
+/**
+ * One raw candidate → every path it could mean. On Windows a user variable is expanded once per
+ * real profile FIRST, because this process is the plugin runner (`LocalService`) and its own
+ * `%APPDATA%` is `C:\Windows\ServiceProfiles\…`, which no operator ever installs into. The
+ * runner's own expansion stays last so a non-profile variable (`%ProgramFiles%`) still resolves.
+ */
+const candidatesReal = (o: Os, p: string): string[] => {
+	const own = expandPathReal(o, p);
+	if (o !== "windows" || !/%(USERPROFILE|APPDATA|LOCALAPPDATA)%/i.test(p)) {
+		return [own];
+	}
+	const perProfile = windowsProfiles().map((d) => expandPathReal(o, p, d));
+	return [...perProfile, own].filter((c, i, all) => all.indexOf(c) === i);
 };
 
 /** Run a command and return whether it exited 0 (used for `flatpak info`). Bun-first. */
@@ -442,11 +536,14 @@ export const realDetectEnv = (): DetectEnv => {
 			if (bun?.which) return bun.which(cmd);
 			return null;
 		},
-		fileExists(p) {
+		access(p) {
 			try {
-				return fs.existsSync(p);
-			} catch {
-				return false;
+				fs.statSync(p);
+				return "ok";
+			} catch (e) {
+				const code = (e as NodeJS.ErrnoException).code;
+				// EACCES/EPERM means the path is THERE and closed to us — the operator can grant it.
+				return code === "EACCES" || code === "EPERM" ? "denied" : "missing";
 			}
 		},
 		flatpakInstalled(appId) {
@@ -460,6 +557,6 @@ export const realDetectEnv = (): DetectEnv => {
 				return [];
 			}
 		},
-		expandPath: (p) => expandPathReal(o, p),
+		candidates: (p) => candidatesReal(o, p),
 	};
 };

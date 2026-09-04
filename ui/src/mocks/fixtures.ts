@@ -249,10 +249,26 @@ export const DETECTED_EMULATORS: ReadonlyArray<DetectedEmulator> = [
 
 const DETECTED_AT = Date.now() - 2 * 60 * 60 * 1000;
 
+/**
+ * Installed but unreadable — the Windows shape, where the plugin runner is `LocalService` and an
+ * emulator under a user profile is invisible to it until its directory is granted.
+ */
+const BLOCKED_PATHS = [
+	{
+		path: "C:\\Users\\e\\AppData\\Roaming\\Ryujinx\\Ryujinx.exe",
+		grant:
+			'icacls "C:\\Users\\e\\AppData\\Roaming\\Ryujinx" /grant "*S-1-5-19:(OI)(CI)(RX)"',
+	},
+];
+
 export const emulatorsFor = (scenario: Scenario): EmulatorsPayload =>
 	scenario === "firstRun"
-		? { detected: [], detectedAt: null }
-		: { detected: [...DETECTED_EMULATORS], detectedAt: DETECTED_AT };
+		? { detected: [], detectedAt: null, blocked: [] }
+		: {
+				detected: [...DETECTED_EMULATORS],
+				detectedAt: DETECTED_AT,
+				blocked: scenario === "errors" ? BLOCKED_PATHS : [],
+			};
 
 // ── Config ─────────────────────────────────────────────────────────────────────
 

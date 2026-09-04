@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+	blockedPaths,
 	type DetectEnv,
 	detectEmulator,
 	emulatorById,
@@ -10,19 +11,30 @@ const env = (o: {
 	os?: Os;
 	which?: Record<string, string>;
 	files?: string[];
+	/** Paths that are THERE but unreadable — the Windows per-user-profile case. */
+	denied?: string[];
 	flatpaks?: string[];
 	dirs?: Record<string, string[]>;
+	/** Extra profile roots, to exercise the per-profile fan-out. */
+	profiles?: string[];
 }): DetectEnv => ({
 	os: o.os ?? "linux",
 	which: (c) => o.which?.[c] ?? null,
-	fileExists: (p) => (o.files ?? []).includes(p),
+	access: (p) =>
+		(o.files ?? []).includes(p)
+			? "ok"
+			: (o.denied ?? []).includes(p)
+				? "denied"
+				: "missing",
 	flatpakInstalled: (id) => (o.flatpaks ?? []).includes(id),
 	listDir: (p) => o.dirs?.[p] ?? [],
-	expandPath: (p) =>
-		p
-			.replace(/^~/, "/home/u")
-			.replace(/%APPDATA%/, "C:\\Users\\u\\AppData\\Roaming")
-			.replace(/%LOCALAPPDATA%/, "C:\\Users\\u\\AppData\\Local"),
+	candidates: (p) =>
+		(o.profiles ?? ["C:\\Users\\u"]).map((root) =>
+			p
+				.replace(/^~/, "/home/u")
+				.replace(/%APPDATA%/, `${root}\\AppData\\Roaming`)
+				.replace(/%LOCALAPPDATA%/, `${root}\\AppData\\Local`),
+		),
 });
 
 const retroarch = emulatorById("retroarch")!;
@@ -84,5 +96,53 @@ describe("detectEmulator", () => {
 
 	test("returns null when not installed", () => {
 		expect(detectEmulator(dolphin, env({}))).toBeNull();
+	});
+});
+
+describe("per-user-profile detection", () => {
+	const ryujinx = emulatorById("ryujinx")!;
+
+	test("%APPDATA% is tried against every real profile, not just one", () => {
+		// The runner's own profile holds nothing; the operator's holds Ryujinx.
+		const d = detectEmulator(
+			ryujinx,
+			env({
+				os: "windows",
+				profiles: [
+					"C:\\Windows\\ServiceProfiles\\LocalService",
+					"C:\\Users\\e",
+				],
+				files: ["C:\\Users\\e\\AppData\\Roaming\\Ryujinx\\Ryujinx.exe"],
+			}),
+		);
+		expect(d?.via).toBe("file");
+		expect(d?.exePath).toBe(
+			"C:\\Users\\e\\AppData\\Roaming\\Ryujinx\\Ryujinx.exe",
+		);
+	});
+
+	test("a denied path is not a detection, and is reported with its grant", () => {
+		const denied = "C:\\Users\\e\\AppData\\Roaming\\Ryujinx\\Ryujinx.exe";
+		const e = env({
+			os: "windows",
+			profiles: ["C:\\Users\\e"],
+			denied: [denied],
+		});
+
+		expect(detectEmulator(ryujinx, e)).toBeNull();
+
+		const blocked = blockedPaths(e, [ryujinx]);
+		expect(blocked).toEqual([
+			{
+				path: denied,
+				grant:
+					'icacls "C:\\Users\\e\\AppData\\Roaming\\Ryujinx" /grant "*S-1-5-19:(OI)(CI)(RX)"',
+			},
+		]);
+	});
+
+	test("a merely absent path raises no grant advice", () => {
+		const e = env({ os: "windows", profiles: ["C:\\Users\\e"] });
+		expect(blockedPaths(e, [ryujinx])).toEqual([]);
 	});
 });

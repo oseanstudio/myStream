@@ -75,6 +75,13 @@ const FRESHLY_DETECTED: DetectedEmulator = {
 	cores: undefined,
 };
 
+/** A path the runner can see but not read — the Windows per-user-profile case. */
+const BLOCKED = {
+	path: "C:\\Users\\e\\AppData\\Roaming\\Ryujinx\\Ryujinx.exe",
+	grant:
+		'icacls "C:\\Users\\e\\AppData\\Roaming\\Ryujinx" /grant "*S-1-5-19:(OI)(CI)(RX)"',
+};
+
 const stubDeps = () => {
 	const engine = {
 		sync: () => Effect.succeed({ _tag: "Unchanged", report: EMPTY_REPORT }),
@@ -91,6 +98,7 @@ const stubDeps = () => {
 			report: EMPTY_REPORT,
 		} satisfies PreviewResult),
 		detect: () => Effect.succeed([FRESHLY_DETECTED]),
+		blocked: Effect.succeed([BLOCKED]),
 		// The host's `/__launch` ask is served by `serveUi`, not by this HttpApi — the stub only has
 		// to satisfy the service shape.
 		resolveLaunch: () => Effect.succeed(null),
@@ -160,6 +168,15 @@ describe("the emulator endpoints survive a round trip", () => {
 		expect(() =>
 			Schema.decodeUnknownSync(EmulatorsPayload)(body),
 		).not.toThrow();
+	});
+
+	test("an unreadable path reaches the UI with its grant intact", async () => {
+		// The backslashes and the quoted SID are the whole value of this field: a mangled
+		// command is worse than none, because the operator would paste it.
+		const body = (await call("POST", "/api/detect")) as {
+			blocked: Array<Record<string, unknown>>;
+		};
+		expect(body.blocked).toEqual([BLOCKED]);
 	});
 });
 
