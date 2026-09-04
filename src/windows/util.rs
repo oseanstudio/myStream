@@ -166,3 +166,16 @@ mod live_tests {
         assert!(super::is_local_system().is_ok());
     }
 }
+
+/// Whether something accepts a loopback connection on `port`.
+///
+/// The supervisor's readiness wait and the doctor both ask this; a seat host
+/// is ready once both of its assigned ports answer.
+pub(super) fn port_open(port: u16) -> bool {
+    use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream};
+    TcpStream::connect_timeout(
+        &SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port),
+        std::time::Duration::from_millis(100),
+    )
+    .is_ok()
+}

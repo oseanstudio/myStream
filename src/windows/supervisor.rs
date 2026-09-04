@@ -661,14 +661,6 @@ fn ensure_ports_free(seat: &Seat) -> WinResult<()> {
     Ok(())
 }
 
-fn port_open(port: u16) -> bool {
-    TcpStream::connect_timeout(
-        &SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port),
-        Duration::from_millis(100),
-    )
-    .is_ok()
-}
-
 fn sleep_stoppable(stop: &AtomicBool, duration: Duration) -> bool {
     let deadline = Instant::now() + duration;
     while Instant::now() < deadline {

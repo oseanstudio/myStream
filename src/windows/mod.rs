@@ -359,11 +359,3 @@ fn seat_diagnostic(level: DiagnosticLevel, code: &str, message: String, seat: &S
         seat_id: Some(seat.id.clone()),
     }
 }
-
-fn port_open(port: u16) -> bool {
-    TcpStream::connect_timeout(
-        &SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port),
-        Duration::from_millis(100),
-    )
-    .is_ok()
-}

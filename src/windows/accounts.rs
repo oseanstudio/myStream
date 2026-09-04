@@ -78,7 +78,7 @@ impl AccountManager {
                 let credential = self.credentials.load(&seat.id)?;
                 verify_password(&seat.account, &credential)?;
                 add_to_rdp_users(&seat.account)?;
-                ensure_safe_membership(&seat.account, true)?;
+                ensure_safe_membership(&seat.account)?;
                 ensure_no_remote_deny(&seat.account)?;
                 add_account_right(&seat.account, DENY_CONSOLE)?;
                 return Ok(());
@@ -118,7 +118,7 @@ impl AccountManager {
 
         verify_password(&seat.account, &credential)?;
         add_to_rdp_users(&seat.account)?;
-        ensure_safe_membership(&seat.account, true)?;
+        ensure_safe_membership(&seat.account)?;
         ensure_no_remote_deny(&seat.account)?;
         add_account_right(&seat.account, DENY_CONSOLE)
     }
@@ -128,7 +128,7 @@ impl AccountManager {
         require_marker(seat)?;
         let credential = self.credentials.load(&seat.id)?;
         verify_password(&seat.account, &credential)?;
-        ensure_safe_membership(&seat.account, true)?;
+        ensure_safe_membership(&seat.account)?;
         ensure_no_remote_deny(&seat.account)?;
         if !has_account_right(&seat.account, DENY_CONSOLE)? {
             return Err(backend_error(
@@ -348,7 +348,7 @@ fn add_to_rdp_users(account: &str) -> WinResult<()> {
     }
 }
 
-fn ensure_safe_membership(account: &str, require_rdp: bool) -> WinResult<()> {
+fn ensure_safe_membership(account: &str) -> WinResult<()> {
     let memberships = local_groups(account)?;
     let admins = localized_alias(ADMINISTRATORS_SID)?;
     if contains_name(&memberships, &admins) {
@@ -357,14 +357,12 @@ fn ensure_safe_membership(account: &str, require_rdp: bool) -> WinResult<()> {
             format!("managed account '{account}' belongs to Administrators"),
         ));
     }
-    if require_rdp {
-        let rdp = localized_alias(RDP_USERS_SID)?;
-        if !contains_name(&memberships, &rdp) {
-            return Err(backend_error(
-                "account_group",
-                format!("managed account '{account}' is not in Remote Desktop Users"),
-            ));
-        }
+    let rdp = localized_alias(RDP_USERS_SID)?;
+    if !contains_name(&memberships, &rdp) {
+        return Err(backend_error(
+            "account_group",
+            format!("managed account '{account}' is not in Remote Desktop Users"),
+        ));
     }
     Ok(())
 }
