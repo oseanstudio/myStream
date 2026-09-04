@@ -41,7 +41,8 @@ const DB_UNDER_LOCALAPPDATA = path.join(
 );
 /** The app's default library root: present means Amazon Games is installed, db readable or not. */
 const LIBRARY_ROOT = "C:\\Amazon Games\\Library";
-const USERS_ROOT = "C:\\Users";
+/** `%SystemDrive%`, not a literal `C:` — Windows is not always installed on C. */
+const USERS_ROOT = `${process.env.SystemDrive ?? "C:"}\\Users`;
 /** Profile folders that never hold a real user's Amazon Games data. */
 const NOT_A_USER = new Set(["public", "default", "default user", "all users"]);
 
