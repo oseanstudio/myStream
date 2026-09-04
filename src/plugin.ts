@@ -37,12 +37,13 @@ const hostPlatform = (): Platform =>
 
 /**
  * Candidate `butler.db` locations. On Linux: the itch app's config dir and its Flatpak. On Windows
- * the runner is LocalService, whose own %AppData% holds nothing, so every profile under `C:\Users`
- * is tried — the one the operator granted read access to is the one that answers.
+ * the runner is LocalService, whose own %AppData% holds nothing, so every profile under
+ * `%SystemDrive%\Users` is tried — the one the operator granted read access to answers. The drive
+ * comes from the environment because Windows is not always installed on C.
  */
 const databaseCandidates = (): string[] => {
 	if (process.platform === "win32") {
-		const users = "C:\\Users";
+		const users = `${process.env.SystemDrive ?? "C:"}\\Users`;
 		return listDir(users).map((name) =>
 			path.join(users, name, "AppData\\Roaming\\itch\\db\\butler.db"),
 		);
