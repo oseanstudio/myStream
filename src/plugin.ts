@@ -10,6 +10,8 @@ import type { PluginLaunchTarget } from "@punktfunk/plugin-kit";
 import {
 	confinedJoin,
 	defineLibraryPlugin,
+	fileAccess,
+	grantCommand,
 	isFile,
 	listDir,
 	type ReadOnlyDb,
@@ -59,11 +61,29 @@ const databaseCandidates = (): string[] => {
 	return out;
 };
 
+const allCandidates = (cfg: { databasePath?: string }): string[] => [
+	...(cfg.databasePath ? [cfg.databasePath] : []),
+	...databaseCandidates(),
+];
+
 const findDatabase = (cfg: { databasePath?: string }): string | undefined =>
-	[
-		...(cfg.databasePath ? [cfg.databasePath] : []),
-		...databaseCandidates(),
-	].find(isFile);
+	allCandidates(cfg).find(isFile);
+
+/**
+ * A `butler.db` this process can see but not read. That is an itch install the operator can hand
+ * us with one grant — not an absent one — and without the distinction both look like "not
+ * installed", which is exactly how this trap hides.
+ */
+export const deniedDatabase = (cfg: {
+	databasePath?: string;
+}): string | undefined =>
+	allCandidates(cfg).find((p) => fileAccess(p) === "denied");
+
+/** What the operator runs once, naming the database we actually found. */
+export const grantHint = (db: string): string =>
+	`itch is installed but ${db} is unreadable from the plugin runner ` +
+	"(NT AUTHORITY\\LocalService). Grant it once, from an elevated prompt: " +
+	`${grantCommand(db) ?? "(no grant applies on this platform)"}`;
 
 /** One entry of a butler verdict's `candidates` — only the fields the pick reads. */
 interface Candidate {
@@ -202,13 +222,21 @@ export const plugin = defineLibraryPlugin({
 	configSchema: ItchConfig,
 
 	// On Windows a readable database is the whole test: the itch app's own files sit in the same
-	// unreadable profile, so nothing else can be checked.
-	detect: (cfg) => Effect.sync(() => findDatabase(cfg) !== undefined),
+	// unreadable profile, so nothing else can be checked. A database we can SEE but not read still
+	// means itch is here — stay present so `scan` gets to say why, rather than reporting absent.
+	detect: (cfg) =>
+		Effect.sync(
+			() =>
+				findDatabase(cfg) !== undefined || deniedDatabase(cfg) !== undefined,
+		),
 
 	scan: (cfg) =>
-		Effect.sync(() => {
+		Effect.gen(function* () {
 			const db = findDatabase(cfg);
-			return db ? scanDb(db, hostPlatform()) : [];
+			if (db) return scanDb(db, hostPlatform());
+			const denied = deniedDatabase(cfg);
+			if (denied) yield* Effect.logWarning(grantHint(denied));
+			return [];
 		}),
 
 	launch: (cfg, entry) =>
