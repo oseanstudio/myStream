@@ -166,6 +166,7 @@ const CONNECTED_LOCATION: EngineStatus["location"] = {
 	file: `${INGEST_DIR}\\punktfunk-library.json`,
 	mtime: Date.parse(GENERATED_AT),
 	viaIngest: true,
+	deniedDir: null,
 };
 
 const NO_EXPORT_LOCATION: EngineStatus["location"] = {
@@ -174,6 +175,17 @@ const NO_EXPORT_LOCATION: EngineStatus["location"] = {
 	file: null,
 	mtime: null,
 	viaIngest: false,
+	deniedDir: null,
+};
+
+/** Playnite is installed, but this account cannot read its data dir — the LocalService case. */
+const DENIED_LOCATION: EngineStatus["location"] = {
+	dir: null,
+	candidates: [INGEST_DIR, APPDATA_DIR],
+	file: null,
+	mtime: null,
+	viaIngest: false,
+	deniedDir: APPDATA_DIR,
 };
 
 export const statusFor = (scenario: Scenario): EngineStatus => {
@@ -207,8 +219,10 @@ export const statusFor = (scenario: Scenario): EngineStatus => {
 		case "syncing":
 			return { ...base, syncing: true };
 		case "errors":
+			// Carries the unreadable-dir banner too, so its layout is reviewable in Storybook.
 			return {
 				...base,
+				location: DENIED_LOCATION,
 				exportError:
 					'C:\\ProgramData\\punktfunk\\ingest\\playnite\\punktfunk-library.json is not a usable Punktfunk library export: SchemaError(Expected a punktfunk-library.json schema this plugin understands (≤ 1), got 2 at ["schema"])',
 				lastSync: {

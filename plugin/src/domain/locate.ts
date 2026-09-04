@@ -82,6 +82,21 @@ const findExportUnder = (
 	return best;
 };
 
+/**
+ * Does this directory exist while refusing to be listed? Not the kit's `dirAccess`, which stats:
+ * a stat of the directory itself succeeds under a mode that still blocks reading its contents, and
+ * listing is what `findExportUnder` actually needs.
+ */
+const listDenied = (dir: string): boolean => {
+	try {
+		fs.readdirSync(dir);
+		return false;
+	} catch (e) {
+		const code = (e as NodeJS.ErrnoException).code;
+		return code === "EACCES" || code === "EPERM";
+	}
+};
+
 /** Resolve where the export lives. The ingest inbox always wins; then a Playnite data dir
  *  that actually holds an export; else the first candidate that at least exists, so the UI
  *  can distinguish "Playnite found, exporter not installed" from "Playnite not found". */
@@ -102,6 +117,7 @@ export const locateExport = (config: Config): Location => {
 			file: inboxFile,
 			mtime: st.mtimeMs,
 			viaIngest: true,
+			deniedDir: null,
 		};
 	} catch {
 		// no ingest drop yet — fall back to scanning Playnite's own data dirs
@@ -116,15 +132,20 @@ export const locateExport = (config: Config): Location => {
 				file: hit.file,
 				mtime: hit.mtime,
 				viaIngest: false,
+				deniedDir: null,
 			};
 		}
 	}
+	// Nothing readable. A candidate we can SEE but not read means Playnite IS installed and this
+	// account simply cannot reach it — report that rather than "not found", because the answer is
+	// the exporter (it writes to the ingest inbox above), not a permission hunt in the profile.
 	return {
 		dir: playniteDirs.find(exists) ?? null,
 		candidates,
 		file: null,
 		mtime: null,
 		viaIngest: false,
+		deniedDir: playniteDirs.find(listDenied) ?? null,
 	};
 };
 
