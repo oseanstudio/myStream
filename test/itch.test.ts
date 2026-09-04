@@ -5,7 +5,13 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { launchTarget, pickCandidate, scanDb } from "../src/plugin.js";
+import {
+	deniedDatabase,
+	grantHint,
+	launchTarget,
+	pickCandidate,
+	scanDb,
+} from "../src/plugin.js";
 
 // A throwaway butler.db beside a real install location: the scan requires each executable to
 // EXIST, so a fixture of pure rows would report nothing and pass vacuously.
@@ -220,5 +226,37 @@ describe("launchTarget", () => {
 		expect(launchTarget(db, "linux", "c-nope")).toBeNull();
 		// Published on Windows only: the Linux scan never named it, so Linux must not run it.
 		expect(launchTarget(db, "linux", "c-win")).toBeNull();
+	});
+});
+
+describe("an unreadable database", () => {
+	// itch used to report this as "not installed": scan returned [] and detect said absent, so the
+	// operator saw silence where a one-line grant was all that was missing.
+	test("is told apart from an absent one, and names its grant", () => {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pf-itch-denied-"));
+		const db = path.join(dir, "butler.db");
+		fs.writeFileSync(db, "x");
+
+		expect(deniedDatabase({ databasePath: db })).toBeUndefined();
+		expect(
+			deniedDatabase({ databasePath: path.join(dir, "absent.db") }),
+		).toBeUndefined();
+
+		// Root ignores the mode bits, so it cannot observe a denial.
+		if (process.platform === "win32" || process.getuid?.() === 0) return;
+		fs.chmodSync(dir, 0o000);
+		try {
+			expect(deniedDatabase({ databasePath: db })).toBe(db);
+		} finally {
+			fs.chmodSync(dir, 0o700);
+		}
+	});
+
+	test("the hint names the database it found", () => {
+		const hint = grantHint(
+			"C:\\Users\\e\\AppData\\Roaming\\itch\\db\\butler.db",
+		);
+		expect(hint).toContain("butler.db");
+		if (process.platform === "win32") expect(hint).toContain("*S-1-5-19");
 	});
 });
