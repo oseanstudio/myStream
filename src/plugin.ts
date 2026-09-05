@@ -21,6 +21,8 @@
 import * as path from "node:path";
 import {
 	defineLibraryPlugin,
+	fileAccess,
+	grantCommand,
 	isFile,
 	listDir,
 	MAX_MANIFEST_BYTES,
@@ -167,6 +169,66 @@ const roots = (cfg: { roots?: readonly string[] }): string[] => [
 	...(cfg.roots ?? []),
 ];
 
+/**
+ * Every GDK title under `all`, plus the config files we could SEE but not read. Split out of the
+ * plugin body so the walk is testable against a temp tree — the kit wraps `scan`, so calling it
+ * directly is not possible.
+ */
+export const scanRoots = (
+	all: readonly string[],
+): { entries: ProviderEntry[]; blocked: string[] } => {
+	const entries: ProviderEntry[] = [];
+	const seen = new Set<string>();
+	const blocked: string[] = [];
+	for (const root of all) {
+		for (const folder of listDir(root)) {
+			// The presence of Content\MicrosoftGame.config is the GAME marker — that is what
+			// separates a GDK title from an ordinary UWP app.
+			const cfgPath = path.join(
+				root,
+				folder,
+				"Content",
+				"MicrosoftGame.config",
+			);
+			// A folder with no config is simply not a game and stays silent; one we may not read
+			// IS a game we are dropping, so it is collected and reported.
+			const access = fileAccess(cfgPath);
+			if (access === "denied") {
+				blocked.push(cfgPath);
+				continue;
+			}
+			if (access !== "ok") continue;
+			// Capped like every other untrusted on-disk manifest: a planted multi-GB config must
+			// not OOM us during enumeration (security-review 2026-07-17). A real one is a few KB.
+			const text = readTextCapped(cfgPath, MAX_MANIFEST_BYTES);
+			if (!text) continue;
+
+			const g = parseGameConfig(text, folder);
+			if (!g) continue;
+
+			// The host keyed entries by StoreId when present, else the PFN. The PFN is exactly what
+			// this plugin cannot resolve — so the Identity stands in for it. Both are stable per
+			// package, so ids stay stable across syncs.
+			const externalId = g.storeId || g.identity;
+			if (seen.has(externalId)) continue;
+			seen.add(externalId);
+
+			entries.push({
+				external_id: externalId,
+				title: g.title,
+				// `<Identity>!<AppId>` — the host resolves the publisher hash and builds the AUMID
+				// at launch (it can read AppRepository; this process cannot).
+				launch: { kind: "xbox", value: `${g.identity}!${g.appId}` },
+				// The install dir is the only detect signal available: the Xbox app activates the
+				// package and exits, so the host never owns the game's process.
+				detect: { install_dir: path.join(root, folder) },
+				platform: "PC",
+			});
+		}
+	}
+	return { entries, blocked };
+};
+
 export const plugin = defineLibraryPlugin({
 	// One string: plugin id, provider id, store claim, and the id of the built-in scanner this
 	// replaces — matching the package and repo names too.
@@ -183,50 +245,20 @@ export const plugin = defineLibraryPlugin({
 		),
 
 	scan: (cfg) =>
-		Effect.sync(() => {
-			const out: ProviderEntry[] = [];
-			const seen = new Set<string>();
-			for (const root of roots(cfg)) {
-				for (const folder of listDir(root)) {
-					// The presence of Content\MicrosoftGame.config is the GAME marker — that is what
-					// separates a GDK title from an ordinary UWP app.
-					const cfgPath = path.join(
-						root,
-						folder,
-						"Content",
-						"MicrosoftGame.config",
-					);
-					// Capped like every other untrusted on-disk manifest: a planted multi-GB config
-					// must not OOM us during enumeration (security-review 2026-07-17). A real one is
-					// a few KB.
-					const text = readTextCapped(cfgPath, MAX_MANIFEST_BYTES);
-					if (!text) continue;
-
-					const g = parseGameConfig(text, folder);
-					if (!g) continue;
-
-					// The host keyed entries by StoreId when present, else the PFN. The PFN is
-					// exactly what this plugin cannot resolve — so the Identity stands in for it.
-					// Both are stable per package, so ids stay stable across syncs; a StoreId-keyed
-					// entry is byte-identical to the built-in scanner's.
-					const externalId = g.storeId || g.identity;
-					if (seen.has(externalId)) continue;
-					seen.add(externalId);
-
-					out.push({
-						external_id: externalId,
-						title: g.title,
-						// `<Identity>!<AppId>` — the host resolves the publisher hash and builds the
-						// AUMID at launch (it can read AppRepository; this process cannot).
-						launch: { kind: "xbox", value: `${g.identity}!${g.appId}` },
-						// The install dir is the only detect signal available: the Xbox app activates
-						// the package and exits, so the host never owns the game's process.
-						detect: { install_dir: path.join(root, folder) },
-						platform: "PC",
-					});
-				}
+		Effect.gen(function* () {
+			const { entries, blocked } = scanRoots(roots(cfg));
+			// Games we can see and cannot read. Silence here reads as "no Xbox games installed",
+			// which is the one failure this account's de-privileging makes easy to hit.
+			const first = blocked[0];
+			if (first !== undefined) {
+				const grant = grantCommand(first);
+				yield* Effect.logWarning(
+					`${blocked.length} Xbox title(s) skipped: the plugin runner cannot read their ` +
+						`MicrosoftGame.config. First: ${first}` +
+						`${grant ? ` — grant it with: ${grant}` : ""}`,
+				);
 			}
-			return out;
+			return entries;
 		}),
 
 	launchers: launcherEntries,
