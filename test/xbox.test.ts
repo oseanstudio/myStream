@@ -2,7 +2,10 @@
 // serving __config, the CLI verbs) is the kit's and is tested there; the real end-to-end proof is
 // `punktfunk-plugin-xbox parity --compare`, run on a Windows box with GDK titles installed.
 import { describe, expect, test } from "bun:test";
-import { launcherEntries, parseGameConfig } from "../src/plugin.js";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { launcherEntries, parseGameConfig, scanRoots } from "../src/plugin.js";
 
 const config = (opts: {
 	identity?: string;
@@ -99,5 +102,53 @@ describe("the launcher tile", () => {
 	test("is not published — the host has no verified way to open the Xbox app", () => {
 		expect(launcherEntries({})).toEqual([]);
 		expect(launcherEntries({ launcher: true })).toEqual([]);
+	});
+});
+
+describe("walking a root", () => {
+	/** A `<root>\<name>\Content\MicrosoftGame.config` tree, as the Xbox app lays one out. */
+	const game = (root: string, name: string): string => {
+		const content = path.join(root, name, "Content");
+		fs.mkdirSync(content, { recursive: true });
+		fs.writeFileSync(
+			path.join(content, "MicrosoftGame.config"),
+			`<?xml version="1.0"?><Game><Identity Name="Pub.${name}" />` +
+				'<ExecutableList><Executable Id="Game" /></ExecutableList>' +
+				`<ShellVisuals DefaultDisplayName="${name}" /><StoreId>ST${name}</StoreId></Game>`,
+		);
+		return content;
+	};
+
+	test("finds the titles and skips folders that are not games", () => {
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), "pf-xbox-"));
+		game(root, "Alpha");
+		fs.mkdirSync(path.join(root, "NotAGame"), { recursive: true });
+
+		const { entries, blocked } = scanRoots([root]);
+		expect(entries.map((e) => e.title)).toEqual(["Alpha"]);
+		expect(entries[0]?.launch).toEqual({
+			kind: "xbox",
+			value: "Pub.Alpha!Game",
+		});
+		// A folder without a config is not a game — silence is right there.
+		expect(blocked).toEqual([]);
+	});
+
+	test("a config it cannot read is collected, not silently dropped", () => {
+		// The whole point: an unreadable title used to vanish into "no Xbox games installed".
+		if (process.platform === "win32" || process.getuid?.() === 0) return;
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), "pf-xbox-"));
+		game(root, "Readable");
+		const locked = game(root, "Locked");
+		fs.chmodSync(locked, 0o000);
+		try {
+			const { entries, blocked } = scanRoots([root]);
+			expect(entries.map((e) => e.title)).toEqual(["Readable"]);
+			expect(blocked).toEqual([
+				path.join(root, "Locked", "Content", "MicrosoftGame.config"),
+			]);
+		} finally {
+			fs.chmodSync(locked, 0o700);
+		}
 	});
 });
