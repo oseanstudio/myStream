@@ -174,7 +174,11 @@ fn connector_config(
         enable_server_pointer: false,
         request_data: None,
         autologon: false,
-        enable_audio_playback: false,
+        // A remote session has NO audio endpoint of its own: with playback redirection off,
+        // MMDevice enumerates zero renders inside it, so a seat host has nothing to
+        // loopback-capture and desktop audio can never open. Negotiating it gives the session its
+        // own render endpoint, which is also what keeps one seat's audio out of another's.
+        enable_audio_playback: true,
         pointer_software_rendering: false,
         performance_flags: PerformanceFlags::default(),
         desktop_scale_factor: 100,
