@@ -71,6 +71,13 @@ pub(super) fn active_for_account(account: &str) -> WinResult<Option<Session>> {
     one_account_session(account, true)
 }
 
+/// The account's session whatever its state. A logoff removes it; a dropped connection leaves it
+/// `Disconnected`, which is the difference between a seat that is gone and one that can be
+/// reattached.
+pub(super) fn any_for_account(account: &str) -> WinResult<Option<Session>> {
+    one_account_session(account, false)
+}
+
 pub(super) fn logoff_account_if_present(account: &str) -> WinResult<()> {
     if let Some(session) = one_account_session(account, false)? {
         logoff(session.id)?;

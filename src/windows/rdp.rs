@@ -101,17 +101,50 @@ pub(super) fn load_pin_optional(root: &SecretRoot) -> WinResult<Option<[u8; 32]>
     Ok(Some(pin))
 }
 
+/// Reattach attempts before the keeper gives the seat back to the supervisor. Ten at the delay
+/// below covers a graphics-subsystem reset without letting a seat that cannot hold a session spin.
+const REATTACH_ATTEMPTS: u32 = 10;
+/// Long enough for the server's graphics subsystem to finish resetting before the next connect.
+const REATTACH_DELAY: Duration = Duration::from_secs(3);
+
+/// Hold the seat's session open, reattaching whenever the connection drops but the session does
+/// not. A neighbouring seat logging off knocks this connection over — the server reports its
+/// graphics subsystem in an error state — and the session survives as `Disconnected`, so exiting
+/// there would strand a seat that only needed reconnecting.
+///
+/// The session's existence is the test, not the disconnect reason: a logoff removes it, anything
+/// recoverable leaves it. That needs no match on the server's English description.
 pub fn run_keeper_from_stdin() -> WinResult<()> {
     let mut input = std::io::stdin().lock();
     let mut bootstrap = RdpBootstrap::read_from(&mut input)
         .map_err(|error| io_error("keeper_bootstrap", "read RDP keeper bootstrap", error))?;
     let domain = Some(computer_name()?);
-    let config = connector_config(
-        bootstrap.account.clone(),
-        bootstrap.password.to_string(),
-        domain,
-    );
+    let account = bootstrap.account.clone();
+    let mut outcome = keep_session(&bootstrap, domain.clone(), &account);
+    for attempt in 1..=REATTACH_ATTEMPTS {
+        let Err(error) = outcome else { return Ok(()) };
+        // No session left means the seat is gone (logged off, or it never came up): hand the
+        // error back so the supervisor restarts the seat rather than reconnecting to nothing.
+        match crate::windows::wts::any_for_account(&account) {
+            Ok(Some(session)) => eprintln!(
+                "punktfunk-seats: reattaching to session {} after {error} (attempt {attempt}/{REATTACH_ATTEMPTS})",
+                session.id
+            ),
+            _ => {
+                bootstrap.password.zeroize();
+                return Err(error);
+            }
+        }
+        std::thread::sleep(REATTACH_DELAY);
+        outcome = keep_session(&bootstrap, domain.clone(), &account);
+    }
     bootstrap.password.zeroize();
+    outcome
+}
+
+/// One connect-and-hold. The password is rebuilt per attempt because the connector consumes it.
+fn keep_session(bootstrap: &RdpBootstrap, domain: Option<String>, account: &str) -> WinResult<()> {
+    let config = connector_config(account.to_owned(), bootstrap.password.to_string(), domain);
     let (mut connector, mut framed, public_key, observed) =
         negotiate_tls(config, Some(bootstrap.pin))?;
     if observed != Some(bootstrap.pin) {
