@@ -232,7 +232,10 @@ export const plugin = defineLibraryPlugin({
 
 			if (cfg.shortcuts !== false)
 				out.push(...shortcutEntries(roots, configDirs));
-			return out;
+			// One filter for every source above: `external_id` is the appid for a store title and
+			// for a shortcut alike, which is exactly what the hidden collection lists.
+			const hidden = hiddenAppIds(configDirs);
+			return out.filter((e) => !hidden.has(Number(e.external_id)));
 		}),
 
 	launchers: launcherEntries,
@@ -252,7 +255,8 @@ export const plugin = defineLibraryPlugin({
  * Three behaviours are carried over from the host scanner verbatim, because the parity harness
  * compares the resulting set:
  *
- *   * a shortcut Steam has hidden (`IsHidden`) is skipped;
+ *   * a shortcut Steam has hidden (`IsHidden`) is skipped — see {@link hiddenAppIds} for the
+ *     modern list, which is where a hide made this decade actually lands;
  *   * duplicate appids across user profiles collapse to the first seen;
  *   * the launch value is the **64-bit** `rungameid` composition, NOT the 32-bit appid — handing
  *     `rungameid` the bare appid does not launch a shortcut. `shortcutGameId` is the kit's
@@ -284,6 +288,57 @@ export const shortcutEntries = (
 				platform: "PC",
 			});
 		}
+	}
+	return out;
+};
+
+const HIDDEN_COLLECTION_KEY = "user-collections.hidden";
+
+/**
+ * The appids in one `localconfig.vdf`'s hidden collection.
+ *
+ * A text scan rather than a parse. The payload is JSON inside a JSON string inside a VDF string,
+ * and Steam has already moved it once (a bare `user-collections.hidden` key, then a cloud-storage
+ * envelope around the same key), so the escape depth is not fixed: `\\*` before each quote takes
+ * either. Anchoring on the collection key and reading the first `added` after it survives both.
+ *
+ * Anything unrecognized yields no ids, which shows a title too many rather than swallowing a
+ * library.
+ */
+export const parseHiddenAppIds = (text: string): number[] => {
+	const at = text.indexOf(HIDDEN_COLLECTION_KEY);
+	if (at === -1) return [];
+	// Bounded: the value follows its key, and an unbounded `[^\]]*` over a multi-MB file does not.
+	const found = /\\*"added\\*"\s*:\s*\[([^\]]*)\]/.exec(
+		text.slice(at, at + 512 * 1024),
+	);
+	if (!found) return [];
+	// `?? ""` is the shim for tsc's index check: a capture that matched is never absent.
+	const ids = (found[1] ?? "").split(",").map((n) => Number(n.trim()));
+	// A shortcut appid has the high bit set and Steam may write it signed; `>>> 0` is the unsigned
+	// form `parseShortcuts` produces, or the two never match.
+	return ids.filter((n) => Number.isInteger(n) && n !== 0).map((n) => n >>> 0);
+};
+
+/**
+ * Every appid Steam has hidden, across the box's user profiles.
+ *
+ * Modern Steam does not write `shortcuts.vdf`'s `IsHidden` any more: hiding a title — a store game
+ * or a non-Steam shortcut alike — adds its appid to the built-in `hidden` collection, which the
+ * client keeps in a Chromium LevelDB and mirrors into `localconfig.vdf` on sync. The mirror is the
+ * only copy a plugin can read, so a hide made while Steam is running lands here at its next sync,
+ * not instantly. `watchDirs` already covers this dir, so that write rescans on its own.
+ */
+export const hiddenAppIds = (configDirs: readonly string[]): Set<number> => {
+	const out = new Set<number>();
+	for (const dir of configDirs) {
+		// localconfig.vdf is text but far past a manifest's cap on a heavy account.
+		const text = readTextCapped(
+			path.join(dir, "localconfig.vdf"),
+			MAX_CACHE_BYTES,
+		);
+		if (!text) continue;
+		for (const id of parseHiddenAppIds(text)) out.add(id);
 	}
 	return out;
 };

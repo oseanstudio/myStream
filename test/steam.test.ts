@@ -9,6 +9,7 @@ import {
 	detectFromExe,
 	installedApps,
 	launcherEntries,
+	parseHiddenAppIds,
 } from "../src/plugin.js";
 
 const tmp = (): string => fs.mkdtempSync(path.join(os.tmpdir(), "pf-steam-"));
@@ -146,5 +147,64 @@ describe("shortcut detect hints", () => {
 		// A bad exe hint is worse than none: it would bind the session to the wrong process.
 		expect(detectFromExe("")).toEqual({});
 		expect(detectFromExe("   ")).toEqual({});
+	});
+});
+
+/** A `"key"  "<value>"` line as Steam writes it: every quote and backslash VDF-escaped. */
+const vdfLine = (key: string, value: string): string =>
+	`\t\t"${key}"\t\t"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
+
+const hiddenCollection = (added: number[]): string =>
+	JSON.stringify({ id: "hidden", name: "Hidden", added, removed: [] });
+
+describe("Steam's hidden collection", () => {
+	test("reads the appids out of a bare user-collections key", () => {
+		const text = [
+			'\t"WebStorage"',
+			"\t{",
+			vdfLine("CachedStorePreferences", '{"eReviewScorePreference":0}'),
+			vdfLine("user-collections.hidden", hiddenCollection([440, 2864034339])),
+			"\t}",
+		].join("\n");
+		expect(parseHiddenAppIds(text)).toEqual([440, 2864034339]);
+	});
+
+	test("reads them through the cloud-storage envelope too", () => {
+		// The other nesting Steam ships: the same key inside a namespace blob, so the JSON is
+		// escaped one level deeper. Both must work — we cannot tell which client wrote the file.
+		const envelope = JSON.stringify([
+			[
+				"user-collections.hidden",
+				{
+					key: "user-collections.hidden",
+					timestamp: 1_757_000_000,
+					value: hiddenCollection([730]),
+					version: "1",
+				},
+			],
+		]);
+		const text = vdfLine("cloud-storage-namespace-1", envelope);
+		expect(parseHiddenAppIds(text)).toEqual([730]);
+	});
+
+	test("a shortcut appid survives as unsigned, or it matches no shortcut", () => {
+		// Steam writes these as int32 in shortcuts.vdf; the parser hands back the unsigned form.
+		const text = vdfLine(
+			"user-collections.hidden",
+			hiddenCollection([-1430932957]),
+		);
+		expect(parseHiddenAppIds(text)).toEqual([2864034339]);
+	});
+
+	test("no hidden collection, an empty one, or a foreign shape hides nothing", () => {
+		expect(parseHiddenAppIds('\t\t"PrivateApps_1"\t\t"[]"')).toEqual([]);
+		expect(
+			parseHiddenAppIds(
+				vdfLine("user-collections.hidden", hiddenCollection([])),
+			),
+		).toEqual([]);
+		expect(parseHiddenAppIds('"user-collections.hidden" "not json"')).toEqual(
+			[],
+		);
 	});
 });
