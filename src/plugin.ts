@@ -65,6 +65,19 @@ const SteamConfig = Schema.Struct({
 			encodingStrategy: "omit",
 		}),
 	),
+	/**
+	 * Include the installed Steam games. Off with `shortcuts` off leaves the Big Picture tile
+	 * alone in the library — the couch-only setup a stream host is often wanted for.
+	 */
+	installedGames: Schema.Boolean.annotate({
+		title: "Include installed Steam games",
+		description:
+			"Turn this off, and non-Steam shortcuts too, to publish only the Big Picture tile.",
+	}).pipe(
+		Schema.withDecodingDefaultKey(Effect.succeed(true), {
+			encodingStrategy: "omit",
+		}),
+	),
 	/** Include the user's non-Steam shortcuts. On by default — the host's scanner included them. */
 	shortcuts: Schema.Boolean.annotate({
 		title: "Include non-Steam shortcuts",
@@ -80,6 +93,7 @@ const SteamConfig = Schema.Struct({
 type Config = {
 	bigPicture?: boolean;
 	desktopClient?: boolean;
+	installedGames?: boolean;
 	shortcuts?: boolean;
 };
 
@@ -209,7 +223,11 @@ export const plugin = defineLibraryPlugin({
 			const configDirs = steamUserConfigDirs(roots);
 			const out: ProviderEntry[] = [];
 
-			for (const app of installedApps(steamLibraryDirs(roots)).values()) {
+			const installed =
+				cfg.installedGames === false
+					? []
+					: installedApps(steamLibraryDirs(roots)).values();
+			for (const app of installed) {
 				// Steam installs runtimes and redistributables as "apps" too; a GAME library must
 				// not list Proton or the Linux Runtime. The parity harness compares entry sets, so
 				// a stray tool row would fail it.
