@@ -213,6 +213,7 @@ export const plugin = defineLibraryPlugin({
 	// instance of that rule: `steam:<appid>` ids are what the GameStream app list and every client's
 	// art cache are keyed by.
 	name: "steam",
+	title: "Steam",
 	configSchema: SteamConfig,
 
 	detect: (_cfg) => Effect.sync(() => steamLibraryDirs().length > 0),
