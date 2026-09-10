@@ -115,6 +115,7 @@ export const plugin = defineLibraryPlugin({
 	// replaces — matching the package and repo names too. That identity chain is what keeps entry
 	// ids, GameStream app ids and the operator's enable/disable state intact across the migration.
 	name: "gog",
+	title: "GOG Galaxy",
 	configSchema: GogConfig,
 
 	detect: (_cfg) => Effect.sync(() => regSubKeys(GAMES_KEY).length > 0),
