@@ -157,6 +157,7 @@ const installed = (): UbisoftEntry[] =>
 export const plugin = defineLibraryPlugin({
 	// One string: plugin id, provider id and store claim, matching the package and repo names.
 	name: "ubisoft",
+	title: "Ubisoft Connect",
 	configSchema: UbisoftConfig,
 
 	// The client key alone counts: a fresh Connect install with no games is present, not absent.
