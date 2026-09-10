@@ -1,6 +1,6 @@
 {
 	"name": "@punktfunk/plugin-battlenet",
-	"version": "0.1.0",
+	"version": "0.1.1",
 	"private": false,
 	"type": "module",
 	"description": "Punktfunk plugin: adds your installed Battle.net games to the host's library, launching them through the Battle.net client.",
