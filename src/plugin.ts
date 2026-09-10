@@ -152,6 +152,7 @@ export const plugin = defineLibraryPlugin({
 	// remember — and that identity chain is what keeps entry ids, GameStream app ids and the
 	// operator's existing enable/disable state intact across the migration.
 	name: "lutris",
+	title: "Lutris",
 	configSchema: LutrisConfig,
 
 	detect: (cfg) => Effect.sync(() => findDatabase(cfg) !== undefined),
