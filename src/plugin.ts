@@ -321,6 +321,7 @@ export const plugin = defineLibraryPlugin({
 	// One string: plugin id, provider id, store claim, and the id of the built-in scanner this
 	// replaces — matching the package and repo names too.
 	name: "heroic",
+	title: "Heroic (Epic / GOG / Amazon)",
 	configSchema: HeroicConfig,
 
 	detect: (cfg) => Effect.sync(() => findRoot(cfg) !== undefined),
