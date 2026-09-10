@@ -168,6 +168,7 @@ const linux = process.platform === "linux";
 export const plugin = defineLibraryPlugin({
 	// One string: plugin id, provider id and store claim, matching the package and repo names.
 	name: "bottles",
+	title: "Bottles",
 	configSchema: BottlesConfig,
 
 	detect: (cfg) => Effect.sync(() => linux && bottleRoots(cfg).length > 0),
