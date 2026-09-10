@@ -300,6 +300,7 @@ export const toEntry = (
 
 export const plugin = defineLibraryPlugin({
 	name: "battlenet",
+	title: "Battle.net",
 	configSchema: BattlenetConfig,
 
 	detect: (cfg) =>
