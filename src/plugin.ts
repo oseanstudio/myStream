@@ -166,6 +166,7 @@ export const scanDatabase = (file: string): ProviderEntry[] | undefined =>
 export const plugin = defineLibraryPlugin({
 	// One string: plugin id, provider id and store claim, matching the package and repo names.
 	name: "amazon",
+	title: "Amazon Games",
 	configSchema: AmazonConfig,
 
 	// The database is the real signal; the default library root keeps "present" true while the
