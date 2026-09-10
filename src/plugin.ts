@@ -233,6 +233,7 @@ export const plugin = defineLibraryPlugin({
 	// One string: plugin id, provider id, store claim, and the id of the built-in scanner this
 	// replaces — matching the package and repo names too.
 	name: "xbox",
+	title: "Xbox / Game Pass",
 	configSchema: XboxConfig,
 
 	detect: (cfg) =>
