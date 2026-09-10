@@ -206,6 +206,7 @@ export const plugin = defineLibraryPlugin({
 	// One string: plugin id, provider id, store claim, and the id of the built-in scanner this
 	// replaces — matching the package and repo names too.
 	name: "epic",
+	title: "Epic Games Launcher",
 	configSchema: EpicConfig,
 
 	detect: (cfg) =>
