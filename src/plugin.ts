@@ -8,6 +8,7 @@ import type { PluginLaunchTarget } from "@punktfunk/plugin-kit";
 import {
 	confinedJoin,
 	defineLibraryPlugin,
+	fileUrl,
 	isDir,
 	isFile,
 	listDir,
@@ -119,10 +120,48 @@ export const scanRoot = (root: string): BottleProgram[] =>
 		.sort()
 		.flatMap((name) => parseBottle(path.join(root, name)));
 
-export const toEntry = (p: BottleProgram): ProviderEntry => ({
+/**
+ * Covers from `library.yml`, the Library view's list beside the bottles dir, keyed like launch
+ * keys (`<bottleDir>/<programId>`). `grid:<file>` lives in the bottle's `grids/`, `umu-grid:<file>`
+ * in `umu/covers/` — Bottles' own `ThumbnailManager` rules. Only a bare file name that exists counts:
+ * the file is user-editable, and its value becomes a path the host serves.
+ */
+export const libraryCovers = (root: string): Map<string, string> => {
+	const base = path.dirname(root);
+	const out = new Map<string, string>();
+	const text = readTextCapped(path.join(base, "library.yml"));
+	if (text === undefined) return out;
+	let doc: unknown;
+	try {
+		doc = parseYaml(text);
+	} catch {
+		return out;
+	}
+	if (!isRecord(doc)) return out;
+	for (const e of Object.values(doc)) {
+		if (!isRecord(e) || typeof e.id !== "string") continue;
+		if (typeof e.thumbnail !== "string") continue;
+		const [scheme, file] = e.thumbnail.split(/:(.*)/s, 2);
+		if (!file || path.basename(file) !== file) continue;
+		const where = isRecord(e.bottle) ? e.bottle.path : undefined;
+		if (typeof where !== "string" || where === "") continue;
+		const bottleDir = path.isAbsolute(where) ? where : path.join(root, where);
+		const cover =
+			scheme === "grid"
+				? path.join(bottleDir, "grids", file)
+				: scheme === "umu-grid"
+					? path.join(base, "umu", "covers", file)
+					: undefined;
+		if (cover && isFile(cover)) out.set(`${bottleDir}/${e.id}`, cover);
+	}
+	return out;
+};
+
+export const toEntry = (p: BottleProgram, cover?: string): ProviderEntry => ({
 	external_id: `${path.basename(p.bottleDir)}/${p.id}`,
 	title: p.name,
 	launch: { kind: "plugin", value: `${p.bottleDir}/${p.id}` },
+	...(cover ? { art: { portrait: fileUrl(cover) } } : {}),
 	// `bottles-cli run` hands off to wine, so the install dir is what lets the host see the
 	// program exit.
 	...(p.installDir
@@ -175,7 +214,14 @@ export const plugin = defineLibraryPlugin({
 
 	scan: (cfg) =>
 		Effect.sync(() =>
-			linux ? bottleRoots(cfg).flatMap(scanRoot).map(toEntry) : [],
+			linux
+				? bottleRoots(cfg).flatMap((root) => {
+						const covers = libraryCovers(root);
+						return scanRoot(root).map((p) =>
+							toEntry(p, covers.get(`${p.bottleDir}/${p.id}`)),
+						);
+					})
+				: [],
 		),
 
 	launch: (cfg, key) => Effect.sync(() => resolveLaunch(bottleRoots(cfg), key)),
