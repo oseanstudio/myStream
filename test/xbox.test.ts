@@ -5,7 +5,13 @@ import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { launcherEntries, parseGameConfig, scanRoots } from "../src/plugin.js";
+import {
+	launcherEntries,
+	parseGameConfig,
+	productFromCatalog,
+	scanRoots,
+	withProduct,
+} from "../src/plugin.js";
 
 const config = (opts: {
 	identity?: string;
@@ -42,6 +48,7 @@ describe("MicrosoftGame.config parsing", () => {
 			appId: "Game",
 			title: "Halo Infinite",
 			storeId: "9PP5G1F0C2B7",
+			exe: "a.exe",
 		});
 	});
 
@@ -99,9 +106,68 @@ describe("MicrosoftGame.config parsing", () => {
 });
 
 describe("the launcher tile", () => {
-	test("is not published — the host has no verified way to open the Xbox app", () => {
+	test("is published only when switched on", () => {
+		// Off by default: a host older than 0.38 refuses the whole sync over an unknown value.
 		expect(launcherEntries({})).toEqual([]);
-		expect(launcherEntries({ launcher: true })).toEqual([]);
+		const [tile] = launcherEntries({ launcher: true });
+		expect(tile?.role).toBe("launcher");
+		expect(tile?.icon).toBe("xbox");
+		expect(tile?.launch).toEqual({ kind: "launcher_ui", value: "xbox" });
+	});
+});
+
+describe("the store catalog", () => {
+	const product = {
+		ProductId: "9NKX70BBCDRN",
+		LocalizedProperties: [
+			{
+				DeveloperName: "Playground Games",
+				PublisherName: "Xbox Game Studios",
+				ShortDescription: " Limitless driving fun. ",
+				Images: [
+					{ ImagePurpose: "Poster", Uri: "//store-images.s-microsoft.com/p" },
+					{ ImagePurpose: "Poster", Uri: "//store-images.s-microsoft.com/2nd" },
+					{
+						ImagePurpose: "SuperHeroArt",
+						Uri: "//store-images.s-microsoft.com/h",
+					},
+					{ ImagePurpose: "TitledHeroArt", Uri: "http://insecure/t" },
+				],
+			},
+		],
+		MarketProperties: [{ OriginalReleaseDate: "2021-11-09T05:00:00.0000000Z" }],
+		Properties: { Category: "Racing & flying" },
+	};
+
+	test("maps a product onto art and metadata, keyed by its StoreId", () => {
+		// The first image per purpose wins; `//` gets https, anything else is dropped.
+		expect(productFromCatalog(product)).toEqual([
+			"9NKX70BBCDRN",
+			{
+				portrait: "https://store-images.s-microsoft.com/p",
+				hero: "https://store-images.s-microsoft.com/h",
+				description: "Limitless driving fun.",
+				developer: "Playground Games",
+				publisher: "Xbox Game Studios",
+				release_year: 2021,
+				genres: ["Racing & flying"],
+			},
+		]);
+	});
+
+	test("a product without an id is skipped, and a bare one is empty", () => {
+		expect(productFromCatalog({})).toBeUndefined();
+		expect(productFromCatalog({ ProductId: "X" })).toEqual(["X", {}]);
+	});
+
+	test("a cached product is laid over the walked entry", () => {
+		const e = { external_id: "9NKX70BBCDRN", title: "FH5", platform: "PC" };
+		expect(withProduct(e, undefined)).toEqual(e);
+		expect(withProduct(e, { hero: "https://c/h", publisher: "P" })).toEqual({
+			...e,
+			art: { hero: "https://c/h" },
+			publisher: "P",
+		});
 	});
 });
 
@@ -132,6 +198,23 @@ describe("walking a root", () => {
 		});
 		// A folder without a config is not a game — silence is right there.
 		expect(blocked).toEqual([]);
+		// No executable Name in this config, so the install dir is the only detect signal.
+		expect(entries[0]?.detect).toEqual({
+			install_dir: path.join(root, "Alpha"),
+		});
+	});
+
+	test("the game's own exe is the detect hint when it is on disk", () => {
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), "pf-xbox-"));
+		const content = path.join(root, "Beta", "Content");
+		fs.mkdirSync(content, { recursive: true });
+		fs.writeFileSync(path.join(content, "MicrosoftGame.config"), config({}));
+		fs.writeFileSync(path.join(content, "a.exe"), "x");
+		const { entries } = scanRoots([root]);
+		expect(entries[0]?.detect).toEqual({
+			exe: path.join(content, "a.exe"),
+			install_dir: path.join(root, "Beta"),
+		});
 	});
 
 	test("a config it cannot read is collected, not silently dropped", () => {

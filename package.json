@@ -1,6 +1,6 @@
 {
 	"name": "@punktfunk/plugin-xbox",
-	"version": "0.1.3",
+	"version": "0.1.4",
 	"private": false,
 	"type": "module",
 	"description": "Punktfunk plugin: adds your installed Xbox / Game Pass titles to the host library.",
