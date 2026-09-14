@@ -15,10 +15,12 @@
 // kit's root discovery is built around that. On Linux the runner is the user's own systemd service,
 // so `~/.steam` and `~/.var/app` are directly readable.
 import * as path from "node:path";
+import { makeCacheStore, pluginInfoLayer } from "@punktfunk/plugin-kit";
 import {
 	ART_KINDS,
 	type ArtKind,
 	defineLibraryPlugin,
+	fetchJson,
 	fileUrl,
 	findGridArtFile,
 	findLocalArtFile,
@@ -207,6 +209,172 @@ export const launcherEntries = (cfg: Config): ProviderEntry[] => {
 	return out;
 };
 
+/** What Steam's store knows about an app: hashed art URLs and metadata. Cached per appid. */
+const StoreItem = Schema.Struct({
+	portrait: Schema.optionalKey(Schema.String),
+	hero: Schema.optionalKey(Schema.String),
+	header: Schema.optionalKey(Schema.String),
+	description: Schema.optionalKey(Schema.String),
+	developer: Schema.optionalKey(Schema.String),
+	publisher: Schema.optionalKey(Schema.String),
+	release_year: Schema.optionalKey(Schema.Number),
+});
+export type StoreItem = typeof StoreItem.Type;
+
+const ASSETS = "https://shared.fastly.steamstatic.com/store_item_assets/";
+
+const at = (x: unknown, ...keys: string[]): unknown =>
+	keys.reduce<unknown>(
+		(o, k) =>
+			o !== null && typeof o === "object"
+				? (o as Record<string, unknown>)[k]
+				: undefined,
+		x,
+	);
+const str = (x: unknown): string | undefined =>
+	typeof x === "string" && x.trim() !== "" ? x.trim() : undefined;
+
+/**
+ * One `IStoreBrowseService/GetItems` item → its appid and {@link StoreItem}. Art comes from the
+ * item's own asset paths, which carry the per-asset hash the flat CDN URL lacks — why that URL
+ * 404s for a recently updated title.
+ */
+export const storeItemOf = (
+	it: unknown,
+): readonly [number, StoreItem] | undefined => {
+	const appid = at(it, "appid");
+	if (typeof appid !== "number") return undefined;
+	const fmt = str(at(it, "assets", "asset_url_format"));
+	const asset = (k: string) => {
+		const file = str(at(it, "assets", k));
+		return fmt && file
+			? ASSETS + fmt.replace(/\$\{FILENAME\}/, file)
+			: undefined;
+	};
+	const names = (k: string) => {
+		const xs = at(it, "basic_info", k);
+		return Array.isArray(xs)
+			? xs
+					.map((x) => str(at(x, "name")))
+					.filter((n) => n !== undefined)
+					.join(", ")
+			: "";
+	};
+	const portrait = asset("library_capsule_2x") ?? asset("library_capsule");
+	const hero = asset("library_hero");
+	const header = asset("header");
+	const description = str(at(it, "basic_info", "short_description"));
+	const developer = names("developers");
+	const publisher = names("publishers");
+	const released =
+		Number(at(it, "release", "original_release_date")) ||
+		Number(at(it, "release", "steam_release_date")) ||
+		0;
+	const year = released > 0 ? new Date(released * 1000).getUTCFullYear() : 0;
+	return [
+		appid,
+		{
+			...(portrait ? { portrait } : {}),
+			...(hero ? { hero } : {}),
+			...(header ? { header } : {}),
+			...(description ? { description } : {}),
+			...(developer ? { developer } : {}),
+			...(publisher ? { publisher } : {}),
+			...(year > 1970 ? { release_year: year } : {}),
+		},
+	];
+};
+
+/**
+ * Lay a store item over an entry. A local file (the user's grid override, Steam's own cache)
+ * still wins; the store's hashed URL replaces only the flat CDN guess.
+ */
+export const withStoreItem = (
+	e: ProviderEntry,
+	item: StoreItem | undefined,
+): ProviderEntry => {
+	if (!item) return e;
+	const { portrait, hero, header, ...meta } = item;
+	const art: Record<string, string | null | undefined> = { ...e.art };
+	for (const [k, v] of Object.entries({ portrait, hero, header })) {
+		if (v && !String(art[k] ?? "").startsWith("file:")) art[k] = v;
+	}
+	return { ...e, art: art as Artwork, ...meta };
+};
+
+/** Appids whose lookup failed in this process: retried after a restart, not on every poll. */
+const failed = new Set<number>();
+
+/** One keyless store request for up to 50 appids. An app the store omits is cached empty. */
+const lookup = (appids: readonly number[]) =>
+	fetchJson(
+		`https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?input_json=${encodeURIComponent(
+			JSON.stringify({
+				ids: appids.map((appid) => ({ appid })),
+				context: { language: "english", country_code: "US" },
+				data_request: {
+					include_assets: true,
+					include_basic_info: true,
+					include_release: true,
+				},
+			}),
+		)}`,
+	).pipe(
+		Effect.map((v) => {
+			const items = at(v, "response", "store_items");
+			const found = new Map(
+				(Array.isArray(items) ? items : [])
+					.map(storeItemOf)
+					.filter((x) => x !== undefined),
+			);
+			return appids.map((id) => [String(id), found.get(id) ?? {}] as const);
+		}),
+		Effect.catch(() =>
+			Effect.sync(() => {
+				for (const id of appids) failed.add(id);
+				return [];
+			}),
+		),
+	);
+
+/** Installed titles and shortcuts from disk, before the store lookup. */
+const scanLocal = (cfg: Config): ProviderEntry[] => {
+	const roots = steamRoots();
+	const configDirs = steamUserConfigDirs(roots);
+	const out: ProviderEntry[] = [];
+
+	const installed =
+		cfg.installedGames === false
+			? []
+			: installedApps(steamLibraryDirs(roots)).values();
+	for (const app of installed) {
+		// Steam installs runtimes and redistributables as "apps" too; a GAME library must not list
+		// Proton or the Linux Runtime. The parity harness compares entry sets, so a stray tool row
+		// would fail it.
+		if (isSteamTool(app.appid, app.name)) continue;
+		out.push({
+			external_id: String(app.appid),
+			title: app.name,
+			launch: { kind: "steam_appid", value: String(app.appid) },
+			art: artFor(app.appid, roots, configDirs),
+			// The appid alone is authoritative on Linux — Steam wraps every launch, native or
+			// Proton, in a reaper whose lifetime is exactly the game's. Windows has no reaper to
+			// watch, so the install dir is what its matcher keys off.
+			detect: {
+				steam_appid: app.appid,
+				...(app.installDir ? { install_dir: app.installDir } : {}),
+			},
+			platform: "PC",
+		});
+	}
+
+	if (cfg.shortcuts !== false) out.push(...shortcutEntries(roots, configDirs));
+	// One filter for every source above: `external_id` is the appid for a store title and for a
+	// shortcut alike, which is exactly what the hidden collection lists.
+	const hidden = hiddenAppIds(configDirs);
+	return out.filter((e) => !hidden.has(Number(e.external_id)));
+};
+
 export const plugin = defineLibraryPlugin({
 	// One string: plugin id, provider id, store claim, and the id of the built-in scanner this
 	// replaces — matching the package and repo names too. For steam this is the most load-bearing
@@ -219,42 +387,33 @@ export const plugin = defineLibraryPlugin({
 	detect: (_cfg) => Effect.sync(() => steamLibraryDirs().length > 0),
 
 	scan: (cfg) =>
-		Effect.sync(() => {
-			const roots = steamRoots();
-			const configDirs = steamUserConfigDirs(roots);
-			const out: ProviderEntry[] = [];
-
-			const installed =
-				cfg.installedGames === false
-					? []
-					: installedApps(steamLibraryDirs(roots)).values();
-			for (const app of installed) {
-				// Steam installs runtimes and redistributables as "apps" too; a GAME library must
-				// not list Proton or the Linux Runtime. The parity harness compares entry sets, so
-				// a stray tool row would fail it.
-				if (isSteamTool(app.appid, app.name)) continue;
-				out.push({
-					external_id: String(app.appid),
-					title: app.name,
-					launch: { kind: "steam_appid", value: String(app.appid) },
-					art: artFor(app.appid, roots, configDirs),
-					// The appid alone is authoritative on Linux — Steam wraps every launch, native
-					// or Proton, in a reaper whose lifetime is exactly the game's. Windows has no
-					// reaper to watch, so the install dir is what its matcher keys off.
-					detect: {
-						steam_appid: app.appid,
-						...(app.installDir ? { install_dir: app.installDir } : {}),
-					},
-					platform: "PC",
-				});
+		Effect.gen(function* () {
+			const entries = scanLocal(cfg);
+			const cache = yield* makeCacheStore({
+				schema: Schema.Record(Schema.String, StoreItem),
+				empty: {},
+				fileName: "store.json",
+			}).pipe(Effect.provide(pluginInfoLayer({ name: "steam" })));
+			const known = yield* cache.get;
+			// A shortcut's appid has the high bit set and is never a store app.
+			const missing = entries
+				.filter((e) => e.launch?.kind === "steam_appid")
+				.map((e) => Number(e.external_id))
+				.filter(
+					(id) =>
+						id > 0 && id < 2 ** 31 && !(String(id) in known) && !failed.has(id),
+				);
+			const batches: number[][] = [];
+			for (let i = 0; i < missing.length; i += 50) {
+				batches.push(missing.slice(i, i + 50));
 			}
-
-			if (cfg.shortcuts !== false)
-				out.push(...shortcutEntries(roots, configDirs));
-			// One filter for every source above: `external_id` is the appid for a store title and
-			// for a shortcut alike, which is exactly what the hidden collection lists.
-			const hidden = hiddenAppIds(configDirs);
-			return out.filter((e) => !hidden.has(Number(e.external_id)));
+			const fetched = (yield* Effect.forEach(batches, lookup)).flat();
+			const found = Object.fromEntries(fetched);
+			if (fetched.length > 0) {
+				yield* cache.update((c) => ({ ...c, ...found })).pipe(Effect.ignore);
+			}
+			const all = { ...known, ...found };
+			return entries.map((e) => withStoreItem(e, all[e.external_id]));
 		}),
 
 	launchers: launcherEntries,
