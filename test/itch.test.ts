@@ -158,7 +158,12 @@ describe("scanDb", () => {
 				install_dir: path.join(location, "quail"),
 				exe: path.join(location, "quail", "Quail.x86_64"),
 			},
-			art: { portrait: "https://img.itch.zone/q-still.png" },
+			// The still cover is the poster; the landscape cover is the header and the hero.
+			art: {
+				portrait: "https://img.itch.zone/q-still.png",
+				header: "https://img.itch.zone/q.png",
+				hero: "https://img.itch.zone/q.png",
+			},
 			platform: "PC",
 		});
 	});
@@ -177,7 +182,11 @@ describe("scanDb", () => {
 	test("degrades to fewer fields on an older schema", () => {
 		const got = scanDb(oldDb, "linux");
 		expect(got.map((e) => e.external_id)).toEqual(["c-quail"]);
-		expect(got[0]?.art).toEqual({ portrait: "https://img.itch.zone/q.png" });
+		expect(got[0]?.art).toEqual({
+			portrait: "https://img.itch.zone/q.png",
+			header: "https://img.itch.zone/q.png",
+			hero: "https://img.itch.zone/q.png",
+		});
 	});
 
 	test("a missing database is an empty library", () => {
