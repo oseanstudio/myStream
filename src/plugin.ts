@@ -134,7 +134,37 @@ interface HeroicGame {
 	art_cover?: string;
 	art_background?: string;
 	art_logo?: string;
+	developer?: string;
+	description?: string;
+	extra?: {
+		about?: { description?: string; shortDescription?: string };
+		releaseDate?: string;
+		genres?: string[];
+	};
 }
+
+const text = (v: unknown): string | undefined =>
+	typeof v === "string" && v.trim() !== "" ? v.trim() : undefined;
+
+/** What the library cache knows beyond the title: Heroic's own `GameInfo` fields. */
+export const metaOf = (
+	g: HeroicGame,
+): Pick<
+	ProviderEntry,
+	"description" | "developer" | "release_year" | "genres"
+> => {
+	const description =
+		text(g.extra?.about?.shortDescription) ?? text(g.description);
+	const developer = text(g.developer);
+	const year = Number(String(g.extra?.releaseDate ?? "").slice(0, 4));
+	const genres = (g.extra?.genres ?? []).flatMap((x) => text(x) ?? []);
+	return {
+		...(description ? { description } : {}),
+		...(developer ? { developer } : {}),
+		...(year > 1970 ? { release_year: year } : {}),
+		...(genres.length > 0 ? { genres } : {}),
+	};
+};
 
 /**
  * Only `http(s)` art is emitted. A sideloaded title can carry a local `file://` path here, and
@@ -252,6 +282,7 @@ export const runnerGames = (root: string, r: Runner): ProviderEntry[] => {
 				env_marker: { key: "HEROIC_APP_NAME", value: appName },
 			},
 			platform: "PC",
+			...metaOf(g),
 		});
 	}
 	return out;
