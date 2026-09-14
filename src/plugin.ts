@@ -130,6 +130,9 @@ interface CaveRow {
 	install_folder_name: string | null;
 	custom_install_folder: string | null;
 	location: string | null;
+	short_text: string | null;
+	published_at: string | null;
+	developer: string | null;
 }
 
 const columns = (h: ReadOnlyDb, table: string): Set<string> =>
@@ -156,14 +159,20 @@ export const scanDb = (db: string, platform: Platform): ProviderEntry[] =>
 		// A column this butler version lacks costs its field, never the whole source.
 		const opt = (have: Set<string>, alias: string, name: string) =>
 			have.has(name) ? `${alias}.${name} AS ${name}` : `NULL AS ${name}`;
+		// The developer is the uploading account's display name; no `users` table, no developer.
+		const byUser =
+			games.has("user_id") && columns(h, "users").has("display_name");
 		const rows = h.query<CaveRow>(
 			"SELECT c.id AS id, c.verdict AS verdict, " +
 				"c.install_folder_name AS install_folder_name, " +
 				`${opt(caves, "c", "custom_install_folder")}, g.title AS title, ` +
 				`${opt(games, "g", "classification")}, ${opt(games, "g", "cover_url")}, ` +
-				`${opt(games, "g", "still_cover_url")}, l.path AS location ` +
+				`${opt(games, "g", "still_cover_url")}, ${opt(games, "g", "short_text")}, ` +
+				`${opt(games, "g", "published_at")}, ` +
+				`${byUser ? "u.display_name" : "NULL"} AS developer, l.path AS location ` +
 				"FROM caves c JOIN games g ON g.id = c.game_id " +
 				"LEFT JOIN install_locations l ON l.id = c.install_location_id " +
+				(byUser ? "LEFT JOIN users u ON u.id = g.user_id " : "") +
 				"ORDER BY g.title COLLATE NOCASE",
 		);
 		const out: ProviderEntry[] = [];
@@ -182,6 +191,12 @@ export const scanDb = (db: string, platform: Platform): ProviderEntry[] =>
 			const exe = confinedJoin(dir, rel);
 			if (!exe || !isFile(exe)) continue;
 			const portrait = httpsArt(row.still_cover_url) ?? httpsArt(row.cover_url);
+			// itch covers are landscape (≈630×500), so the same image is the header clients fall
+			// back to and the hero behind a detail view.
+			const wide = httpsArt(row.cover_url) ?? portrait;
+			const year = Number(String(row.published_at ?? "").slice(0, 4));
+			const description = row.short_text?.trim();
+			const developer = row.developer?.trim();
 			out.push({
 				external_id: String(row.id),
 				title,
@@ -189,8 +204,13 @@ export const scanDb = (db: string, platform: Platform): ProviderEntry[] =>
 				// time and `launchTarget` answers with the command.
 				launch: { kind: "plugin", value: String(row.id) },
 				detect: { install_dir: dir, exe },
-				...(portrait ? { art: { portrait } } : {}),
+				...(portrait
+					? { art: { portrait, ...(wide ? { header: wide, hero: wide } : {}) } }
+					: {}),
 				platform: "PC",
+				...(description ? { description } : {}),
+				...(developer ? { developer } : {}),
+				...(year > 1970 ? { release_year: year } : {}),
 			});
 		}
 		return out;
