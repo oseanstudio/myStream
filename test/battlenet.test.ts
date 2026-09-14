@@ -154,6 +154,9 @@ describe("entries", () => {
 				install_dir: path.win32.normalize(path.join(tmp, "Hearthstone")),
 			},
 			platform: "PC",
+			developer: "Blizzard Entertainment",
+			publisher: "Blizzard Entertainment",
+			release_year: 2014,
 		});
 		// `installed` without `playable` (mid-update) still counts.
 		expect(entries[1]?.launch).toEqual({ kind: "battlenet", value: "Fen" });
