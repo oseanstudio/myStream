@@ -139,6 +139,8 @@ describe("scan", () => {
 				header: `file://${path.join(root, "home/icons/hicolor/128x128/apps/quail.png")}`,
 			},
 			platform: "PC",
+			// `Categories=Game;ActionGame;` — the subtype reads as a genre.
+			genres: ["Action"],
 		});
 		const flap = toEntry(
 			scan().find((g) => g.id === "org.example.Flap.desktop")!,

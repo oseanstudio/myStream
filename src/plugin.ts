@@ -137,7 +137,36 @@ export interface DesktopGame {
 	readonly icon?: string;
 	/** The Flatpak app id, for an entry that runs through `flatpak run`. */
 	readonly flatpak?: string;
+	/** `Comment=`: the one-line blurb. */
+	readonly comment?: string;
+	/** The XDG game subcategories, readable (`ActionGame` → `Action`). */
+	readonly genres?: readonly string[];
+	readonly keywords?: readonly string[];
 }
+
+/** The XDG `Categories` game subtypes, as a genre a person would write. */
+const GENRES: Readonly<Record<string, string>> = {
+	ActionGame: "Action",
+	AdventureGame: "Adventure",
+	ArcadeGame: "Arcade",
+	BoardGame: "Board",
+	BlocksGame: "Blocks",
+	CardGame: "Card",
+	KidsGame: "Kids",
+	LogicGame: "Logic",
+	RolePlaying: "Role-playing",
+	Shooter: "Shooter",
+	Simulation: "Simulation",
+	SportsGame: "Sports",
+	StrategyGame: "Strategy",
+	Emulator: "Emulator",
+};
+
+const list = (v: string | undefined): string[] =>
+	(v ?? "")
+		.split(";")
+		.map((s) => s.trim())
+		.filter(Boolean);
 
 const readGame = (id: string, file: string): DesktopGame | undefined => {
 	const kv = parseDesktopEntry(readTextCapped(file) ?? "");
@@ -166,6 +195,9 @@ const readGame = (id: string, file: string): DesktopGame | undefined => {
 	}
 	const cwd = kv.get("Path");
 	const icon = kv.get("Icon");
+	const comment = kv.get("Comment");
+	const genres = list(kv.get("Categories")).flatMap((c) => GENRES[c] ?? []);
+	const keywords = list(kv.get("Keywords")).slice(0, 8);
 	return {
 		id,
 		name,
@@ -173,6 +205,9 @@ const readGame = (id: string, file: string): DesktopGame | undefined => {
 		...(cwd ? { cwd } : {}),
 		...(icon ? { icon } : {}),
 		...(flatpak ? { flatpak } : {}),
+		...(comment ? { comment } : {}),
+		...(genres.length > 0 ? { genres } : {}),
+		...(keywords.length > 0 ? { keywords } : {}),
 	};
 };
 
@@ -253,6 +288,9 @@ export const toEntry = (
 		launch: { kind: "plugin", value: game.id },
 		...(icon ? { art: { header: fileUrl(icon) } } : {}),
 		platform: "PC",
+		...(game.comment ? { description: game.comment } : {}),
+		...(game.genres ? { genres: game.genres } : {}),
+		...(game.keywords ? { tags: game.keywords } : {}),
 	};
 };
 
