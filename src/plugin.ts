@@ -41,14 +41,13 @@ const EpicConfig = Schema.Struct({
 		}),
 	),
 	/**
-	 * Publish a tile that opens the Epic launcher itself (design D4). OFF by default, and refused
-	 * by the host today: `launcher_ui` has no verified `"epic"` activation yet, so a tile would be
-	 * a card that does nothing. The switch exists so enabling it is a one-line change later.
+	 * Publish a tile that opens the Epic launcher itself (design D4). Off by default: a host older
+	 * than 0.38 does not know the `epic` launcher and refuses the whole sync over it.
 	 */
 	launcher: Schema.Boolean.annotate({
 		title: "Show an Epic launcher tile",
 		description:
-			"Add a tile that opens the Epic launcher itself. Not supported by the host yet.",
+			"Add a tile that opens the Epic launcher itself. Needs host 0.38 or newer.",
 	}).pipe(
 		Schema.withDecodingDefaultKey(Effect.succeed(false), {
 			encodingStrategy: "omit",
@@ -89,7 +88,7 @@ interface Manifest {
  */
 export const entryFromManifest = (
 	m: Manifest,
-	art: ReadonlyMap<string, Artwork>,
+	items: ReadonlyMap<string, CatalogItem>,
 ): ProviderEntry | undefined => {
 	const appName = m.AppName;
 	if (!appName) return undefined;
@@ -106,6 +105,7 @@ export const entryFromManifest = (
 
 	const namespace = m.CatalogNamespace ?? "";
 	const catalog = m.CatalogItemId ?? "";
+	const item = items.get(catalog);
 	// The robust launch form is the namespace:catalogItemId:appName triple; fall back to the bare
 	// appName when those ids are absent (some manifests lack them) — never drop the launch entirely.
 	const value =
@@ -127,22 +127,24 @@ export const entryFromManifest = (
 		external_id: appName,
 		title: m.DisplayName ?? appName,
 		launch: { kind: "epic", value },
-		...(art.has(catalog) ? { art: art.get(catalog) as Artwork } : {}),
+		...(item?.art ? { art: item.art } : {}),
 		detect,
 		platform: "PC",
+		...(item?.description ? { description: item.description } : {}),
+		...(item?.developer ? { developer: item.developer } : {}),
 	};
 };
 
 /**
- * `catcache.bin` → catalogItemId → artwork, from each item's `keyImages`.
+ * `catcache.bin` → catalogItemId → art (from each item's `keyImages`) and a little metadata.
  *
  * Best-effort by design: the format is community-reverse-engineered and can lag a fresh install, so
  * every failure path yields an empty map and titles simply show no art. Size-capped before the
  * base64 and JSON decodes each make another copy — a local unprivileged user can plant a file under
  * Epic's Users-writable data dir, and this runs on the host (security-review 2026-06-28 S4).
  */
-export const artIndex = (catcache: string): Map<string, Artwork> => {
-	const map = new Map<string, Artwork>();
+export const catalogIndex = (catcache: string): Map<string, CatalogItem> => {
+	const map = new Map<string, CatalogItem>();
 	const raw = readBytesCapped(catcache, MAX_CACHE_BYTES);
 	if (!raw) return map;
 
@@ -159,48 +161,71 @@ export const artIndex = (catcache: string): Map<string, Artwork> => {
 
 	for (const item of items as Array<Record<string, unknown>>) {
 		const cat = (item.id ?? item.catalogItemId) as string | undefined;
-		const images = item.keyImages;
-		if (typeof cat !== "string" || !Array.isArray(images)) continue;
+		if (typeof cat !== "string") continue;
 
-		let portrait: string | undefined;
-		let hero: string | undefined;
-		let logo: string | undefined;
+		const url: Record<string, string> = {};
+		const images = Array.isArray(item.keyImages) ? item.keyImages : [];
 		for (const img of images as Array<Record<string, unknown>>) {
 			const ty = img.type;
-			const url = img.url;
-			if (typeof ty !== "string" || typeof url !== "string") continue;
+			const u = img.url;
+			if (typeof ty !== "string" || typeof u !== "string") continue;
 			// Only http(s): the value is rendered by clients, and a `file:`/`data:` URL from a
 			// community-parsed cache has no business reaching them.
-			if (!url.startsWith("http://") && !url.startsWith("https://")) continue;
-			if (ty === "DieselGameBoxTall") portrait = url;
-			else if (ty === "DieselGameBox") hero = url;
-			else if (ty === "DieselGameBoxLogo") logo = url;
+			if (!u.startsWith("http://") && !u.startsWith("https://")) continue;
+			url[ty] ??= u;
 		}
-		// Built by spread rather than assignment: `Artwork` is readonly on the wire, and absent
-		// slots must be OMITTED rather than set to undefined (they are `optionalKey`).
-		if (portrait || hero || logo) {
-			map.set(cat, {
-				...(portrait ? { portrait } : {}),
-				...(hero ? { hero } : {}),
-				...(logo ? { logo } : {}),
-			});
-		}
+		// Tall box art is the poster; wide box art doubles as the header a client falls back to.
+		// Absent slots are OMITTED, never undefined (`optionalKey` on the wire).
+		const portrait = url.DieselGameBoxTall ?? url.OfferImageTall;
+		const hero = url.DieselGameBox;
+		const logo = url.DieselGameBoxLogo;
+		const header =
+			url.DieselStoreFrontWide ?? url.OfferImageWide ?? url.DieselGameBox;
+		const art: Artwork = {
+			...(portrait ? { portrait } : {}),
+			...(hero ? { hero } : {}),
+			...(logo ? { logo } : {}),
+			...(header ? { header } : {}),
+		};
+		const text = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+		// Utilities often carry their own title as the description, which says nothing.
+		const description =
+			text(item.description) === text(item.title) ? "" : text(item.description);
+		const developer = text(item.developer);
+		if (Object.keys(art).length === 0 && !description && !developer) continue;
+		map.set(cat, {
+			...(Object.keys(art).length > 0 ? { art } : {}),
+			...(description ? { description } : {}),
+			...(developer ? { developer } : {}),
+		});
 	}
 	return map;
 };
 
-/**
- * The tile that opens the Epic launcher itself (design D4) — see the `launcher` config field. Empty
- * until the host has a verified `launcher_ui` activation for Epic; emitting one now would be
- * refused with a 400, which is the host saying precisely that.
- *
- * Its brand mark is already shipped by every client under the token `"epic"`
- * (punktfunk/assets/launcher-icons), so the entry this returns one day carries `icon: "epic"` and
- * needs no client release to look right.
- */
-export const launcherEntries = (_cfg: {
+/** What `catcache.bin` knows about one catalog item. */
+export interface CatalogItem {
+	readonly art?: Artwork;
+	readonly description?: string;
+	readonly developer?: string;
+}
+
+/** The tile that opens the Epic launcher itself (design D4), when the `launcher` switch is on. */
+export const launcherEntries = (cfg: {
 	launcher?: boolean;
-}): ProviderEntry[] => [];
+}): ProviderEntry[] =>
+	cfg.launcher
+		? [
+				{
+					// An app name cannot hold `:` and still launch, so this cannot collide with one.
+					external_id: "launcher:epic",
+					title: "Epic Games Launcher",
+					role: "launcher",
+					icon: "epic",
+					launch: { kind: "launcher_ui", value: "epic" },
+					platform: "PC",
+				},
+			]
+		: [];
 
 export const plugin = defineLibraryPlugin({
 	// One string: plugin id, provider id, store claim, and the id of the built-in scanner this
@@ -215,8 +240,8 @@ export const plugin = defineLibraryPlugin({
 	scan: (cfg) =>
 		Effect.sync(() => {
 			const data = dataDir(cfg);
-			// Parse the artwork cache ONCE for the whole scan, not per title.
-			const art = artIndex(path.join(data, "Catalog", "catcache.bin"));
+			// Parse the catalog cache ONCE for the whole scan, not per title.
+			const items = catalogIndex(path.join(data, "Catalog", "catcache.bin"));
 			const out: ProviderEntry[] = [];
 			for (const name of listDir(path.join(data, "Manifests"))) {
 				if (!name.endsWith(".item")) continue;
@@ -226,7 +251,7 @@ export const plugin = defineLibraryPlugin({
 					MAX_MANIFEST_BYTES,
 				);
 				if (!m) continue;
-				const entry = entryFromManifest(m, art);
+				const entry = entryFromManifest(m, items);
 				if (entry) out.push(entry);
 			}
 			return out;

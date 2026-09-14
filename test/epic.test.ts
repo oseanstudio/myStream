@@ -5,14 +5,18 @@ import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { Artwork } from "@punktfunk/plugin-kit/wire";
-import { artIndex, entryFromManifest, launcherEntries } from "../src/plugin.js";
+import {
+	type CatalogItem,
+	catalogIndex,
+	entryFromManifest,
+	launcherEntries,
+} from "../src/plugin.js";
 
 /** A real directory, because the manifest filter drops entries whose install dir is gone. */
 const installDir = (): string =>
 	fs.mkdtempSync(path.join(os.tmpdir(), "pf-epic-"));
 
-const noArt = new Map<string, Artwork>();
+const noArt = new Map<string, CatalogItem>();
 
 describe("the manifest filter", () => {
 	test("keeps a game and builds the namespace:catalog:appName launch triple", () => {
@@ -118,16 +122,25 @@ describe("the manifest filter", () => {
 		expect(missing?.detect).toEqual({ install_dir: install });
 	});
 
-	test("art is attached by catalogItemId, and absent art is omitted, not null", () => {
+	test("art and metadata are attached by catalogItemId, and absent art is omitted", () => {
 		const install = installDir();
-		const art = new Map<string, Artwork>([
-			["cat1", { portrait: "https://c/p.jpg" }],
+		const art = new Map<string, CatalogItem>([
+			[
+				"cat1",
+				{
+					art: { portrait: "https://c/p.jpg" },
+					description: "A blurb.",
+					developer: "Studio",
+				},
+			],
 		]);
 		const hit = entryFromManifest(
 			{ AppName: "A", InstallLocation: install, CatalogItemId: "cat1" },
 			art,
 		);
 		expect(hit?.art).toEqual({ portrait: "https://c/p.jpg" });
+		expect(hit?.description).toBe("A blurb.");
+		expect(hit?.developer).toBe("Studio");
 		// `art` is an optionalKey on the wire: omit it, never send undefined/null.
 		const miss = entryFromManifest(
 			{ AppName: "B", InstallLocation: install, CatalogItemId: "nope" },
@@ -147,10 +160,13 @@ describe("the catcache art index", () => {
 		return f;
 	};
 
-	test("maps keyImages onto the three artwork slots", () => {
+	test("maps keyImages onto the artwork slots, wide box art doubling as header", () => {
 		const f = write([
 			{
 				id: "cat1",
+				title: "Game",
+				description: "A blurb.",
+				developer: "Studio",
 				keyImages: [
 					{ type: "DieselGameBoxTall", url: "https://c/tall.jpg" },
 					{ type: "DieselGameBox", url: "https://c/wide.jpg" },
@@ -159,10 +175,29 @@ describe("the catcache art index", () => {
 				],
 			},
 		]);
-		expect(artIndex(f).get("cat1")).toEqual({
-			portrait: "https://c/tall.jpg",
-			hero: "https://c/wide.jpg",
-			logo: "https://c/logo.png",
+		expect(catalogIndex(f).get("cat1")).toEqual({
+			art: {
+				portrait: "https://c/tall.jpg",
+				hero: "https://c/wide.jpg",
+				logo: "https://c/logo.png",
+				header: "https://c/wide.jpg",
+			},
+			description: "A blurb.",
+			developer: "Studio",
+		});
+	});
+
+	test("falls back to the offer image for the poster, and drops a title-only blurb", () => {
+		const f = write([
+			{
+				id: "cat2",
+				title: "Tool",
+				description: "Tool",
+				keyImages: [{ type: "OfferImageTall", url: "https://c/offer.jpg" }],
+			},
+		]);
+		expect(catalogIndex(f).get("cat2")).toEqual({
+			art: { portrait: "https://c/offer.jpg" },
 		});
 	});
 
@@ -176,7 +211,7 @@ describe("the catcache art index", () => {
 			},
 			{ id: "empty", keyImages: [] },
 		]);
-		const idx = artIndex(f);
+		const idx = catalogIndex(f);
 		expect(idx.has("bad")).toBe(false);
 		expect(idx.has("empty")).toBe(false);
 	});
@@ -184,23 +219,27 @@ describe("the catcache art index", () => {
 	test("every failure path is an empty map, never a throw", () => {
 		// Best-effort by design: the format can lag a fresh install, and a title with no art is a
 		// far better outcome than a scan that dies.
-		expect(artIndex(path.join(installDir(), "absent.bin")).size).toBe(0);
+		expect(catalogIndex(path.join(installDir(), "absent.bin")).size).toBe(0);
 		const garbage = path.join(installDir(), "catcache.bin");
 		fs.writeFileSync(garbage, "not base64 at all !!!");
-		expect(artIndex(garbage).size).toBe(0);
+		expect(catalogIndex(garbage).size).toBe(0);
 		// Valid base64 that isn't a JSON array.
 		const notArray = path.join(installDir(), "catcache.bin");
 		fs.writeFileSync(
 			notArray,
 			Buffer.from(JSON.stringify({ nope: true }), "utf8").toString("base64"),
 		);
-		expect(artIndex(notArray).size).toBe(0);
+		expect(catalogIndex(notArray).size).toBe(0);
 	});
 });
 
 describe("the launcher tile", () => {
-	test("is not published — the host has no verified way to open the Epic launcher", () => {
+	test("is published only when switched on", () => {
+		// Off by default: a host older than 0.38 refuses the whole sync over an unknown value.
 		expect(launcherEntries({})).toEqual([]);
-		expect(launcherEntries({ launcher: true })).toEqual([]);
+		const [tile] = launcherEntries({ launcher: true });
+		expect(tile?.role).toBe("launcher");
+		expect(tile?.icon).toBe("epic");
+		expect(tile?.launch).toEqual({ kind: "launcher_ui", value: "epic" });
 	});
 });
