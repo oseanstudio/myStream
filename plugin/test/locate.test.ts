@@ -115,6 +115,11 @@ describe("readExport", () => {
 			// This is why adding one must never bump `SCHEMA` — a bump is refused outright by every
 			// plugin already in the field, turning an additive field into a total sync failure.
 			installDir: null,
+			developers: [],
+			publishers: [],
+			genres: [],
+			releaseYear: null,
+			description: null,
 			exe: null,
 			processName: null,
 		});

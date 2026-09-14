@@ -69,6 +69,13 @@ export const ExportedGame = Schema.Struct({
 	 *  play action's file name when no path resolved. The weakest signal, and the last one
 	 *  standing for a game that has no resolvable path at all. Becomes `detect.process_name`. */
 	processName: withDefault(Schema.NullOr(Schema.String), null),
+	/** Playnite's own metadata, added after the initial release like `exe` (see `SCHEMA`): an
+	 *  older exporter reports none, and the entries carry no metadata. `description` is plain text. */
+	developers: withDefault(Schema.Array(Schema.String), []),
+	publishers: withDefault(Schema.Array(Schema.String), []),
+	genres: withDefault(Schema.Array(Schema.String), []),
+	releaseYear: withDefault(Schema.NullOr(Schema.Number), null),
+	description: withDefault(Schema.NullOr(Schema.String), null),
 });
 export type ExportedGame = typeof ExportedGame.Type;
 

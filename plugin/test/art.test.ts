@@ -37,6 +37,11 @@ const game = (over: Partial<ExportedGame>): ExportedGame => ({
 	installDir: null,
 	exe: null,
 	processName: null,
+	developers: [],
+	publishers: [],
+	genres: [],
+	releaseYear: null,
+	description: null,
 	...over,
 });
 
