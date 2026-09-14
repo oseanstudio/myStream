@@ -95,7 +95,7 @@ describe("scanning a bottles root", () => {
 
 	test("maps programs to entries the host can launch through us", () => {
 		const { root, games } = makeRoot();
-		const [hades, rock] = scanRoot(root).map(toEntry);
+		const [hades, rock] = scanRoot(root).map((p) => toEntry(p));
 		expect(hades).toEqual({
 			external_id: `Games/${HADES}`,
 			title: "Hades",
