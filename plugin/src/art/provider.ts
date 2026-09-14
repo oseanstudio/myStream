@@ -114,6 +114,38 @@ export interface ArtProvider {
 	search?(term: string): Promise<ArtCandidate[]>;
 }
 
+/**
+ * `first`, and for a title it has nothing for, `second` — so a SteamGridDB miss is a libretro
+ * cover instead of a blank tile. The id names both, so verdicts cached under `first` alone
+ * re-resolve once and pick up the fallback. Picking a cover still searches `first`.
+ */
+export class FallbackProvider implements ArtProvider {
+	readonly id: string;
+	readonly matcherVersion: number;
+	readonly search?: (term: string) => Promise<ArtCandidate[]>;
+	private readonly first: ArtProvider;
+	private readonly second: ArtProvider;
+
+	constructor(first: ArtProvider, second: ArtProvider) {
+		this.first = first;
+		this.second = second;
+		this.id = `${first.id}+${second.id}`;
+		this.matcherVersion = first.matcherVersion * 100 + second.matcherVersion;
+		if (first.search) this.search = first.search.bind(first);
+	}
+
+	async resolve(
+		platform: Platform,
+		parsed: ParsedTitle,
+		identity?: ArtIdentity,
+	): Promise<Artwork | null> {
+		return (
+			(await this.first.resolve(platform, parsed, identity)) ??
+			this.second.resolve(platform, parsed, identity)
+		);
+	}
+}
+
 /** Pick the active provider for a config, or `null` when art is disabled / unavailable. */
 export const selectArtProvider = (
 	config: Config,
@@ -132,7 +164,10 @@ export const selectArtProvider = (
 			return null;
 		default: // "auto"
 			return key
-				? new SteamGridDbProvider(key, fetch, log)
+				? new FallbackProvider(
+						new SteamGridDbProvider(key, fetch, log),
+						new LibretroProvider(),
+					)
 				: new LibretroProvider();
 	}
 };
