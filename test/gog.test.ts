@@ -5,7 +5,12 @@ import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { launcherEntries, playTask } from "../src/plugin.js";
+import {
+	launcherEntries,
+	playTask,
+	productFromV2,
+	withProduct,
+} from "../src/plugin.js";
 
 /** A throwaway install dir holding a `goggame-<id>.info` with the given playTasks. */
 const withManifest = (
@@ -101,11 +106,63 @@ describe("play-task resolution", () => {
 });
 
 describe("the launcher tile", () => {
-	test("is not published — the host has no verified way to open Galaxy", () => {
-		// Emitting one would be refused with a 400 by `valid_launcher_ui`, which is the host
-		// telling us exactly this. The config switch exists so turning it on is a one-liner once
-		// that activation is verified.
+	test("is published only when switched on", () => {
+		// Off by default: a host older than 0.38 refuses the whole sync over an unknown value.
 		expect(launcherEntries({})).toEqual([]);
-		expect(launcherEntries({ launcher: true })).toEqual([]);
+		const [tile] = launcherEntries({ launcher: true });
+		expect(tile?.role).toBe("launcher");
+		expect(tile?.icon).toBe("gog");
+		expect(tile?.launch).toEqual({ kind: "launcher_ui", value: "gog" });
+	});
+});
+
+describe("the product lookup", () => {
+	test("maps the v2 product onto art and metadata", () => {
+		const p = productFromV2({
+			_links: {
+				boxArtImage: { href: "https://images.gog-statics.com/box.jpg" },
+				backgroundImage: { href: "https://images.gog-statics.com/bg.jpg" },
+				logo: { href: "http://images.gog-statics.com/logo.png" },
+			},
+			_embedded: {
+				developers: [{ name: "CD PROJEKT RED" }],
+				publisher: { name: "CD PROJEKT RED" },
+				product: { globalReleaseDate: "2015-05-19T00:00:00+02:00" },
+				tags: [{ name: "Role-playing" }, { name: "Fantasy" }],
+			},
+		});
+		// The logo is plain http, so it is dropped: clients render these URLs.
+		expect(p).toEqual({
+			portrait: "https://images.gog-statics.com/box.jpg",
+			hero: "https://images.gog-statics.com/bg.jpg",
+			developer: "CD PROJEKT RED",
+			publisher: "CD PROJEKT RED",
+			release_year: 2015,
+			genres: ["Role-playing", "Fantasy"],
+		});
+	});
+
+	test("junk yields an empty product, never a throw", () => {
+		expect(productFromV2(null)).toEqual({});
+		expect(productFromV2("nope")).toEqual({});
+		expect(
+			productFromV2({ _embedded: { product: { globalReleaseDate: "soon" } } }),
+		).toEqual({});
+	});
+
+	test("a cached product is laid over the registry entry", () => {
+		const e = {
+			external_id: "1",
+			title: "Game",
+			platform: "PC",
+		};
+		expect(withProduct(e, undefined)).toEqual(e);
+		expect(
+			withProduct(e, { portrait: "https://c/p.jpg", release_year: 2015 }),
+		).toEqual({
+			...e,
+			art: { portrait: "https://c/p.jpg" },
+			release_year: 2015,
+		});
 	});
 });
