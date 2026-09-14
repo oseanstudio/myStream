@@ -24,7 +24,11 @@ Ubisoft Connect registers every install in the registry, and that is all this pl
 - `HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Uplay Install <gameId>` —
   its `DisplayName` is the title. When Ubisoft wrote none, the install folder's name is used.
 
-No art: Ubisoft Connect keeps nothing usable on disk, and the plugin makes no network calls.
+Covers, the publisher and the game's own exe come from Connect's `configurations` cache
+(`%LocalAppData%\Ubisoft Game Launcher\cache\configuration\configurations`), which names each
+image on Ubisoft's asset CDN. The scan reads the file offline; clients fetch the images. The
+cache sits in the user's profile, so it needs the same one-time grant as the hive below — until
+then the games sync without covers and the log names the command.
 
 ## Letting the host read your hive
 
