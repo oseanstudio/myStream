@@ -243,6 +243,73 @@ const BY_CODE = new Map(
 	GAMES.flatMap((g) => g.codes.map((c) => [c, g] as const)),
 );
 
+const BLIZZARD = {
+	developer: "Blizzard Entertainment",
+	publisher: "Blizzard Entertainment",
+};
+const ACTIVISION = { publisher: "Activision" };
+const XBOX = { publisher: "Xbox Game Studios" };
+
+/**
+ * What product.db cannot say, by launch code. A field left out was not settled enough to state
+ * (co-developed titles, a regional re-release's year, the Call of Duty HQ hub).
+ */
+const META: Readonly<
+	Record<
+		string,
+		Pick<ProviderEntry, "developer" | "publisher" | "release_year">
+	>
+> = {
+	S1: { ...BLIZZARD, release_year: 1998 },
+	S2: { ...BLIZZARD, release_year: 2010 },
+	WoW: { ...BLIZZARD, release_year: 2004 },
+	WoW_wow_classic: { ...BLIZZARD, release_year: 2019 },
+	WoW_wow_classic_era: BLIZZARD,
+	Pro: { ...BLIZZARD, release_year: 2022 },
+	WTCG: { ...BLIZZARD, release_year: 2014 },
+	Hero: { ...BLIZZARD, release_year: 2015 },
+	D3: { ...BLIZZARD, release_year: 2012 },
+	D3CN: BLIZZARD,
+	Fen: { ...BLIZZARD, release_year: 2023 },
+	OSI: { publisher: BLIZZARD.publisher, release_year: 2021 },
+	ANBS: { publisher: BLIZZARD.publisher, release_year: 2022 },
+	D1: {
+		developer: "Blizzard North",
+		publisher: BLIZZARD.publisher,
+		release_year: 1996,
+	},
+	W1: { ...BLIZZARD, release_year: 1994 },
+	W1R: { ...BLIZZARD, release_year: 2024 },
+	W2BN: { ...BLIZZARD, release_year: 1999 },
+	W2: { ...BLIZZARD, release_year: 1999 },
+	W2R: { ...BLIZZARD, release_year: 2024 },
+	W3: { ...BLIZZARD, release_year: 2020 },
+	GRY: { ...BLIZZARD, release_year: 2023 },
+	RTRO: { ...BLIZZARD, release_year: 2021 },
+	VIPR: { ...ACTIVISION, developer: "Treyarch", release_year: 2018 },
+	ODIN: { ...ACTIVISION, developer: "Infinity Ward", release_year: 2019 },
+	LAZR: { ...ACTIVISION, developer: "Beenox", release_year: 2020 },
+	ZEUS: {
+		...ACTIVISION,
+		developer: "Treyarch, Raven Software",
+		release_year: 2020,
+	},
+	FORE: { ...ACTIVISION, developer: "Sledgehammer Games", release_year: 2021 },
+	AUKS: { ...ACTIVISION, developer: "Infinity Ward", release_year: 2022 },
+	PNTA: { ...ACTIVISION, developer: "Sledgehammer Games", release_year: 2023 },
+	CODHQ: ACTIVISION,
+	WLBY: { ...ACTIVISION, developer: "Toys for Bob", release_year: 2020 },
+	ARIS: {
+		developer: "id Software",
+		publisher: "Bethesda Softworks",
+		release_year: 2025,
+	},
+	SCOR: { ...XBOX, developer: "Rare", release_year: 2018 },
+	ARK: { ...XBOX, developer: "Obsidian Entertainment", release_year: 2025 },
+	LBRA: { ...ACTIVISION, developer: "Iron Galaxy", release_year: 2025 },
+	AQUA: { ...XBOX, developer: "Obsidian Entertainment", release_year: 2025 },
+};
+
 /** The table row for a product: `product_code` first, then `uid`, case-insensitively. */
 export const gameFor = (p: {
 	readonly uid: string;
@@ -269,7 +336,8 @@ export const normalizeInstallDir = (raw: string): string | undefined => {
  * The entry for one record, or `undefined` for anything not worth a tile: the client's own
  * records, or a product that is neither installed nor playable. An unknown product is still
  * emitted — its db code is the best available launch code — with the install folder's name as
- * its title. Whether the install dir exists is the scan's check, so this stays pure.
+ * its title and no metadata. Whether the install dir exists is the scan's check, so this stays
+ * pure.
  */
 export const toEntry = (
 	p: ProductInstall,
@@ -295,6 +363,7 @@ export const toEntry = (
 		// when the game itself exits.
 		detect: { install_dir: dir },
 		platform: "PC",
+		...(game ? META[game.launch] : {}),
 	};
 };
 
