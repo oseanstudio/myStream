@@ -100,8 +100,10 @@ export const artFile = (kind: string, slug: string): string | undefined => {
 		path.join(home, ".var/app/net.lutris.Lutris/cache/lutris"),
 	];
 	for (const root of roots) {
-		const p = path.join(root, kind, `${slug}.jpg`);
-		if (isFile(p)) return p;
+		for (const ext of ["jpg", "png"]) {
+			const p = path.join(root, kind, `${slug}.${ext}`);
+			if (isFile(p)) return p;
+		}
 	}
 	return undefined;
 };
@@ -111,7 +113,17 @@ interface GameRow {
 	slug: string | null;
 	name: string;
 	directory: string | null;
+	year: number | null;
+	platform: string | null;
 }
+
+/** Native and Wine titles are `"PC"` like every other store's; an emulated system keeps its name. */
+export const platformOf = (raw: string | null): string => {
+	const p = raw?.trim();
+	return !p || ["linux", "windows", "macos"].includes(p.toLowerCase())
+		? "PC"
+		: p;
+};
 
 /**
  * The tile that opens Lutris itself (design D4).
@@ -165,11 +177,11 @@ export const plugin = defineLibraryPlugin({
 			// disturbed by us.
 			const rows =
 				withReadOnlyDb(db, (h) =>
-					// `directory` is our only detect signal but is not load-bearing for the library, so
-					// a schema without it must not cost the whole source — the helper answers [] on a
+					// `directory`, `year` and `platform` are not load-bearing for the library, so a
+					// schema without one must not cost the whole source — the helper answers [] on a
 					// bad query, and the fallback keeps the titles.
 					h.query<GameRow>(
-						"SELECT id, slug, name, directory FROM games " +
+						"SELECT id, slug, name, directory, year, platform FROM games " +
 							"WHERE installed = 1 AND name IS NOT NULL AND name <> '' " +
 							"ORDER BY name COLLATE NOCASE",
 					),
@@ -179,7 +191,8 @@ export const plugin = defineLibraryPlugin({
 					? rows
 					: (withReadOnlyDb(db, (h) =>
 							h.query<GameRow>(
-								"SELECT id, slug, name, NULL AS directory FROM games " +
+								"SELECT id, slug, name, NULL AS directory, NULL AS year, " +
+									"NULL AS platform FROM games " +
 									"WHERE installed = 1 AND name IS NOT NULL AND name <> '' " +
 									"ORDER BY name COLLATE NOCASE",
 							),
@@ -203,7 +216,8 @@ export const plugin = defineLibraryPlugin({
 					// whole recipe; a game with none (an emulator entry pointing at a bare ROM) stays
 					// untracked, exactly as it did in-host.
 					...(dir ? { detect: { install_dir: dir } } : {}),
-					platform: "PC",
+					platform: platformOf(row.platform),
+					...(row.year && row.year > 1970 ? { release_year: row.year } : {}),
 				};
 			});
 		}),
