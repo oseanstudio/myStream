@@ -13,10 +13,12 @@
 // Runs under the plugin runner's principal, which on Windows is NT AUTHORITY\LocalService. Verified
 // on hardware 2026-08-06: HKLM is readable there (`HKLM\...\Valve\Steam` answered), so the registry
 // walk below works de-privileged. `HKCU` and user profiles are NOT readable, which is why nothing
-// here reaches for either.
+// here reaches for either. Covers and metadata come from GOG's public product API, cached on disk.
+import { makeCacheStore, pluginInfoLayer } from "@punktfunk/plugin-kit";
 import {
 	confinedJoin,
 	defineLibraryPlugin,
+	fetchJson,
 	isDir,
 	readJsonCapped,
 	regQueryValue,
@@ -33,15 +35,13 @@ const GAMES_KEY = "HKLM\\SOFTWARE\\WOW6432Node\\GOG.com\\Games";
 
 const GogConfig = Schema.Struct({
 	/**
-	 * Publish a tile that opens GOG Galaxy itself (design D4). OFF by default, and refused by the
-	 * host today: `launcher_ui` has no verified `"gog"` activation yet, so a tile would be a card
-	 * that does nothing. The switch exists so turning it on is a one-line change once the host
-	 * learns to open Galaxy.
+	 * Publish a tile that opens GOG Galaxy itself (design D4). Off by default: a host older than
+	 * 0.38 does not know the `gog` launcher and refuses the whole sync over it.
 	 */
 	launcher: Schema.Boolean.annotate({
 		title: "Show a GOG Galaxy tile",
 		description:
-			"Add a tile that opens GOG Galaxy itself. Not supported by the host yet.",
+			"Add a tile that opens GOG Galaxy itself. Needs host 0.38 or newer.",
 	}).pipe(
 		Schema.withDecodingDefaultKey(Effect.succeed(false), {
 			encodingStrategy: "omit",
@@ -97,18 +97,142 @@ export const playTask = (
 	return { exe, args: pick.arguments ?? "", workdir };
 };
 
+/** Art and metadata from GOG's product API. Product ids are stable, so it is cached per id. */
+const Product = Schema.Struct({
+	portrait: Schema.optionalKey(Schema.String),
+	hero: Schema.optionalKey(Schema.String),
+	logo: Schema.optionalKey(Schema.String),
+	developer: Schema.optionalKey(Schema.String),
+	publisher: Schema.optionalKey(Schema.String),
+	release_year: Schema.optionalKey(Schema.Number),
+	genres: Schema.optionalKey(Schema.Array(Schema.String)),
+});
+export type Product = typeof Product.Type;
+
+const at = (x: unknown, ...keys: string[]): unknown =>
+	keys.reduce<unknown>(
+		(o, k) =>
+			o !== null && typeof o === "object"
+				? (o as Record<string, unknown>)[k]
+				: undefined,
+		x,
+	);
+const str = (x: unknown): string | undefined =>
+	typeof x === "string" && x !== "" ? x : undefined;
+const names = (x: unknown): string[] =>
+	Array.isArray(x)
+		? x.map((e) => str(at(e, "name"))).filter((n) => n !== undefined)
+		: [];
+
 /**
- * The tile that opens GOG Galaxy itself (design D4) — see the `launcher` config field. Empty until
- * the host has a verified `launcher_ui` activation for Galaxy; emitting one now would be refused
- * with a 400, which is the host telling us exactly this.
- *
- * Its brand mark is already shipped by every client under the token `"gog"`
- * (punktfunk/assets/launcher-icons), so the entry this returns one day carries `icon: "gog"` and
- * needs no client release to look right.
+ * `api.gog.com/v2/games/<id>` → {@link Product}. No auth. `boxArtImage` is the 342×482 cover
+ * Galaxy shows; tags ("Role-playing", "Fantasy") stand in for genres. Only https art is kept.
  */
-export const launcherEntries = (_cfg: {
+export const productFromV2 = (v: unknown): Product => {
+	const href = (k: string) => {
+		const h = str(at(v, "_links", k, "href"));
+		return h?.startsWith("https://") ? h : undefined;
+	};
+	const portrait = href("boxArtImage");
+	const hero = href("galaxyBackgroundImage") ?? href("backgroundImage");
+	const logo = href("logo");
+	const developer = names(at(v, "_embedded", "developers")).join(", ");
+	const publisher = str(at(v, "_embedded", "publisher", "name"));
+	const year = Number(
+		String(at(v, "_embedded", "product", "globalReleaseDate") ?? "").slice(
+			0,
+			4,
+		),
+	);
+	const genres = names(at(v, "_embedded", "tags")).slice(0, 4);
+	return {
+		...(portrait ? { portrait } : {}),
+		...(hero ? { hero } : {}),
+		...(logo ? { logo } : {}),
+		...(developer ? { developer } : {}),
+		...(publisher ? { publisher } : {}),
+		...(year > 1970 ? { release_year: year } : {}),
+		...(genres.length > 0 ? { genres } : {}),
+	};
+};
+
+/** Lay a cached {@link Product} over an entry from the registry walk. */
+export const withProduct = (
+	e: ProviderEntry,
+	p: Product | undefined,
+): ProviderEntry => {
+	if (!p) return e;
+	const { portrait, hero, logo, ...meta } = p;
+	const art = {
+		...(portrait ? { portrait } : {}),
+		...(hero ? { hero } : {}),
+		...(logo ? { logo } : {}),
+	};
+	return { ...e, ...(Object.keys(art).length > 0 ? { art } : {}), ...meta };
+};
+
+/** Ids whose lookup failed in this process: retried after a restart, not on every poll. */
+const failed = new Set<string>();
+
+const lookup = (id: string) =>
+	fetchJson(`https://api.gog.com/v2/games/${id}?locale=en-US`).pipe(
+		Effect.map((v) => [id, productFromV2(v)] as const),
+		Effect.catch(() =>
+			Effect.sync(() => {
+				failed.add(id);
+				return undefined;
+			}),
+		),
+	);
+
+/** Installed games from the registry, before any art or metadata. */
+const scanRegistry = (): ProviderEntry[] => {
+	const out: ProviderEntry[] = [];
+	// The subkey name IS the GOG product id — and therefore the external_id, so the host
+	// composes `gog:<id>` byte-identically to the built-in scanner.
+	for (const id of regSubKeys(GAMES_KEY)) {
+		const key = `${GAMES_KEY}\\${id}`;
+		const install = regQueryValue(key, "PATH");
+		if (!install || !isDir(install)) continue;
+
+		const task = playTask(install, id);
+		// No resolvable play task = nothing to launch. The built-in scanner skipped these
+		// too, so the parity gate depends on skipping them here.
+		if (!task) continue;
+
+		out.push({
+			external_id: id,
+			title: regQueryValue(key, "GAMENAME") ?? id,
+			launch: {
+				kind: "gog",
+				value: `${task.exe}\t${task.args}\t${task.workdir}`,
+			},
+			// GOG runs the game's own exe, so the host owns the process and both detect
+			// signals are exact — no launcher hands off here.
+			detect: { exe: task.exe, install_dir: install },
+			platform: "PC",
+		});
+	}
+	return out;
+};
+
+/** The tile that opens GOG Galaxy itself (design D4), when the `launcher` switch is on. */
+export const launcherEntries = (cfg: {
 	launcher?: boolean;
-}): ProviderEntry[] => [];
+}): ProviderEntry[] =>
+	cfg.launcher
+		? [
+				{
+					// Game ids are digits, so this cannot collide with one.
+					external_id: "launcher",
+					title: "GOG Galaxy",
+					role: "launcher",
+					icon: "gog",
+					launch: { kind: "launcher_ui", value: "gog" },
+					platform: "PC",
+				},
+			]
+		: [];
 
 export const plugin = defineLibraryPlugin({
 	// One string: plugin id, provider id, store claim, and the id of the built-in scanner this
@@ -121,41 +245,29 @@ export const plugin = defineLibraryPlugin({
 	detect: (_cfg) => Effect.sync(() => regSubKeys(GAMES_KEY).length > 0),
 
 	scan: (_cfg) =>
-		Effect.sync(() => {
-			const out: ProviderEntry[] = [];
-			// The subkey name IS the GOG product id — and therefore the external_id, so the host
-			// composes `gog:<id>` byte-identically to the built-in scanner.
-			for (const id of regSubKeys(GAMES_KEY)) {
-				const key = `${GAMES_KEY}\\${id}`;
-				const install = regQueryValue(key, "PATH");
-				if (!install || !isDir(install)) continue;
-
-				const task = playTask(install, id);
-				// No resolvable play task = nothing to launch. The built-in scanner skipped these
-				// too, so the parity gate depends on skipping them here.
-				if (!task) continue;
-
-				out.push({
-					external_id: id,
-					title: regQueryValue(key, "GAMENAME") ?? id,
-					launch: {
-						kind: "gog",
-						value: `${task.exe}\t${task.args}\t${task.workdir}`,
-					},
-					// GOG runs the game's own exe, so the host owns the process and both detect
-					// signals are exact — no launcher hands off here.
-					detect: { exe: task.exe, install_dir: install },
-					platform: "PC",
-				});
+		Effect.gen(function* () {
+			const games = scanRegistry();
+			const cache = yield* makeCacheStore({
+				schema: Schema.Record(Schema.String, Product),
+				empty: {},
+				fileName: "products.json",
+			}).pipe(Effect.provide(pluginInfoLayer({ name: "gog" })));
+			const known = yield* cache.get;
+			const missing = games
+				.map((g) => g.external_id)
+				.filter((id) => /^\d+$/.test(id) && !(id in known) && !failed.has(id));
+			const fetched = yield* Effect.forEach(missing, lookup, {
+				concurrency: 4,
+			});
+			const found = Object.fromEntries(fetched.filter((x) => x !== undefined));
+			if (Object.keys(found).length > 0) {
+				yield* cache.update((c) => ({ ...c, ...found })).pipe(Effect.ignore);
 			}
-			return out;
+			const all = { ...known, ...found };
+			return games.map((g) => withProduct(g, all[g.external_id]));
 		}),
 
 	launchers: launcherEntries,
-
-	// Art is NOT emitted here. GOG covers come from the public api.gog.com, which the host's
-	// background warmer already resolves and caches by entry id — keeping it there means this
-	// plugin makes no network calls at all, and the reconcile payload stays tiny.
 
 	// A game is installed or removed by Galaxy writing the registry, which no filesystem watch can
 	// see; the kit's poll is the only trigger. Watch the install roots we know about so a manifest
