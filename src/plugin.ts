@@ -18,9 +18,13 @@
 // host completes the AUMID at launch time. That keeps D1 (the plugin supplies a validated value,
 // the host builds the command) and, unlike caching a PFN at install time, cannot go stale when a
 // package update changes the publisher hash.
+//
+// Covers and metadata come from Microsoft's public store catalog by StoreId, cached on disk.
 import * as path from "node:path";
+import { makeCacheStore, pluginInfoLayer } from "@punktfunk/plugin-kit";
 import {
 	defineLibraryPlugin,
+	fetchJson,
 	fileAccess,
 	grantCommand,
 	isFile,
@@ -49,14 +53,13 @@ const XboxConfig = Schema.Struct({
 			}),
 		),
 	/**
-	 * Publish a tile that opens the Xbox app itself (design D4). OFF by default, and refused by the
-	 * host today: `launcher_ui` has no verified `"xbox"` activation yet, so a tile would be a card
-	 * that does nothing. The switch exists so enabling it later is a one-line change.
+	 * Publish a tile that opens the Xbox app itself (design D4). Off by default: a host older than
+	 * 0.38 does not know the `xbox` launcher and refuses the whole sync over it.
 	 */
 	launcher: Schema.Boolean.annotate({
 		title: "Show an Xbox app tile",
 		description:
-			"Add a tile that opens the Xbox app itself. Not supported by the host yet.",
+			"Add a tile that opens the Xbox app itself. Needs host 0.38 or newer.",
 	}).pipe(
 		Schema.withDecodingDefaultKey(Effect.succeed(false), {
 			encodingStrategy: "omit",
@@ -84,6 +87,8 @@ export interface GameConfig {
 	readonly appId: string;
 	readonly title: string;
 	readonly storeId: string;
+	/** The first `<Executable>`'s `Name`, relative to `Content`; empty when absent. */
+	readonly exe: string;
 }
 
 const parser = new XMLParser({
@@ -94,11 +99,11 @@ const parser = new XMLParser({
 /**
  * Parse a `MicrosoftGame.config`.
  *
- * `identity` is `<Identity Name>`; `appId` is the first `<Executable>`'s `Id` (the AUMID app id,
- * typically "Game"). The title prefers `ShellVisuals@DefaultDisplayName`, but that can be an
- * unresolved `ms-resource:` reference — in which case it falls back to the install folder name, then
- * to the package name. All three fallbacks are carried over from the Rust scanner, because the
- * parity gate compares the resulting titles.
+ * `identity` is `<Identity Name>`; `appId` and `exe` are the first `<Executable>`'s `Id` (the AUMID
+ * app id, typically "Game") and `Name`. The title prefers `ShellVisuals@DefaultDisplayName`, but
+ * that can be an unresolved `ms-resource:` reference — in which case it falls back to the install
+ * folder name, then to the package name. All three fallbacks are carried over from the Rust
+ * scanner, because the parity gate compares the resulting titles.
  */
 export const parseGameConfig = (
 	text: string,
@@ -122,9 +127,12 @@ export const parseGameConfig = (
 	// an object rather than an array, so both shapes have to be accepted.
 	const list = root.ExecutableList as Record<string, unknown> | undefined;
 	const execs = list?.Executable;
-	const first = Array.isArray(execs) ? execs[0] : execs;
-	const appId = (first as Record<string, unknown> | undefined)?.["@Id"];
+	const first = (Array.isArray(execs) ? execs[0] : execs) as
+		| Record<string, unknown>
+		| undefined;
+	const appId = first?.["@Id"];
 	if (typeof appId !== "string" || !appId) return undefined;
+	const exe = typeof first?.["@Name"] === "string" ? first["@Name"] : "";
 
 	const ddn = (root.ShellVisuals as Record<string, unknown> | undefined)?.[
 		"@DefaultDisplayName"
@@ -147,21 +155,27 @@ export const parseGameConfig = (
 		appId,
 		title: displayName ?? folder ?? identity,
 		storeId,
+		exe,
 	};
 };
 
-/**
- * The tile that opens the Xbox app itself (design D4) — see the `launcher` config field. Empty
- * until the host has a verified `launcher_ui` activation for it; emitting one now would be refused
- * with a 400, which is the host saying exactly that.
- *
- * Its brand mark is already shipped by every client under the token `"xbox"`
- * (punktfunk/assets/launcher-icons), so the entry this returns one day carries `icon: "xbox"` and
- * needs no client release to look right.
- */
-export const launcherEntries = (_cfg: {
+/** The tile that opens the Xbox app itself (design D4), when the `launcher` switch is on. */
+export const launcherEntries = (cfg: {
 	launcher?: boolean;
-}): ProviderEntry[] => [];
+}): ProviderEntry[] =>
+	cfg.launcher
+		? [
+				{
+					// Store ids are upper-case, so this cannot collide with one.
+					external_id: "launcher",
+					title: "Xbox",
+					role: "launcher",
+					icon: "xbox",
+					launch: { kind: "launcher_ui", value: "xbox" },
+					platform: "PC",
+				},
+			]
+		: [];
 
 /** Every root to scan: the drive-root defaults plus whatever the operator added. */
 const roots = (cfg: { roots?: readonly string[] }): string[] => [
@@ -184,12 +198,8 @@ export const scanRoots = (
 		for (const folder of listDir(root)) {
 			// The presence of Content\MicrosoftGame.config is the GAME marker — that is what
 			// separates a GDK title from an ordinary UWP app.
-			const cfgPath = path.join(
-				root,
-				folder,
-				"Content",
-				"MicrosoftGame.config",
-			);
+			const content = path.join(root, folder, "Content");
+			const cfgPath = path.join(content, "MicrosoftGame.config");
 			// A folder with no config is simply not a game and stays silent; one we may not read
 			// IS a game we are dropping, so it is collected and reported.
 			const access = fileAccess(cfgPath);
@@ -213,21 +223,145 @@ export const scanRoots = (
 			if (seen.has(externalId)) continue;
 			seen.add(externalId);
 
+			// The Xbox app activates the package and exits, so the host never owns the game's
+			// process: the exe is the sharper signal, the install dir the fallback.
+			const install = path.join(root, folder);
+			const exe = g.exe ? path.join(content, g.exe) : "";
 			entries.push({
 				external_id: externalId,
 				title: g.title,
 				// `<Identity>!<AppId>` — the host resolves the publisher hash and builds the AUMID
 				// at launch (it can read AppRepository; this process cannot).
 				launch: { kind: "xbox", value: `${g.identity}!${g.appId}` },
-				// The install dir is the only detect signal available: the Xbox app activates the
-				// package and exits, so the host never owns the game's process.
-				detect: { install_dir: path.join(root, folder) },
+				detect:
+					exe && isFile(exe)
+						? { exe, install_dir: install }
+						: { install_dir: install },
 				platform: "PC",
 			});
 		}
 	}
 	return { entries, blocked };
 };
+
+/** Art and metadata from the store catalog. A StoreId is stable, so it is cached per id. */
+const Product = Schema.Struct({
+	portrait: Schema.optionalKey(Schema.String),
+	hero: Schema.optionalKey(Schema.String),
+	header: Schema.optionalKey(Schema.String),
+	logo: Schema.optionalKey(Schema.String),
+	description: Schema.optionalKey(Schema.String),
+	developer: Schema.optionalKey(Schema.String),
+	publisher: Schema.optionalKey(Schema.String),
+	release_year: Schema.optionalKey(Schema.Number),
+	genres: Schema.optionalKey(Schema.Array(Schema.String)),
+});
+export type Product = typeof Product.Type;
+
+const at = (x: unknown, ...keys: (string | number)[]): unknown =>
+	keys.reduce<unknown>(
+		(o, k) =>
+			o !== null && typeof o === "object"
+				? (o as Record<string | number, unknown>)[k]
+				: undefined,
+		x,
+	);
+const str = (x: unknown): string | undefined =>
+	typeof x === "string" && x.trim() !== "" ? x.trim() : undefined;
+
+/**
+ * One `displaycatalog` product → its StoreId and {@link Product}. Images are picked by
+ * `ImagePurpose`; their `//host/…` URIs get an `https:` scheme, and anything else is dropped.
+ */
+export const productFromCatalog = (
+	p: unknown,
+): readonly [string, Product] | undefined => {
+	const id = str(at(p, "ProductId"));
+	if (!id) return undefined;
+	const lp = at(p, "LocalizedProperties", 0);
+	const images = new Map<string, string>();
+	const list = at(lp, "Images");
+	for (const img of Array.isArray(list) ? list : []) {
+		const purpose = str(at(img, "ImagePurpose"));
+		const uri = str(at(img, "Uri"));
+		if (!purpose || !uri || images.has(purpose)) continue;
+		const url = uri.startsWith("//") ? `https:${uri}` : uri;
+		if (url.startsWith("https://")) images.set(purpose, url);
+	}
+	// A poster is 2:3; branded key art (584×800) is the closest stand-in.
+	const portrait = images.get("Poster") ?? images.get("BrandedKeyArt");
+	const hero = images.get("SuperHeroArt") ?? images.get("Hero");
+	const header = images.get("TitledHeroArt");
+	const logo = images.get("Logo");
+	const description = str(at(lp, "ShortDescription"));
+	const developer = str(at(lp, "DeveloperName"));
+	const publisher = str(at(lp, "PublisherName"));
+	const year = Number(
+		String(at(p, "MarketProperties", 0, "OriginalReleaseDate") ?? "").slice(
+			0,
+			4,
+		),
+	);
+	const category = str(at(p, "Properties", "Category"));
+	return [
+		id,
+		{
+			...(portrait ? { portrait } : {}),
+			...(hero ? { hero } : {}),
+			...(header ? { header } : {}),
+			...(logo ? { logo } : {}),
+			...(description ? { description } : {}),
+			...(developer ? { developer } : {}),
+			...(publisher ? { publisher } : {}),
+			...(year > 1970 ? { release_year: year } : {}),
+			...(category ? { genres: [category] } : {}),
+		},
+	];
+};
+
+/** Lay a cached {@link Product} over an entry from the root walk. */
+export const withProduct = (
+	e: ProviderEntry,
+	p: Product | undefined,
+): ProviderEntry => {
+	if (!p) return e;
+	const { portrait, hero, header, logo, ...meta } = p;
+	const art = {
+		...(portrait ? { portrait } : {}),
+		...(hero ? { hero } : {}),
+		...(header ? { header } : {}),
+		...(logo ? { logo } : {}),
+	};
+	return { ...e, ...(Object.keys(art).length > 0 ? { art } : {}), ...meta };
+};
+
+/** StoreIds whose lookup failed in this process: retried after a restart, not on every poll. */
+const failed = new Set<string>();
+
+/**
+ * One catalog request for up to 20 StoreIds. An id the catalog does not return is cached as an
+ * empty product, so a delisted title is not asked for again.
+ */
+const lookup = (ids: readonly string[]) =>
+	fetchJson(
+		`https://displaycatalog.mp.microsoft.com/v7.0/products?bigIds=${ids.join(",")}&market=US&languages=en-us`,
+	).pipe(
+		Effect.map((v) => {
+			const products = at(v, "Products");
+			const found = new Map(
+				(Array.isArray(products) ? products : [])
+					.map(productFromCatalog)
+					.filter((x) => x !== undefined),
+			);
+			return ids.map((id) => [id, found.get(id) ?? {}] as const);
+		}),
+		Effect.catch(() =>
+			Effect.sync(() => {
+				for (const id of ids) failed.add(id);
+				return [];
+			}),
+		),
+	);
 
 export const plugin = defineLibraryPlugin({
 	// One string: plugin id, provider id, store claim, and the id of the built-in scanner this
@@ -259,14 +393,34 @@ export const plugin = defineLibraryPlugin({
 						`${grant ? ` — grant it with: ${grant}` : ""}`,
 				);
 			}
-			return entries;
+
+			const cache = yield* makeCacheStore({
+				schema: Schema.Record(Schema.String, Product),
+				empty: {},
+				fileName: "products.json",
+			}).pipe(Effect.provide(pluginInfoLayer({ name: "xbox" })));
+			const known = yield* cache.get;
+			// Entries keyed by the Identity fallback have no StoreId to look up.
+			const missing = entries
+				.map((e) => e.external_id)
+				.filter(
+					(id) =>
+						/^[0-9A-Z]{12}$/.test(id) && !(id in known) && !failed.has(id),
+				);
+			const batches: string[][] = [];
+			for (let i = 0; i < missing.length; i += 20) {
+				batches.push(missing.slice(i, i + 20));
+			}
+			const fetched = (yield* Effect.forEach(batches, lookup)).flat();
+			const found = Object.fromEntries(fetched);
+			if (fetched.length > 0) {
+				yield* cache.update((c) => ({ ...c, ...found })).pipe(Effect.ignore);
+			}
+			const all = { ...known, ...found };
+			return entries.map((e) => withProduct(e, all[e.external_id]));
 		}),
 
 	launchers: launcherEntries,
-
-	// Art is NOT emitted here. Xbox covers come from the unofficial displaycatalog keyed by StoreId,
-	// which the host's background warmer already resolves and caches by entry id — keeping it there
-	// means this plugin makes no network calls at all.
 
 	// Installing or removing a title rewrites its root.
 	watchDirs: (cfg) => roots(cfg).filter((r) => listDir(r).length > 0),
