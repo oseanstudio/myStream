@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Timers;
 using Playnite.SDK;
 using Playnite.SDK.Data;
@@ -419,7 +420,31 @@ namespace PunktfunkSync
                 InstallDir = installDir,
                 Exe = exe,
                 ProcessName = ResolveProcessName(action, exe),
+                Developers = Names(g.Developers),
+                Publishers = Names(g.Publishers),
+                Genres = Names(g.Genres),
+                ReleaseYear = g.ReleaseDate?.Year,
+                Description = PlainText(g.Description),
             };
+        }
+
+        private static List<string> Names<T>(IEnumerable<T> items) where T : DatabaseObject =>
+            items?.Select(i => i.Name).Where(n => !string.IsNullOrWhiteSpace(n)).ToList()
+                ?? new List<string>();
+
+        /// <summary>
+        /// Playnite's HTML description as one plain paragraph, cut at a word near 600 characters.
+        /// Clients show it as text, and a whole store page per game would bloat every export.
+        /// </summary>
+        private static string PlainText(string html)
+        {
+            if (string.IsNullOrWhiteSpace(html)) return null;
+            var text = System.Net.WebUtility.HtmlDecode(Regex.Replace(html, "<[^>]+>", " "));
+            text = Regex.Replace(text, @"\s+", " ").Trim();
+            if (text.Length == 0) return null;
+            if (text.Length <= 600) return text;
+            var cut = text.LastIndexOf(' ', 600);
+            return text.Substring(0, cut > 400 ? cut : 600) + "…";
         }
 
         private void Export(string reason)

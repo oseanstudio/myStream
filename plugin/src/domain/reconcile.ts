@@ -66,6 +66,41 @@ export const detectFor = (g: ExportedGame): ProviderEntry["detect"] => {
 	return Object.keys(hint).length > 0 ? hint : undefined;
 };
 
+/** Playnite names PC platforms "PC (Windows)"; every other store says "PC". */
+export const platformFor = (
+	platforms: ReadonlyArray<string>,
+): string | undefined => {
+	const p = trimmed(platforms[0]);
+	return p === undefined ? undefined : /^pc\b/i.test(p) ? "PC" : p;
+};
+
+/** The entry's metadata from Playnite's own fields; absent ones stay absent. */
+export const metaFor = (
+	g: ExportedGame,
+): Pick<
+	ProviderEntry,
+	| "platform"
+	| "developer"
+	| "publisher"
+	| "release_year"
+	| "genres"
+	| "description"
+> => {
+	const platform = platformFor(g.platforms);
+	const developer = g.developers.join(", ");
+	const publisher = g.publishers.join(", ");
+	const description = trimmed(g.description);
+	const year = g.releaseYear ?? 0;
+	return {
+		...(platform ? { platform } : {}),
+		...(developer ? { developer } : {}),
+		...(publisher ? { publisher } : {}),
+		...(year > 1970 ? { release_year: year } : {}),
+		...(g.genres.length > 0 ? { genres: g.genres } : {}),
+		...(description ? { description } : {}),
+	};
+};
+
 export interface ComputeInput {
 	readonly exp: LibraryExport;
 	readonly config: Config;
@@ -159,6 +194,7 @@ export const computeEntries = ({
 			// `art` and `detect` are optionalKeys — omit them, never set them to undefined.
 			...(art ? { art } : {}),
 			...(detect ? { detect } : {}),
+			...metaFor(g),
 		});
 		const key = sourceKey(g);
 		perSource[key] = (perSource[key] ?? 0) + 1;

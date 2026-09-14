@@ -65,6 +65,23 @@ namespace PunktfunkSync
         // to tell this game is running. Worth sending when nothing above resolved to a real path.
         [SerializationPropertyName("processName")]
         public string ProcessName { get; set; }
+
+        // Playnite's own metadata, empty or null where it has none. Additive, so no Schema bump.
+        [SerializationPropertyName("developers")]
+        public List<string> Developers { get; set; }
+
+        [SerializationPropertyName("publishers")]
+        public List<string> Publishers { get; set; }
+
+        [SerializationPropertyName("genres")]
+        public List<string> Genres { get; set; }
+
+        [SerializationPropertyName("releaseYear")]
+        public int? ReleaseYear { get; set; }
+
+        // Plain text: Playnite stores HTML, and clients render this as text.
+        [SerializationPropertyName("description")]
+        public string Description { get; set; }
     }
 
     public class PlayniteInfo
