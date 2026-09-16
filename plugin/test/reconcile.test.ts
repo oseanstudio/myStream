@@ -12,6 +12,9 @@ const RA: DetectedEmulator = {
 	template: "{exe} -f -L {core} {rom}",
 	supportsArchives: true,
 	exeToken: "'/usr/bin/retroarch'",
+	// Detection always records the program it found for a non-Flatpak emulator; the manifest's
+	// template takes that path, not the quoted token.
+	exePath: "/usr/bin/retroarch",
 	via: "path",
 	coresDir: "/cores",
 	cores: ["snes9x"],
@@ -48,33 +51,24 @@ const run = (
 	});
 
 describe("computeDesired", () => {
-	test("produces a quoted launch command with the resolved core path", () => {
-		const { entries, commands } = run({}, [cand("Chrono Trigger (USA).sfc")]);
+	test("names an exec template and the values the host fills it with", () => {
+		const { entries } = run({}, [cand("Chrono Trigger (USA).sfc")]);
 		expect(entries).toHaveLength(1);
-		// The ENTRY names itself and carries nothing executable: the host refuses
-		// `launch.kind = "command"` from a plugin, and one such field anywhere in the payload
-		// refuses the whole reconcile (which is how every ROM stopped reaching the library).
+		// No command travels with the entry, and none is composed here: the template lives in this
+		// package's manifest and the host builds the argv from these values.
 		expect(entries[0]).toMatchObject({
 			external_id: "snes/Chrono Trigger (USA).sfc",
 			title: "Chrono Trigger",
-			launch: { kind: "plugin", value: "snes/Chrono Trigger (USA).sfc" },
+			launch: {
+				kind: "exec",
+				value: "retroarch",
+				args: [
+					{ name: "exe", value: "/usr/bin/retroarch" },
+					{ name: "core", value: "/cores/snes9x_libretro.so" },
+					{ name: "rom", value: "/roms/snes/Chrono Trigger (USA).sfc" },
+				],
+			},
 		});
-		// The command still exists, still quoted, still with the resolved core — it now travels to
-		// the host at launch time instead of on the entry.
-		expect(commands["snes/Chrono Trigger (USA).sfc"]).toBe(
-			"'/usr/bin/retroarch' -f -L '/cores/snes9x_libretro.so' '/roms/snes/Chrono Trigger (USA).sfc'",
-		);
-	});
-
-	test("commands are keyed by external_id and never outlive their entry", () => {
-		// The cap drops entries; a command for a tile the host was never given would be an answer to
-		// a question it can never ask.
-		const { entries, commands } = run({ sync: { maxEntries: 1 } }, [
-			cand("Chrono Trigger (USA).sfc"),
-			cand("Terranigma (Europe) (Rev 1).sfc"),
-		]);
-		expect(entries).toHaveLength(1);
-		expect(Object.keys(commands)).toEqual(entries.map((e) => e.external_id));
 	});
 
 	test("closeOnEnd is refused with a warning instead of poisoning the reconcile", () => {
@@ -130,19 +124,27 @@ describe("computeDesired", () => {
 	test("every entry carries a detect hint, with the emulator binary when it is known", () => {
 		// Why this matters: the dominant launch shape is `flatpak run <emulator>`, whose child exits
 		// immediately — without a hint the host loses the game and both lifetime behaviours go quiet.
-		const withPath = { ...RA, exePath: "/usr/bin/retroarch" };
-		const { entries } = run({}, [cand("Chrono Trigger (USA).sfc")], {}, [
-			withPath,
-		]);
+		const { entries } = run({}, [cand("Chrono Trigger (USA).sfc")]);
 		expect(entries[0]?.detect).toMatchObject({
 			install_dir: "/roms/snes",
 			exe: "/usr/bin/retroarch",
 			process_name: "retroarch",
 		});
 
-		// An emulator we could not resolve to a real path (a flatpak) still gets the install dir.
-		const { entries: flatpak } = run({}, [cand("Chrono Trigger (USA).sfc")]);
+		// A Flatpak emulator resolves to no path of ours, and still gets the install dir.
+		const asFlatpak: DetectedEmulator = {
+			...RA,
+			exeToken: "flatpak run org.libretro.RetroArch",
+			via: "flatpak",
+			appId: "org.libretro.RetroArch",
+			exePath: undefined,
+		};
+		const { entries: flatpak } = run({}, [cand("Chrono Trigger (USA).sfc")], {}, [
+			asFlatpak,
+		]);
 		expect(flatpak[0]?.detect).toEqual({ install_dir: "/roms/snes" });
+		// …and it names the manifest's flatpak template, which bakes the app id in.
+		expect(flatpak[0]?.launch?.value).toBe("retroarch-flatpak");
 	});
 
 	test("a folder-shaped title's detect hint names the GAME folder", () => {

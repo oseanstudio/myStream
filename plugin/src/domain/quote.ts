@@ -1,6 +1,6 @@
-// The security-critical seam (design §10.1). ROM *filenames* are untrusted input that ends up inside
-// a `sh -c` / `cmd.exe /c` string executed as the host user. Every path that reaches a
-// `LaunchSpec.value` MUST go through here — never string-concatenate an un-quoted path.
+// Quoting for the two places a path still becomes part of a command STRING: the `exeToken` the UI
+// shows, and `close.ts`'s taskkill/pkill lines. Launch itself no longer builds a string — the host
+// assembles the argv from the manifest template, so a ROM filename is one argument there.
 //
 //   - POSIX (`sh -c`): single-quote wrapping is *fully general* — inside single quotes every byte is
 //     literal, and the one escape needed is the single quote itself (`'` → `'\''`). Nothing is ever
@@ -67,64 +67,3 @@ export const quoteWindows = (s: string): QuoteResult => {
 /** The quoting function for a given host OS. */
 export const quoteFor = (os: Os): ((s: string) => QuoteResult) =>
 	os === "windows" ? quoteWindows : quotePosix;
-
-export type RenderResult =
-	| { ok: true; command: string }
-	| { ok: false; reason: string };
-
-export interface RenderVars {
-	/**
-	 * The launcher token, inserted **verbatim** (already a valid, trusted command fragment): either a
-	 * per-OS-quoted absolute path or a wrapper like `flatpak run org.libretro.RetroArch`. Produced by
-	 * the emulator detector (§ `emulators.ts`), never from untrusted ROM data — so it is not re-quoted
-	 * here (quoting a multi-word `flatpak run …` would break it).
-	 */
-	exe: string;
-	/** The ROM path — **untrusted** filename data; quoted per-OS (or refused on Windows). */
-	rom: string;
-	/** The core path (RetroArch) — semi-trusted; quoted per-OS. */
-	core?: string;
-}
-
-/**
- * Render a launch command from a template with `{exe}`, `{core}`, `{rom}` placeholders. `{rom}` and
- * `{core}` are quoted per-OS (a hostile Windows value fails the whole render → the ROM is skipped);
- * `{exe}` is a trusted pre-formed token inserted verbatim. `extraArgs` is operator-typed trusted
- * input, appended verbatim (design §6).
- */
-export const renderCommand = (
-	template: string,
-	vars: RenderVars,
-	os: Os,
-	extraArgs?: string,
-): RenderResult => {
-	const quote = quoteFor(os);
-	const subs = new Map<string, string>();
-	subs.set("exe", vars.exe); // verbatim — trusted launcher token
-	for (const [key, value] of [
-		["rom", vars.rom],
-		["core", vars.core],
-	] as const) {
-		if (value === undefined) continue;
-		const q = quote(value);
-		if (!q.ok) return { ok: false, reason: `${key}: ${q.reason}` };
-		subs.set(key, q.value);
-	}
-	// Every `{placeholder}` in the template must resolve — an unknown one is a template bug, not a
-	// runtime skip.
-	for (const match of template.matchAll(/\{(\w+)\}/g)) {
-		const key = match[1];
-		if (key !== undefined && !subs.has(key)) {
-			return {
-				ok: false,
-				reason: `template placeholder {${key}} has no value`,
-			};
-		}
-	}
-	const command = template.replace(
-		/\{(\w+)\}/g,
-		(_all, key: string) => subs.get(key) ?? "",
-	);
-	const extra = extraArgs?.trim();
-	return { ok: true, command: extra ? `${command} ${extra}` : command };
-};
