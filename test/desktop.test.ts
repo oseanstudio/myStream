@@ -9,7 +9,6 @@ import {
 	cleanExec,
 	iconFile,
 	parseDesktopEntry,
-	resolveLaunch,
 	scanDirs,
 	toEntry,
 } from "../src/plugin.js";
@@ -128,13 +127,13 @@ describe("scan", () => {
 		expect(scan().find((g) => g.id === "dup.desktop")?.name).toBe("First");
 	});
 
-	test("a game becomes a plugin-launched entry with its icon as art", () => {
+	test("a game becomes an entry the host launches by desktop id", () => {
 		const roots = [path.join(root, "home"), path.join(root, "usr")];
 		const quail = toEntry(scan().find((g) => g.id === "quail.desktop")!, roots);
 		expect(quail).toEqual({
 			external_id: "quail.desktop",
 			title: "Quail",
-			launch: { kind: "plugin", value: "quail.desktop" },
+			launch: { kind: "desktop_id", value: "quail.desktop" },
 			art: {
 				header: `file://${path.join(root, "home/icons/hicolor/128x128/apps/quail.png")}`,
 			},
@@ -159,24 +158,19 @@ describe("scan", () => {
 });
 
 describe("launch", () => {
-	test("a native game runs its cleaned Exec from Path", () => {
-		expect(resolveLaunch([user, system], "quail.desktop")).toEqual({
-			command: 'quail --map --title 100% "a b"',
-			cwd: "/opt/quail",
+	test("an entry publishes its desktop id, not a command", () => {
+		const games = scanDirs([user, system]);
+		const quail = games.find((g) => g.id === "quail.desktop");
+		expect(toEntry(quail!, []).launch).toEqual({
+			kind: "desktop_id",
+			value: "quail.desktop",
 		});
 	});
 
-	test("a Flatpak game runs through flatpak run", () => {
-		expect(resolveLaunch([user, system], "org.example.Flap.desktop")).toEqual({
-			command: "flatpak run org.example.Flap",
-		});
-	});
-
-	test("an id that was never published answers null", () => {
-		expect(resolveLaunch([user, system], "nope.desktop")).toBeNull();
-		// Present on disk but filtered out: still not launchable.
-		expect(resolveLaunch([user, system], "Half-Life.desktop")).toBeNull();
-		expect(resolveLaunch([user, system], "hidden.desktop")).toBeNull();
+	test("what the menu hides, we never publish", () => {
+		const ids = scanDirs([user, system]).map((g) => g.id);
+		expect(ids).not.toContain("hidden.desktop");
+		expect(ids).not.toContain("Half-Life.desktop");
 	});
 });
 
