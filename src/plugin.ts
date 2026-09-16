@@ -6,7 +6,6 @@
 // `defineLibraryPlugin`. The host never had a built-in itch scanner, so there is no parity baseline.
 import * as os from "node:os";
 import * as path from "node:path";
-import type { PluginLaunchTarget } from "@punktfunk/plugin-kit";
 import {
 	confinedJoin,
 	defineLibraryPlugin,
@@ -200,9 +199,16 @@ export const scanDb = (db: string, platform: Platform): ProviderEntry[] =>
 			out.push({
 				external_id: String(row.id),
 				title,
-				// The host cannot name an itch game itself: it hands the cave id back at launch
-				// time and `launchTarget` answers with the command.
-				launch: { kind: "plugin", value: String(row.id) },
+				// The host runs the game itself, from our manifest's `game` template: it checks
+				// both paths against the directories this plugin may reach before spawning.
+				launch: {
+					kind: "exec",
+					value: "game",
+					args: [
+						{ name: "exe", value: exe },
+						{ name: "dir", value: dir },
+					],
+				},
 				detect: { install_dir: dir, exe },
 				...(portrait
 					? { art: { portrait, ...(wide ? { header: wide, hero: wide } : {}) } }
@@ -215,25 +221,6 @@ export const scanDb = (db: string, platform: Platform): ProviderEntry[] =>
 		}
 		return out;
 	}) ?? [];
-
-/**
- * What the host runs for a cave id: the executable, quoted for the platform's shell, from its
- * install dir. `null` for an id the scan does not publish — a forged entry gets a 404, never a
- * command.
- */
-export const launchTarget = (
-	db: string,
-	platform: Platform,
-	entry: string,
-): PluginLaunchTarget | null => {
-	const hit = scanDb(db, platform).find((e) => e.external_id === entry);
-	const exe = hit?.detect?.exe;
-	const cwd = hit?.detect?.install_dir;
-	if (!exe || !cwd) return null;
-	const command =
-		platform === "windows" ? `"${exe}"` : `'${exe.replace(/'/g, "'\\''")}'`;
-	return { command, cwd };
-};
 
 export const plugin = defineLibraryPlugin({
 	// One string: plugin id, provider id and store claim, matching the package and repo names.
@@ -257,12 +244,6 @@ export const plugin = defineLibraryPlugin({
 			const denied = deniedDatabase(cfg);
 			if (denied) yield* Effect.logWarning(grantHint(denied));
 			return [];
-		}),
-
-	launch: (cfg, entry) =>
-		Effect.sync(() => {
-			const db = findDatabase(cfg);
-			return db ? launchTarget(db, hostPlatform(), entry) : null;
 		}),
 
 	// The itch app rewrites butler.db on every install and uninstall.

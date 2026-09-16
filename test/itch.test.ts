@@ -8,7 +8,6 @@ import * as path from "node:path";
 import {
 	deniedDatabase,
 	grantHint,
-	launchTarget,
 	pickCandidate,
 	scanDb,
 } from "../src/plugin.js";
@@ -153,7 +152,14 @@ describe("scanDb", () => {
 		expect(got[0]).toEqual({
 			external_id: "c-quail",
 			title: "Quail",
-			launch: { kind: "plugin", value: "c-quail" },
+			launch: {
+				kind: "exec",
+				value: "game",
+				args: [
+					{ name: "exe", value: path.join(location, "quail", "Quail.x86_64") },
+					{ name: "dir", value: path.join(location, "quail") },
+				],
+			},
 			detect: {
 				install_dir: path.join(location, "quail"),
 				exe: path.join(location, "quail", "Quail.x86_64"),
@@ -218,23 +224,29 @@ describe("pickCandidate", () => {
 	});
 });
 
-describe("launchTarget", () => {
-	test("quotes the executable for the platform's shell, from the install dir", () => {
-		const exe = path.join(location, "quail", "Quail.x86_64");
-		expect(launchTarget(db, "linux", "c-quail")).toEqual({
-			command: `'${exe}'`,
-			cwd: path.join(location, "quail"),
+describe("launch", () => {
+	test("publishes the executable and its install dir, not a command", () => {
+		const quail = scanDb(db, "linux").find((e) => e.external_id === "c-quail");
+		expect(quail?.launch).toEqual({
+			kind: "exec",
+			value: "game",
+			args: [
+				{ name: "exe", value: path.join(location, "quail", "Quail.x86_64") },
+				{ name: "dir", value: path.join(location, "quail") },
+			],
 		});
-		expect(launchTarget(db, "windows", "c-quail")).toEqual({
-			command: `"${path.join(location, "quail", "Quail.exe")}"`,
-			cwd: path.join(location, "quail"),
+		const win = scanDb(db, "windows").find((e) => e.external_id === "c-quail");
+		expect(win?.launch?.args?.[0]).toEqual({
+			name: "exe",
+			value: path.join(location, "quail", "Quail.exe"),
 		});
 	});
 
-	test("answers null for an id the scan does not publish", () => {
-		expect(launchTarget(db, "linux", "c-nope")).toBeNull();
-		// Published on Windows only: the Linux scan never named it, so Linux must not run it.
-		expect(launchTarget(db, "linux", "c-win")).toBeNull();
+	test("a cave with no candidate for this platform is never published", () => {
+		// Published on Windows only: the Linux scan never names it, so Linux cannot run it.
+		const ids = scanDb(db, "linux").map((e) => e.external_id);
+		expect(ids).not.toContain("c-win");
+		expect(ids).not.toContain("c-nope");
 	});
 });
 
