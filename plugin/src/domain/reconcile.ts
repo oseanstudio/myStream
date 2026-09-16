@@ -58,16 +58,6 @@ export interface SyncReport {
 export interface DesiredResult {
 	entries: ProviderEntry[];
 	report: SyncReport;
-	/**
-	 * `external_id → the command line to run`, for the entries in {@link entries}.
-	 *
-	 * The command does NOT travel to the host with the entry any more. The host refuses
-	 * `launch.kind = "command"` from a plugin outright — an executed-as-the-host-user field is the
-	 * operator's own token alone — so an entry now carries `kind: "plugin"` plus its `external_id`,
-	 * and the host asks us what to run at launch time (`serveUi({launch})`). This map is that
-	 * answer, recomputed by the same pure pass that produced the entries so the two can never drift.
-	 */
-	commands: Record<string, string>;
 }
 
 /** Last path segment, for either separator — the host may be Windows and the paths are its own. */
@@ -226,7 +216,6 @@ export const computeDesired = (params: {
 	const warnings: string[] = [];
 
 	const entries: ProviderEntry[] = [];
-	const commands: Record<string, string> = {};
 	const perPlatform: Record<string, number> = {};
 	// `prep` is the OTHER field the host refuses from a plugin (it is a command run as the host
 	// user), and one of them anywhere in the payload refuses the entire reconcile — so honouring
@@ -265,10 +254,14 @@ export const computeDesired = (params: {
 		} = {
 			external_id: p.externalId,
 			title,
-			// The entry names itself and nothing executable; the host asks us for the command at
-			// launch time (see `DesiredResult.commands`). `kind: "command"` here is refused by the
-			// host for the whole reconcile, not just this entry — it is the operator's field alone.
-			launch: { kind: "plugin", value: p.externalId },
+			// The entry names a template in THIS package's manifest and the values for it. The
+			// host checks each value and builds the argv; no command line exists on our side, and
+			// `kind: "command"` is refused from a plugin outright — that is the operator's field.
+			launch: {
+				kind: "exec",
+				value: resolution.plan.template,
+				args: [...resolution.plan.args],
+			},
 			// Library metadata (host GameMeta, flat on the wire): the two fields a ROM
 			// scan actually knows. Platform drives the console's badge + `?platform=`
 			// filter; region comes verbatim from the No-Intro tags ("USA, Europe").
@@ -313,7 +306,6 @@ export const computeDesired = (params: {
 		if (artwork && Object.keys(artwork).length > 0) entry.art = artwork;
 
 		entries.push(entry);
-		commands[p.externalId] = resolution.value;
 		perPlatform[p.platform.id] = (perPlatform[p.platform.id] ?? 0) + 1;
 	}
 
@@ -331,13 +323,9 @@ export const computeDesired = (params: {
 	// Keep the two in lockstep past the cap: a command for a tile the host was never given would be
 	// an answer to a question it can never ask.
 	const kept = new Set(entries.map((e) => e.external_id));
-	for (const id of Object.keys(commands)) {
-		if (!kept.has(id)) delete commands[id];
-	}
 
 	return {
 		entries,
-		commands,
 		report: {
 			considered: survivors.length,
 			included: entries.length,

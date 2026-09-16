@@ -7,7 +7,6 @@ import * as nodePath from "node:path";
 import {
 	type LastSync,
 	makeSyncEngine,
-	type PluginLaunchTarget,
 	ProviderClient,
 	type SyncEngine,
 } from "@punktfunk/plugin-kit";
@@ -67,13 +66,6 @@ export interface RomSyncService {
 	readonly blocked: Effect.Effect<ReadonlyArray<BlockedPath>>;
 	/** Candidate games for a term — the Library page's cover picker (`POST /api/art/search`). */
 	readonly searchArt: (term: string) => Effect.Effect<ArtSearchResult, string>;
-	/**
-	 * What to run for one of our own entries — the host's `/__launch` ask, wired in `index.ts`.
-	 * `null` means "we do not publish that entry", which is what makes a forged library entry inert.
-	 */
-	readonly resolveLaunch: (
-		entry: string,
-	) => Effect.Effect<PluginLaunchTarget | null>;
 	readonly status: Effect.Effect<EngineStatus>;
 	/** The SSE feed: a full EngineStatus on every engine transition. */
 	readonly statusChanges: Stream.Stream<EngineStatus>;
@@ -246,7 +238,6 @@ function make(): Effect.Effect<
 		 * plugin), so this is what answers the host's `/__launch` ask when a client picks a ROM
 		 * tile. Refreshed by every compute, which is what keeps it honest across a config edit.
 		 */
-		let launchCommands: Record<string, string> = {};
 
 		const computeWith = (withWarm: boolean) =>
 			Effect.gen(function* () {
@@ -265,7 +256,6 @@ function make(): Effect.Effect<
 					meta: cached.meta,
 					os,
 				});
-				launchCommands = result.commands;
 				return { entries: result.entries, report: result.report };
 			});
 
@@ -296,21 +286,6 @@ function make(): Effect.Effect<
 						thumb: c.thumb,
 					})),
 				};
-			});
-
-		const resolveLaunch = (
-			entry: string,
-		): Effect.Effect<PluginLaunchTarget | null> =>
-			Effect.gen(function* () {
-				const hit = launchCommands[entry];
-				if (hit !== undefined) return { command: hit };
-				// A miss is not yet "not ours": the map is empty until the first compute lands, and a
-				// ROM added since the last sync has no entry in it either. Recompute once — WITHOUT
-				// art warming, which is network I/O the host is not waiting on — before answering
-				// null, which the host reads as "this plugin disowns the entry".
-				yield* computeWith(false).pipe(Effect.ignore);
-				const second = launchCommands[entry];
-				return second === undefined ? null : { command: second };
 			});
 
 		const engine = yield* makeSyncEngine<
@@ -362,7 +337,6 @@ function make(): Effect.Effect<
 			detect,
 			blocked,
 			searchArt,
-			resolveLaunch,
 			status,
 			// A fresh subscriber gets the CURRENT status immediately, then one frame per
 			// engine transition — so the console's live view is right the moment it

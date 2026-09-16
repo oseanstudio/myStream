@@ -1,9 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import {
-	quotePosix,
-	quoteWindows,
-	renderCommand,
-} from "../src/domain/quote.js";
+import { quotePosix, quoteWindows } from "../src/domain/quote.js";
 
 describe("quotePosix", () => {
 	test("wraps a plain path in single quotes", () => {
@@ -72,52 +68,5 @@ describe("quoteWindows", () => {
 	test("doubles a trailing backslash run so the closing quote is not escaped", () => {
 		const r = quoteWindows("C:\\dir\\");
 		expect(r.ok && r.value).toBe('"C:\\dir\\\\"');
-	});
-});
-
-describe("renderCommand", () => {
-	test("POSIX: quotes rom + core, inserts exe verbatim", () => {
-		const r = renderCommand(
-			"{exe} -f -L {core} {rom}",
-			{
-				exe: "flatpak run org.libretro.RetroArch",
-				rom: "/roms/Chrono Trigger (USA).sfc",
-				core: "/cores/snes9x_libretro.so",
-			},
-			"linux",
-		);
-		expect(r).toEqual({
-			ok: true,
-			command:
-				"flatpak run org.libretro.RetroArch -f -L '/cores/snes9x_libretro.so' '/roms/Chrono Trigger (USA).sfc'",
-		});
-	});
-
-	test("Windows: a hostile ROM name fails the whole render", () => {
-		const r = renderCommand(
-			"{exe} {rom}",
-			{ exe: '"C:\\ra.exe"', rom: "C:\\roms\\a&b.sfc" },
-			"windows",
-		);
-		expect(r.ok).toBe(false);
-	});
-
-	test("appends trusted extra args verbatim", () => {
-		const r = renderCommand(
-			"{exe} {rom}",
-			{ exe: "mgba", rom: "/x.gba" },
-			"linux",
-			"--scale 4",
-		);
-		expect(r.ok && r.command).toBe("mgba '/x.gba' --scale 4");
-	});
-
-	test("errors on an unfilled placeholder", () => {
-		const r = renderCommand(
-			"{exe} -L {core} {rom}",
-			{ exe: "ra", rom: "/x.sfc" },
-			"linux",
-		);
-		expect(r.ok).toBe(false);
 	});
 });
