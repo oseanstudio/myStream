@@ -44,5 +44,27 @@
 		"@biomejs/biome": "^2.5.2",
 		"@types/bun": "^1.3.0",
 		"typescript": "^5.9.3"
+	},
+	"punktfunk": {
+		"schema": 1,
+		"id": "itch",
+		"reads": [
+			"~/.config/itch",
+			"~/.var/app/io.itch.itch/config/itch",
+			"~/AppData/Roaming/itch",
+			"~/AppData/Local/itch"
+		],
+		"network": false,
+		"exec": {
+			"game": {
+				"exe": "{exe}",
+				"args": [],
+				"params": {
+					"exe": "path",
+					"dir": "path"
+				},
+				"cwd": "{dir}"
+			}
+		}
 	}
 }
