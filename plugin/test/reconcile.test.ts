@@ -139,9 +139,12 @@ describe("computeDesired", () => {
 			appId: "org.libretro.RetroArch",
 			exePath: undefined,
 		};
-		const { entries: flatpak } = run({}, [cand("Chrono Trigger (USA).sfc")], {}, [
-			asFlatpak,
-		]);
+		const { entries: flatpak } = run(
+			{},
+			[cand("Chrono Trigger (USA).sfc")],
+			{},
+			[asFlatpak],
+		);
 		expect(flatpak[0]?.detect).toEqual({ install_dir: "/roms/snes" });
 		// …and it names the manifest's flatpak template, which bakes the app id in.
 		expect(flatpak[0]?.launch?.value).toBe("retroarch-flatpak");

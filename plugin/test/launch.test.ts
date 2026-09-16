@@ -117,7 +117,12 @@ describe("resolveLaunch", () => {
 
 describe("splitExtraArgs", () => {
 	test("keeps a quoted run whole and drops empty ones", () => {
-		expect(splitExtraArgs(`-a "b c" 'd e' f`)).toEqual(["-a", "b c", "d e", "f"]);
+		expect(splitExtraArgs(`-a "b c" 'd e' f`)).toEqual([
+			"-a",
+			"b c",
+			"d e",
+			"f",
+		]);
 		expect(splitExtraArgs(undefined)).toEqual([]);
 		expect(splitExtraArgs("   ")).toEqual([]);
 	});

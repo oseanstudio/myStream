@@ -91,6 +91,8 @@ if (import.meta.main) {
 		console.log("manifest up to date");
 	} else {
 		await Bun.write(file, text);
-		console.log(`wrote ${Object.keys(next.punktfunk.exec).length} exec templates`);
+		console.log(
+			`wrote ${Object.keys(next.punktfunk.exec).length} exec templates`,
+		);
 	}
 }

@@ -104,7 +104,10 @@ export const resolveLaunch = (params: {
 	if (!det) {
 		const [exe, ...rest] = template.trim().split(/\s+/);
 		if (!exe || exe.startsWith("{")) {
-			return { ok: false, reason: `emulator "${launch.emulator}" not detected` };
+			return {
+				ok: false,
+				reason: `emulator "${launch.emulator}" not detected`,
+			};
 		}
 		const args: LaunchArg[] = [{ name: "exe", value: exe }];
 		for (const token of rest) {
@@ -129,7 +132,10 @@ export const resolveLaunch = (params: {
 	const args: LaunchArg[] = [];
 	if (!flatpak) {
 		if (!det.exePath) {
-			return { ok: false, reason: `emulator "${launch.emulator}" not detected` };
+			return {
+				ok: false,
+				reason: `emulator "${launch.emulator}" not detected`,
+			};
 		}
 		args.push({ name: "exe", value: det.exePath });
 	}

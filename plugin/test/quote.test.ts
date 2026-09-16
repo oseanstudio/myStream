@@ -1,8 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import {
-	quotePosix,
-	quoteWindows,
-} from "../src/domain/quote.js";
+import { quotePosix, quoteWindows } from "../src/domain/quote.js";
 
 describe("quotePosix", () => {
 	test("wraps a plain path in single quotes", () => {
