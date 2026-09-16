@@ -1,10 +1,9 @@
 // The Bottles library source: the programs you added to your Bottles prefixes, in the host's
-// library. `scan` reads each bottle's `bottle.yml`; `launch` answers the host's launch-time ask
-// with a `bottles-cli run` line, since the host has no launch kind of its own for Bottles.
+// library. `scan` reads each bottle's `bottle.yml` and publishes an `exec` entry naming one of the
+// two `bottles-cli` templates in our package manifest — the host builds the command line itself.
 // Everything else — store claim, sync engine, `__config`, the CLI verbs — is the kit's.
 import * as os from "node:os";
 import * as path from "node:path";
-import type { PluginLaunchTarget } from "@punktfunk/plugin-kit";
 import {
 	confinedJoin,
 	defineLibraryPlugin,
@@ -160,7 +159,18 @@ export const libraryCovers = (root: string): Map<string, string> => {
 export const toEntry = (p: BottleProgram, cover?: string): ProviderEntry => ({
 	external_id: `${path.basename(p.bottleDir)}/${p.id}`,
 	title: p.name,
-	launch: { kind: "plugin", value: `${p.bottleDir}/${p.id}` },
+	// The host runs one of the two `exec` templates in our package manifest; we supply the bottle
+	// and program NAMES, which is all bottles-cli matches on. A bottle under the Flatpak data dir
+	// is invisible to a native `bottles-cli` and vice versa, so its location picks the template;
+	// PATH only breaks the tie for a custom directory.
+	launch: {
+		kind: "exec",
+		value: usesFlatpak(p.bottleDir) ? "flatpak" : "native",
+		args: [
+			{ name: "bottle", value: p.bottle },
+			{ name: "program", value: p.name },
+		],
+	},
 	...(cover ? { art: { portrait: fileUrl(cover) } } : {}),
 	// `bottles-cli run` hands off to wine, so the install dir is what lets the host see the
 	// program exit.
@@ -172,35 +182,9 @@ export const toEntry = (p: BottleProgram, cover?: string): ProviderEntry => ({
 	platform: "PC",
 });
 
-/** POSIX single-quoting: the host runs the line through a shell. */
-const sq = (s: string): string => `'${s.replace(/'/g, "'\\''")}'`;
-
-/**
- * The line the host runs. `-p` is matched by bottles-cli against the stored program's `name`,
- * `-b` against the bottle's `Name`, so both go through verbatim, quoted.
- */
-export const launchCommand = (p: BottleProgram, flatpak: boolean): string =>
-	`${flatpak ? "flatpak run --command=bottles-cli com.usebottles.bottles" : "bottles-cli"} run -b ${sq(p.bottle)} -p ${sq(p.name)}`;
-
-/**
- * Answer a launch key (`<bottleDir>/<id>`) against a fresh scan; `null` for anything not
- * published, which the kit turns into the 404 that keeps a forged entry inert. A bottle under the
- * Flatpak data dir is invisible to a native `bottles-cli` and vice versa, so the bottle's location
- * picks the CLI; PATH only breaks the tie for a custom directory.
- */
-export const resolveLaunch = (
-	roots: ReadonlyArray<string>,
-	key: string,
-): PluginLaunchTarget | null => {
-	const p = roots
-		.flatMap(scanRoot)
-		.find((p) => `${p.bottleDir}/${p.id}` === key);
-	if (!p) return null;
-	const flatpak =
-		p.bottleDir.startsWith(`${flatpakData()}/`) ||
-		Bun.which("bottles-cli") === null;
-	return { command: launchCommand(p, flatpak) };
-};
+/** Which of the manifest's two templates reaches this bottle. */
+export const usesFlatpak = (bottleDir: string): boolean =>
+	bottleDir.startsWith(`${flatpakData()}/`) || Bun.which("bottles-cli") === null;
 
 const linux = process.platform === "linux";
 
@@ -223,8 +207,6 @@ export const plugin = defineLibraryPlugin({
 					})
 				: [],
 		),
-
-	launch: (cfg, key) => Effect.sync(() => resolveLaunch(bottleRoots(cfg), key)),
 
 	// `bottle.yml` sits one level below each root; the kit's watcher is recursive on Linux.
 	watchDirs: bottleRoots,
