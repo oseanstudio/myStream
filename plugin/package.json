@@ -46,5 +46,16 @@
 		"@types/bun": "^1.3.0",
 		"@virtualhere/contract": "workspace:*",
 		"typescript": "^5.9.3"
+	},
+	"punktfunk": {
+		"schema": 1,
+		"id": "virtualhere",
+		"reads": [
+			"/tmp/vhclient_response"
+		],
+		"writes": [
+			"/tmp/vhclient"
+		],
+		"network": true
 	}
 }
