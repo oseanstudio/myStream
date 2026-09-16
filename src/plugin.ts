@@ -184,7 +184,8 @@ export const toEntry = (p: BottleProgram, cover?: string): ProviderEntry => ({
 
 /** Which of the manifest's two templates reaches this bottle. */
 export const usesFlatpak = (bottleDir: string): boolean =>
-	bottleDir.startsWith(`${flatpakData()}/`) || Bun.which("bottles-cli") === null;
+	bottleDir.startsWith(`${flatpakData()}/`) ||
+	Bun.which("bottles-cli") === null;
 
 const linux = process.platform === "linux";
 

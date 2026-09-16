@@ -4,11 +4,7 @@ import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import {
-	usesFlatpak,
-	scanRoot,
-	toEntry,
-} from "../src/plugin.js";
+import { scanRoot, toEntry, usesFlatpak } from "../src/plugin.js";
 
 const HADES = "0f3e1e2a-1111-4c2b-9b1e-000000000001";
 const ROCK = "0f3e1e2a-1111-4c2b-9b1e-000000000002";
@@ -147,8 +143,8 @@ describe("launching", () => {
 	});
 
 	test("a bottle under the Flatpak data dir takes the flatpak template", () => {
-		expect(usesFlatpak("/home/u/.var/app/com.usebottles.bottles/data/bottles/Games")).toBe(
-			true,
-		);
+		expect(
+			usesFlatpak("/home/u/.var/app/com.usebottles.bottles/data/bottles/Games"),
+		).toBe(true);
 	});
 });
