@@ -4,12 +4,7 @@ import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import {
-	launchCommand,
-	resolveLaunch,
-	scanRoot,
-	toEntry,
-} from "../src/plugin.js";
+import { scanRoot, toEntry, usesFlatpak } from "../src/plugin.js";
 
 const HADES = "0f3e1e2a-1111-4c2b-9b1e-000000000001";
 const ROCK = "0f3e1e2a-1111-4c2b-9b1e-000000000002";
@@ -99,7 +94,15 @@ describe("scanning a bottles root", () => {
 		expect(hades).toEqual({
 			external_id: `Games/${HADES}`,
 			title: "Hades",
-			launch: { kind: "plugin", value: `${games}/${HADES}` },
+			launch: {
+				kind: "exec",
+				// Which template depends on whether this box has a native bottles-cli.
+				value: usesFlatpak(games) ? "flatpak" : "native",
+				args: [
+					{ name: "bottle", value: "Games" },
+					{ name: "program", value: "Hades" },
+				],
+			},
 			detect: {
 				install_dir: path.join(games, "drive_c/Program Files/Hades"),
 				exe: path.join(games, "drive_c/Program Files/Hades/Hades.exe"),
@@ -121,28 +124,27 @@ describe("scanning a bottles root", () => {
 });
 
 describe("launching", () => {
-	test("quotes bottle and program names for the shell, native and Flatpak", () => {
+	test("publishes the bottle and program names, not a command line", () => {
 		const { root } = makeRoot();
 		const [hades, rock] = scanRoot(root);
-		expect(launchCommand(hades!, false)).toBe(
-			"bottles-cli run -b 'Games' -p 'Hades'",
-		);
-		expect(launchCommand(rock!, false)).toBe(
-			"bottles-cli run -b 'Games' -p 'Rock '\\''n'\\'' Roll'",
-		);
-		expect(launchCommand(hades!, true)).toBe(
-			"flatpak run --command=bottles-cli com.usebottles.bottles run -b 'Games' -p 'Hades'",
-		);
+		expect(toEntry(hades!).launch).toEqual({
+			kind: "exec",
+			value: usesFlatpak(root) ? "flatpak" : "native",
+			args: [
+				{ name: "bottle", value: "Games" },
+				{ name: "program", value: "Hades" },
+			],
+		});
+		// A quote in a program name is just a value here; the host quotes it into one argv element.
+		expect(toEntry(rock!).launch?.args).toEqual([
+			{ name: "bottle", value: "Games" },
+			{ name: "program", value: "Rock 'n' Roll" },
+		]);
 	});
 
-	test("resolves a published key and disowns everything else", () => {
-		const { root, games } = makeRoot();
-		expect(resolveLaunch([root], `${games}/${HADES}`)?.command).toEndWith(
-			"run -b 'Games' -p 'Hades'",
-		);
-		// A removed program was never published, so its key is as foreign as a made-up one.
-		expect(resolveLaunch([root], `${games}/${GONE}`)).toBeNull();
-		expect(resolveLaunch([root], "nope")).toBeNull();
-		expect(resolveLaunch([], `${games}/${HADES}`)).toBeNull();
+	test("a bottle under the Flatpak data dir takes the flatpak template", () => {
+		expect(
+			usesFlatpak("/home/u/.var/app/com.usebottles.bottles/data/bottles/Games"),
+		).toBe(true);
 	});
 });
