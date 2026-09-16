@@ -3,7 +3,6 @@
 // hand-written launcher — and it skips the launchers themselves plus the shortcuts they write.
 import * as os from "node:os";
 import * as path from "node:path";
-import type { PluginLaunchTarget } from "@punktfunk/plugin-kit";
 import {
 	defineLibraryPlugin,
 	fileUrl,
@@ -284,29 +283,15 @@ export const toEntry = (
 	return {
 		external_id: game.id,
 		title: game.name,
-		// No command is stored: the host asks back at launch time and `resolveLaunch` answers.
-		launch: { kind: "plugin", value: game.id },
+		// The id of the entry, nothing more: the host reads that .desktop file's own `Exec` line
+		// at launch, so no command of ours is ever stored or answered.
+		launch: { kind: "desktop_id", value: game.id },
 		...(icon ? { art: { header: fileUrl(icon) } } : {}),
 		platform: "PC",
 		...(game.comment ? { description: game.comment } : {}),
 		...(game.genres ? { genres: game.genres } : {}),
 		...(game.keywords ? { tags: game.keywords } : {}),
 	};
-};
-
-/** What the host runs for one game: `flatpak run <app-id>`, or the Exec line with `Path=` as cwd. */
-export const launchTarget = (game: DesktopGame): PluginLaunchTarget =>
-	game.flatpak
-		? { command: `flatpak run ${game.flatpak}` }
-		: { command: cleanExec(game.exec), ...(game.cwd ? { cwd: game.cwd } : {}) };
-
-/** Re-scans on every ask (cheap), so an id resolves only to what a file on disk says right now. */
-export const resolveLaunch = (
-	dirs: readonly string[],
-	id: string,
-): PluginLaunchTarget | null => {
-	const game = scanDirs(dirs).find((g) => g.id === id);
-	return game ? launchTarget(game) : null;
 };
 
 const linux = process.platform === "linux";
@@ -324,11 +309,6 @@ export const plugin = defineLibraryPlugin({
 			const roots = dataRoots();
 			return scanDirs(applicationDirs(cfg)).map((g) => toEntry(g, roots));
 		}),
-
-	launch: (cfg, entry) =>
-		Effect.sync(() =>
-			linux ? resolveLaunch(applicationDirs(cfg), entry) : null,
-		),
 
 	watchDirs: (cfg) => applicationDirs(cfg).filter(isDir),
 });
