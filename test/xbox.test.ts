@@ -7,8 +7,10 @@ import * as os from "node:os";
 import * as path from "node:path";
 import {
 	launcherEntries,
+	parseAppxManifest,
 	parseGameConfig,
 	productFromCatalog,
+	scanPackages,
 	scanRoots,
 	withProduct,
 } from "../src/plugin.js";
@@ -158,6 +160,12 @@ describe("the store catalog", () => {
 	test("a product without an id is skipped, and a bare one is empty", () => {
 		expect(productFromCatalog({})).toBeUndefined();
 		expect(productFromCatalog({ ProductId: "X" })).toEqual(["X", {}]);
+		// A delisted title's release date is the catalog's 9998 sentinel, not a year.
+		const delisted = {
+			ProductId: "X",
+			MarketProperties: [{ OriginalReleaseDate: "9998-12-30T00:00:00Z" }],
+		};
+		expect(productFromCatalog(delisted)).toEqual(["X", {}]);
 	});
 
 	test("a cached product is laid over the walked entry", () => {
@@ -233,5 +241,96 @@ describe("walking a root", () => {
 		} finally {
 			fs.chmodSync(locked, 0o700);
 		}
+	});
+});
+
+const manifest = (opts: { name?: string; display?: string; app?: boolean }) =>
+	`<?xml version="1.0" encoding="utf-8"?>
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10">
+  <Identity Name="${opts.name ?? "Microsoft.OpusPG"}" Publisher="CN=x" Version="1.0.125.2" />
+  <Properties><DisplayName>${opts.display ?? "Forza Horizon 3"}</DisplayName></Properties>
+  ${opts.app === false ? "" : '<Applications><Application Id="OpusReleaseFinal" Executable="forza.exe" EntryPoint="Forza.App" /></Applications>'}
+</Package>`;
+
+describe("UWP titles the Xbox app installed", () => {
+	test("a manifest yields the identity, the first application and a literal name", () => {
+		expect(parseAppxManifest(manifest({}))).toEqual({
+			identity: "Microsoft.OpusPG",
+			appId: "OpusReleaseFinal",
+			title: "Forza Horizon 3",
+			exe: "forza.exe",
+		});
+		// An unresolved resource name is no title; a package with no application is no game.
+		expect(
+			parseAppxManifest(manifest({ display: "ms-resource:AppName" }))?.title,
+		).toBe("");
+		expect(parseAppxManifest(manifest({ app: false }))).toBeUndefined();
+		expect(parseAppxManifest("not xml <")).toBeUndefined();
+	});
+
+	test("the Gaming Services list becomes xbox entries, minus what the root walk found", () => {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "xbox-uwp-"));
+		const install = (name: string, text: string) => {
+			const d = path.join(dir, name);
+			fs.mkdirSync(d);
+			fs.writeFileSync(path.join(d, "AppxManifest.xml"), text);
+			return d;
+		};
+		const paths: Record<string, string> = {
+			Forza_1_x64__8wekyb3d8bbwe: install("forza", manifest({})),
+			Halo_1_x64__8wekyb3d8bbwe: install(
+				"halo",
+				manifest({ name: "Microsoft.Halo" }),
+			),
+		};
+		fs.writeFileSync(path.join(dir, "forza", "forza.exe"), "MZ");
+		const reg = {
+			values: () => [
+				{
+					name: "Forza_1_x64__8wekyb3d8bbwe",
+					data: "{A}#Microsoft.OpusPG_8wekyb3d8bbwe",
+				},
+				{
+					name: "Halo_1_x64__8wekyb3d8bbwe",
+					data: "{A}#Microsoft.Halo_8wekyb3d8bbwe",
+				},
+				// No install path, and a family name that is not one: both dropped.
+				{ name: "Gone_1_x64__8wekyb3d8bbwe", data: "{A}#Gone_8wekyb3d8bbwe" },
+				{ name: "Forza_1_x64__8wekyb3d8bbwe", data: "{A}#../evil" },
+			],
+			value: (key: string) => paths[key.split("\\").at(-1) ?? ""],
+		};
+
+		const got = scanPackages(new Set(["Microsoft.Halo"]), reg);
+		expect(got).toEqual([
+			{
+				pfn: "Microsoft.OpusPG_8wekyb3d8bbwe",
+				entry: {
+					external_id: "Microsoft.OpusPG",
+					title: "Forza Horizon 3",
+					launch: { kind: "xbox", value: "Microsoft.OpusPG!OpusReleaseFinal" },
+					detect: {
+						exe: path.join(dir, "forza", "forza.exe"),
+						install_dir: path.join(dir, "forza"),
+					},
+					platform: "PC",
+				},
+			},
+		]);
+	});
+
+	test("the catalog names a title only where the scan fell back to the identity", () => {
+		const entry = (title: string) => ({
+			external_id: "Microsoft.OpusPG",
+			title,
+			launch: { kind: "xbox", value: "Microsoft.OpusPG!App" },
+		});
+		const product = { title: "Forza Horizon 3" };
+		expect(withProduct(entry("Microsoft.OpusPG"), product).title).toBe(
+			"Forza Horizon 3",
+		);
+		expect(withProduct(entry("My Own Name"), product).title).toBe(
+			"My Own Name",
+		);
 	});
 });
