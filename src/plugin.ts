@@ -1,4 +1,4 @@
-// The Xbox / Game Pass library source: your installed GDK titles, in the host's library.
+// The Xbox / Game Pass library source: your installed Xbox app titles, in the host's library.
 //
 // Everything below `scan` is Xbox-specific parsing. Everything else — claiming the `xbox` store so
 // these entries keep the ids the host's own scanner gave them, the sync engine, the `__config`
@@ -31,6 +31,8 @@ import {
 	listDir,
 	MAX_MANIFEST_BYTES,
 	readTextCapped,
+	regQueryValue,
+	regQueryValues,
 } from "@punktfunk/plugin-kit/library";
 import type { ProviderEntry } from "@punktfunk/plugin-kit/wire";
 import { Effect, Schema } from "effect";
@@ -70,8 +72,8 @@ const XboxConfig = Schema.Struct({
 /**
  * Default GDK install roots: `<drive>:\XboxGames` on every fixed drive C–Z, exactly as the host's
  * scanner did. A custom folder (the undocumented `.GamingRoot`) is not covered — the `roots` config
- * field is the escape hatch. Pure-UWP Store games under the ACL-locked `WindowsApps` are missed the
- * same way they always were.
+ * field is the escape hatch. Pure-UWP titles live under the ACL-locked `WindowsApps` and come from
+ * {@link scanPackages} instead.
  */
 const defaultRoots = (): string[] => {
 	const out: string[] = [];
@@ -244,8 +246,99 @@ export const scanRoots = (
 	return { entries, blocked };
 };
 
+/** What one UWP `AppxManifest.xml` yields. `title` is empty for an `ms-resource:` name. */
+export interface PackageManifest {
+	readonly identity: string;
+	readonly appId: string;
+	readonly title: string;
+	readonly exe: string;
+}
+
+/** Parse an `AppxManifest.xml`: the package identity and its first `<Application>`. */
+export const parseAppxManifest = (
+	text: string,
+): PackageManifest | undefined => {
+	let doc: Record<string, unknown>;
+	try {
+		doc = parser.parse(text) as Record<string, unknown>;
+	} catch {
+		return undefined;
+	}
+	const identity = at(doc, "Package", "Identity", "@Name");
+	const apps = at(doc, "Package", "Applications", "Application");
+	const first = Array.isArray(apps) ? apps[0] : apps;
+	const appId = at(first, "@Id");
+	// A package with no application is DLC or a content pack, not something to launch.
+	if (typeof identity !== "string" || !identity) return undefined;
+	if (typeof appId !== "string" || !appId) return undefined;
+	const name = at(doc, "Package", "Properties", "DisplayName");
+	const exe = at(first, "@Executable");
+	return {
+		identity,
+		appId,
+		title:
+			typeof name === "string" && !name.startsWith("ms-resource") ? name : "",
+		exe: typeof exe === "string" ? exe : "",
+	};
+};
+
+/** One value per game package the Xbox app installed: `<PackageFullName>` = `{guid}#<PFN>`. */
+const GAMING_PACKAGES =
+	"HKLM\\SOFTWARE\\Microsoft\\GamingServices\\PackageRepository\\Package";
+/** `<PackageFullName>\Path` is the install dir. `WindowsApps` itself cannot be listed. */
+const APPMODEL_PACKAGES =
+	"HKLM\\SOFTWARE\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppModel\\PackageRepository\\Packages";
+
+/** The registry reads {@link scanPackages} makes, injectable so the walk runs off Windows. */
+export interface PackageRegistry {
+	readonly values: (key: string) => readonly { name: string; data: string }[];
+	readonly value: (key: string, name: string) => string | undefined;
+}
+
+/**
+ * Every title the Xbox app installed that the root walk did not find: the UWP-era ones, which
+ * carry no `MicrosoftGame.config`. Keyed by Identity, since a manifest holds no StoreId. `pfn`
+ * is for the catalog lookup only — the host still completes the AUMID itself.
+ */
+export const scanPackages = (
+	found: ReadonlySet<string>,
+	reg: PackageRegistry = { values: regQueryValues, value: regQueryValue },
+): { entry: ProviderEntry; pfn: string }[] => {
+	const out: { entry: ProviderEntry; pfn: string }[] = [];
+	const seen = new Set(found);
+	for (const { name: full, data } of reg.values(GAMING_PACKAGES)) {
+		const pfn = data.split("#")[1] ?? "";
+		const install = reg.value(`${APPMODEL_PACKAGES}\\${full}`, "Path");
+		if (!install || !/^[\w.-]+_[a-z0-9]{13}$/.test(pfn)) continue;
+		const text = readTextCapped(
+			path.join(install, "AppxManifest.xml"),
+			MAX_MANIFEST_BYTES,
+		);
+		const m = text ? parseAppxManifest(text) : undefined;
+		if (!m || seen.has(m.identity)) continue;
+		seen.add(m.identity);
+		const exe = m.exe ? path.join(install, m.exe) : "";
+		out.push({
+			pfn,
+			entry: {
+				external_id: m.identity,
+				// An unresolved name falls back to the Identity; the catalog title replaces it.
+				title: m.title || m.identity,
+				launch: { kind: "xbox", value: `${m.identity}!${m.appId}` },
+				detect:
+					exe && isFile(exe)
+						? { exe, install_dir: install }
+						: { install_dir: install },
+				platform: "PC",
+			},
+		});
+	}
+	return out;
+};
+
 /** Art and metadata from the store catalog. A StoreId is stable, so it is cached per id. */
 const Product = Schema.Struct({
+	title: Schema.optionalKey(Schema.String),
 	portrait: Schema.optionalKey(Schema.String),
 	hero: Schema.optionalKey(Schema.String),
 	header: Schema.optionalKey(Schema.String),
@@ -293,6 +386,7 @@ export const productFromCatalog = (
 	const hero = images.get("SuperHeroArt") ?? images.get("Hero");
 	const header = images.get("TitledHeroArt");
 	const logo = images.get("Logo");
+	const title = str(at(lp, "ProductTitle"));
 	const description = str(at(lp, "ShortDescription"));
 	const developer = str(at(lp, "DeveloperName"));
 	const publisher = str(at(lp, "PublisherName"));
@@ -306,6 +400,7 @@ export const productFromCatalog = (
 	return [
 		id,
 		{
+			...(title ? { title } : {}),
 			...(portrait ? { portrait } : {}),
 			...(hero ? { hero } : {}),
 			...(header ? { header } : {}),
@@ -313,7 +408,8 @@ export const productFromCatalog = (
 			...(description ? { description } : {}),
 			...(developer ? { developer } : {}),
 			...(publisher ? { publisher } : {}),
-			...(year > 1970 ? { release_year: year } : {}),
+			// A delisted title carries the catalog's 9998 sentinel.
+			...(year > 1970 && year < 2100 ? { release_year: year } : {}),
 			...(category ? { genres: [category] } : {}),
 		},
 	];
@@ -325,14 +421,21 @@ export const withProduct = (
 	p: Product | undefined,
 ): ProviderEntry => {
 	if (!p) return e;
-	const { portrait, hero, header, logo, ...meta } = p;
+	const { title, portrait, hero, header, logo, ...meta } = p;
+	// The catalog names a title only where the scan fell back to the package Identity.
+	const unnamed = e.title === e.launch?.value.split("!")[0];
 	const art = {
 		...(portrait ? { portrait } : {}),
 		...(hero ? { hero } : {}),
 		...(header ? { header } : {}),
 		...(logo ? { logo } : {}),
 	};
-	return { ...e, ...(Object.keys(art).length > 0 ? { art } : {}), ...meta };
+	return {
+		...e,
+		...(unnamed && title ? { title } : {}),
+		...(Object.keys(art).length > 0 ? { art } : {}),
+		...meta,
+	};
 };
 
 /** StoreIds whose lookup failed in this process: retried after a restart, not on every poll. */
@@ -363,6 +466,23 @@ const lookup = (ids: readonly string[]) =>
 		),
 	);
 
+/** The catalog product for one package family — a UWP manifest holds no StoreId to batch by. */
+const lookupFamily = (id: string, pfn: string) =>
+	fetchJson(
+		`https://displaycatalog.mp.microsoft.com/v7.0/products/lookup?alternateId=PackageFamilyName&Value=${encodeURIComponent(pfn)}&market=US&languages=en-us&fieldsTemplate=Details`,
+	).pipe(
+		Effect.map((v) => {
+			const hit = productFromCatalog(at(v, "Products", 0));
+			return [[id, hit?.[1] ?? {}] as const];
+		}),
+		Effect.catch(() =>
+			Effect.sync(() => {
+				failed.add(id);
+				return [];
+			}),
+		),
+	);
+
 export const plugin = defineLibraryPlugin({
 	// One string: plugin id, provider id, store claim, and the id of the built-in scanner this
 	// replaces — matching the package and repo names too.
@@ -371,17 +491,21 @@ export const plugin = defineLibraryPlugin({
 	configSchema: XboxConfig,
 
 	detect: (cfg) =>
-		Effect.sync(() =>
-			roots(cfg).some((r) =>
-				listDir(r).some((d) =>
-					isFile(path.join(r, d, "Content", "MicrosoftGame.config")),
-				),
-			),
+		Effect.sync(
+			() =>
+				roots(cfg).some((r) =>
+					listDir(r).some((d) =>
+						isFile(path.join(r, d, "Content", "MicrosoftGame.config")),
+					),
+				) || scanPackages(new Set()).length > 0,
 		),
 
 	scan: (cfg) =>
 		Effect.gen(function* () {
-			const { entries, blocked } = scanRoots(roots(cfg));
+			const { entries: gdk, blocked } = scanRoots(roots(cfg));
+			const identities = gdk.map((e) => e.launch?.value.split("!")[0] ?? "");
+			const packages = scanPackages(new Set(identities));
+			const entries = [...gdk, ...packages.map((p) => p.entry)];
 			// Games we can see and cannot read. Silence here reads as "no Xbox games installed",
 			// which is the one failure this account's de-privileging makes easy to hit.
 			const first = blocked[0];
@@ -411,7 +535,16 @@ export const plugin = defineLibraryPlugin({
 			for (let i = 0; i < missing.length; i += 20) {
 				batches.push(missing.slice(i, i + 20));
 			}
-			const fetched = (yield* Effect.forEach(batches, lookup)).flat();
+			const families = packages.filter(
+				(p) =>
+					!(p.entry.external_id in known) && !failed.has(p.entry.external_id),
+			);
+			const fetched = [
+				...(yield* Effect.forEach(batches, lookup)).flat(),
+				...(yield* Effect.forEach(families, (p) =>
+					lookupFamily(p.entry.external_id, p.pfn),
+				)).flat(),
+			];
 			const found = Object.fromEntries(fetched);
 			if (fetched.length > 0) {
 				yield* cache.update((c) => ({ ...c, ...found })).pipe(Effect.ignore);
