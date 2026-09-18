@@ -21,6 +21,7 @@ import {
 	parseRegSubKeys,
 	type RegValue,
 	readBytesCapped,
+	spawnAgainIfKilled,
 } from "@punktfunk/plugin-kit/library";
 import type { Artwork, ProviderEntry } from "@punktfunk/plugin-kit/wire";
 import { Effect, Schema } from "effect";
@@ -275,12 +276,16 @@ export const withProduct = (
  */
 const reg = (key: string): string | undefined => {
 	if (process.platform !== "win32") return undefined;
-	const r = spawnSync("reg.exe", ["query", key], {
-		encoding: "utf8",
-		windowsHide: true,
-		timeout: 10_000,
-		maxBuffer: 4 * 1024 * 1024,
-	});
+	// Bun on Windows kills the first timed spawn after an idle loop; that must not read as
+	// "no installs", which would reconcile the store empty.
+	const r = spawnAgainIfKilled(() =>
+		spawnSync("reg.exe", ["query", key], {
+			encoding: "utf8",
+			windowsHide: true,
+			timeout: 10_000,
+			maxBuffer: 4 * 1024 * 1024,
+		}),
+	);
 	return r.status === 0 && typeof r.stdout === "string" ? r.stdout : undefined;
 };
 const subKeys = (key: string): string[] => parseRegSubKeys(reg(key) ?? "", key);
