@@ -5,10 +5,13 @@
 
 import * as nodePath from "node:path";
 import {
+	HostClient,
 	type LastSync,
 	makeSyncEngine,
 	ProviderClient,
+	requestAccess,
 	type SyncEngine,
+	unreachable,
 } from "@punktfunk/plugin-kit";
 import type { ProviderEntry } from "@punktfunk/plugin-kit/wire";
 import {
@@ -32,6 +35,7 @@ import {
 	detectAll,
 	realDetectEnv,
 	resolveEmulators,
+	wantedDirs,
 } from "../domain/emulators.js";
 import { resolvePlatforms } from "../domain/platforms.js";
 import { currentOs } from "../domain/quote.js";
@@ -79,19 +83,20 @@ export class RomSync extends Context.Service<RomSync, RomSyncService>()(
 	static readonly layer: Layer.Layer<
 		RomSync,
 		never,
-		RomConfig | RomCache | ProviderClient
+		RomConfig | RomCache | ProviderClient | HostClient
 	> = Layer.effect(RomSync)(make());
 }
 
 function make(): Effect.Effect<
 	RomSyncService,
 	never,
-	RomConfig | RomCache | ProviderClient | Scope.Scope
+	RomConfig | RomCache | ProviderClient | HostClient | Scope.Scope
 > {
 	return Effect.gen(function* () {
 		const cfg = yield* RomConfig;
 		const cache = yield* RomCache;
 		const provider = yield* ProviderClient;
+		const host = yield* HostClient;
 		const os = currentOs();
 		const detectEnv = realDetectEnv();
 		// Metadata dats live beside cache.json, not inside it: they are upstream files with their own
@@ -134,6 +139,27 @@ function make(): Effect.Effect<
 		const loadOrDefault = cfg.load.pipe(
 			Effect.orElseSucceed(() => resolveConfig({})),
 		);
+
+		// Ask only when the unusable set changes; the host owns granting it.
+		let askedFor: string | undefined;
+		const requestFolders = (config: Config) => {
+			const dirs = unreachable(wantedDirs(detectEnv, config)).sort();
+			const key = dirs.join("\0");
+			if (key === askedFor) return Effect.void;
+			if (dirs.length === 0) {
+				askedFor = key;
+				return Effect.void;
+			}
+			return requestAccess(dirs, "ROM Manager").pipe(
+				Effect.provideService(HostClient, host),
+				Effect.tap(() =>
+					Effect.sync(() => {
+						askedFor = key;
+					}),
+				),
+				Effect.asVoid,
+			);
+		};
 
 		const detect = (force: boolean) =>
 			Effect.gen(function* () {
@@ -242,6 +268,7 @@ function make(): Effect.Effect<
 		const computeWith = (withWarm: boolean) =>
 			Effect.gen(function* () {
 				const config = yield* cfg.load;
+				yield* requestFolders(config);
 				const lines: string[] = [];
 				const scan = scanAll(config, lines);
 				yield* flush(lines);
@@ -291,7 +318,7 @@ function make(): Effect.Effect<
 		const engine = yield* makeSyncEngine<
 			SyncReport,
 			ReadonlyArray<ProviderEntry>,
-			never
+			HostClient
 		>({
 			compute: () => computeWith(true),
 			apply: (entries) => provider.reconcile(PROVIDER_ID, entries),

@@ -88,6 +88,18 @@ export const mockHttpClientLayer = (
 					case "GET /api/emulators":
 						return json(fx.emulatorsFor(scenario));
 
+					case "POST /api/access": {
+						const body = requestJson(request) as {
+							paths?: string[];
+						};
+						return json({
+							outcomes: (body.paths ?? []).map((path) => ({
+								path,
+								outcome: "pending",
+							})),
+						});
+					}
+
 					case "POST /api/detect": {
 						if (scenario === "errors") {
 							return json(

@@ -44,3 +44,9 @@ export class DetectFailed extends Schema.TaggedErrorClass<DetectFailed>()(
 	"DetectFailed",
 	{ message: Schema.String },
 ) {}
+
+/** The host rejected or could not receive the folder-access request. → 500 */
+export class AccessFailed extends Schema.TaggedErrorClass<AccessFailed>()(
+	"AccessFailed",
+	{ message: Schema.String },
+) {}

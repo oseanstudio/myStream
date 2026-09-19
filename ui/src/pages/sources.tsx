@@ -19,8 +19,9 @@ import { Skeleton } from "@unom/ui/skeleton";
 import { Spinner } from "@unom/ui/spinner";
 import { AsyncResult } from "effect/unstable/reactivity";
 import { FolderOpen } from "lucide-react";
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { Gate } from "@/components/gate";
+import { useFolderAccessRequest } from "@/data/access";
 import { configAtom, platformsAtom } from "@/data/atoms";
 import { useConfigDraft } from "@/data/drafts";
 import type { PageProps } from "@/routes";
@@ -94,7 +95,18 @@ const ExcludesInput = ({
 export const SourcesPage = (_: PageProps) => {
 	const config = useAtomValue(configAtom);
 	const retry = useAtomRefresh(configAtom);
-	const draft = useConfigDraft();
+	const requestFolders = useFolderAccessRequest();
+	const onSaved = useCallback(
+		(baseline: RawConfig, saved: RawConfig) => {
+			const before = new Set((baseline.roots ?? []).map((root) => root.dir));
+			const added = (saved.roots ?? [])
+				.map((root) => root.dir)
+				.filter((dir) => !before.has(dir));
+			requestFolders(added);
+		},
+		[requestFolders],
+	);
+	const draft = useConfigDraft(onSaved);
 	return (
 		<Gate result={config} skeleton={<PageSkeleton />} retry={retry}>
 			{() => (

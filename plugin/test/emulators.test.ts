@@ -4,6 +4,7 @@ import {
 	type DetectEnv,
 	detectEmulator,
 	emulatorById,
+	wantedDirs,
 } from "../src/domain/emulators.js";
 import type { Os } from "../src/domain/quote.js";
 
@@ -121,7 +122,7 @@ describe("per-user-profile detection", () => {
 		);
 	});
 
-	test("a denied path is not a detection, and is reported with its grant", () => {
+	test("a denied path is not a detection, and is reported by directory", () => {
 		const denied = "C:\\Users\\e\\AppData\\Roaming\\Ryujinx\\Ryujinx.exe";
 		const e = env({
 			os: "windows",
@@ -133,16 +134,31 @@ describe("per-user-profile detection", () => {
 
 		const blocked = blockedPaths(e, [ryujinx]);
 		expect(blocked).toEqual([
-			{
-				path: denied,
-				grant:
-					'icacls "C:\\Users\\e\\AppData\\Roaming\\Ryujinx" /grant "*S-1-5-19:(OI)(CI)(RX)"',
-			},
+			{ path: "C:\\Users\\e\\AppData\\Roaming\\Ryujinx" },
 		]);
 	});
 
-	test("a merely absent path raises no grant advice", () => {
+	test("a merely absent path raises no blocked row", () => {
 		const e = env({ os: "windows", profiles: ["C:\\Users\\e"] });
 		expect(blockedPaths(e, [ryujinx])).toEqual([]);
+	});
+});
+
+describe("folder requests", () => {
+	test("name configured roots and emulator folders before existence checks", () => {
+		const dirs = wantedDirs(
+			env({ os: "windows", profiles: ["C:\\Users\\e"] }),
+			{
+				roots: [{ dir: " D:\\ROMs\\SNES ", platform: "snes" }],
+				emulators: [],
+			},
+		);
+		expect(dirs).toEqual(
+			expect.arrayContaining([
+				"D:\\ROMs\\SNES",
+				"C:\\Users\\e\\AppData\\Roaming\\Ryujinx",
+				"C:\\Users\\e\\AppData\\Roaming\\RetroArch\\cores",
+			]),
+		);
 	});
 });

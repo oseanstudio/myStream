@@ -30,6 +30,7 @@ import { useMemo, useState } from "react";
 import { EmulatorEditor } from "@/components/emulator-editor";
 import { Gate } from "@/components/gate";
 import { SaveBar } from "@/components/save-bar";
+import { useFolderAccessRequest } from "@/data/access";
 import {
 	emulatorsAtom,
 	platformsAtom,
@@ -155,10 +156,11 @@ const AddEmulatorButton = () => {
 /**
  * Emulators the runner can SEE but not read. On Windows the plugin runner is
  * `NT AUTHORITY\LocalService`, which holds no ACE inside a user profile — so an emulator under
- * `%APPDATA%` looks exactly like one that is not installed. Naming the grant is the whole point:
- * without it the operator has nothing to act on.
+ * `%APPDATA%` looks exactly like one that is not installed. Each row sends its folder to the
+ * host's operator-review queue.
  */
 const BlockedList = ({ blocked }: { blocked: EmulatorsPayload["blocked"] }) => {
+	const requestFolders = useFolderAccessRequest();
 	if (blocked.length === 0) return null;
 	return (
 		<Card>
@@ -170,31 +172,22 @@ const BlockedList = ({ blocked }: { blocked: EmulatorsPayload["blocked"] }) => {
 			</div>
 			<p className="text-sm text-muted-foreground">
 				These are installed. The plugin runner has no permission to read them,
-				so they cannot be detected — run the command beside each to grant it.
+				so they cannot be detected — ask the host to review each folder.
 			</p>
 			<div className="mt-3 divide-y divide-border">
 				{blocked.map((b) => (
-					<div key={b.path} className="py-3">
+					<div
+						key={b.path}
+						className="flex items-center justify-between gap-3 py-3"
+					>
 						<p className="truncate font-mono text-xs">{b.path}</p>
-						{b.grant ? (
-							<div className="mt-1 flex items-center gap-2">
-								<code className="min-w-0 flex-1 truncate rounded bg-muted px-2 py-1 font-mono text-xs">
-									{b.grant}
-								</code>
-								<Button
-									variant="outline"
-									size="sm"
-									onClick={() => {
-										navigator.clipboard
-											.writeText(b.grant ?? "")
-											.then(() => toast.success("Command copied"))
-											.catch(() => toast.error("Could not copy the command"));
-									}}
-								>
-									Copy
-								</Button>
-							</div>
-						) : null}
+						<Button
+							variant="outline"
+							size="sm"
+							onClick={() => requestFolders([b.path])}
+						>
+							Request access
+						</Button>
 					</div>
 				))}
 			</div>

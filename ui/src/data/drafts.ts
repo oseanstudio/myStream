@@ -35,7 +35,9 @@ type DraftState = {
 	readonly draft: RawConfig;
 };
 
-export const useConfigDraft = (): ConfigDraft => {
+export const useConfigDraft = (
+	onSaved?: (baseline: RawConfig, saved: RawConfig) => void,
+): ConfigDraft => {
 	const result = useAtomValue(configAtom);
 	const saveResult = useAtomValue(saveConfig);
 	const write = useAtomSet(saveConfig, { mode: "promiseExit" });
@@ -79,6 +81,7 @@ export const useConfigDraft = (): ConfigDraft => {
 				if (Exit.isSuccess(exit)) {
 					setState({ baseline: raw, draft: raw });
 					toast.success("Configuration saved");
+					onSaved?.(state.baseline, raw);
 				} else {
 					toast.error("Save failed", {
 						description: errorText(Cause.squash(exit.cause)),
@@ -86,7 +89,7 @@ export const useConfigDraft = (): ConfigDraft => {
 				}
 			},
 		);
-	}, [state, write]);
+	}, [onSaved, state, write]);
 
 	return {
 		loaded: state !== null,

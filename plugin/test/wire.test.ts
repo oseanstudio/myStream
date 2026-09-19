@@ -15,9 +15,11 @@ import { describe, expect, test } from "bun:test";
 import type {
 	CacheStore,
 	ConfigService,
+	HostClientService,
 	SyncEngine,
 } from "@punktfunk/plugin-kit";
 import {
+	AccessRequestResult,
 	type DetectedEmulator,
 	EmulatorsPayload,
 	EngineStatus,
@@ -75,11 +77,9 @@ const FRESHLY_DETECTED: DetectedEmulator = {
 	cores: undefined,
 };
 
-/** A path the runner can see but not read — the Windows per-user-profile case. */
+/** A directory the runner can see but not read — the Windows per-user-profile case. */
 const BLOCKED = {
-	path: "C:\\Users\\e\\AppData\\Roaming\\Ryujinx\\Ryujinx.exe",
-	grant:
-		'icacls "C:\\Users\\e\\AppData\\Roaming\\Ryujinx" /grant "*S-1-5-19:(OI)(CI)(RX)"',
+	path: "C:\\Users\\e\\AppData\\Roaming\\Ryujinx",
 };
 
 const stubDeps = () => {
@@ -119,15 +119,41 @@ const stubDeps = () => {
 		path: "/s/cache.json",
 	} as unknown as CacheStore<typeof CacheSchema>;
 
-	return { sync, config, cache };
+	const hostRequests: Array<{ method: string; path: string; body: unknown }> =
+		[];
+	const host: HostClientService = {
+		request: (method, path, body) => {
+			hostRequests.push({ method, path, body });
+			const paths = (body as { paths?: Array<{ path: string }> }).paths ?? [];
+			return Effect.succeed(
+				paths.map((entry) => ({ path: entry.path, outcome: "pending" })),
+			);
+		},
+		facade: {} as HostClientService["facade"],
+	};
+
+	return { sync, config, cache, host, hostRequests };
 };
 
 /** Drive one request through the real handler stack and hand back the parsed body. */
-const call = async (method: string, path: string): Promise<unknown> => {
-	const { handler, dispose } = HttpRouter.toWebHandler(makeApi(stubDeps()));
+const call = async (
+	method: string,
+	path: string,
+	body?: unknown,
+	deps = stubDeps(),
+): Promise<unknown> => {
+	const { handler, dispose } = HttpRouter.toWebHandler(makeApi(deps));
 	try {
 		const response = await handler(
-			new Request(`http://localhost${path}`, { method }),
+			new Request(`http://localhost${path}`, {
+				method,
+				...(body === undefined
+					? {}
+					: {
+							body: JSON.stringify(body),
+							headers: { "content-type": "application/json" },
+						}),
+			}),
 		);
 		expect(response.status).toBe(200);
 		return await response.json();
@@ -167,13 +193,36 @@ describe("the emulator endpoints survive a round trip", () => {
 		).not.toThrow();
 	});
 
-	test("an unreadable path reaches the UI with its grant intact", async () => {
-		// The backslashes and the quoted SID are the whole value of this field: a mangled
-		// command is worse than none, because the operator would paste it.
+	test("an unreadable directory reaches the UI without grant advice", async () => {
 		const body = (await call("POST", "/api/detect")) as {
 			blocked: Array<Record<string, unknown>>;
 		};
 		expect(body.blocked).toEqual([BLOCKED]);
+	});
+});
+
+describe("the access endpoint survives a round trip", () => {
+	test("forwards folders to the host request endpoint", async () => {
+		const deps = stubDeps();
+		const body = await call(
+			"POST",
+			"/api/access",
+			{ paths: ["/roms/snes"] },
+			deps,
+		);
+		expect(() =>
+			Schema.decodeUnknownSync(AccessRequestResult)(body),
+		).not.toThrow();
+		expect(deps.hostRequests).toEqual([
+			{
+				method: "POST",
+				path: "/plugin-access/requests",
+				body: {
+					paths: [{ path: "/roms/snes" }],
+					reason: "ROM Manager",
+				},
+			},
+		]);
 	});
 });
 

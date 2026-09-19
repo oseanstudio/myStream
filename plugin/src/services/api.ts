@@ -4,10 +4,14 @@
 import {
 	type CacheStore,
 	type ConfigService,
+	HostClient,
+	type HostClientService,
 	httpApiEnv,
+	requestAccess,
 	sseRoute,
 } from "@punktfunk/plugin-kit";
 import {
+	AccessFailed,
 	ArtSearchFailed,
 	ConfigInvalid,
 	DetectFailed,
@@ -33,6 +37,7 @@ export interface ApiDeps {
 	readonly sync: RomSyncService;
 	readonly config: ConfigService<typeof RomConfigSchema>;
 	readonly cache: CacheStore<typeof CacheSchema>;
+	readonly host: HostClientService;
 }
 
 const emulatorsPayload = (
@@ -69,6 +74,16 @@ export const makeApi = (
 					Effect.map(() => ({ raw: payload as unknown })),
 				),
 			),
+	);
+
+	const accessGroup = HttpApiBuilder.group(RomManagerApi, "access", (h) =>
+		h.handle("request", ({ payload }) =>
+			requestAccess(payload.paths, "ROM Manager").pipe(
+				Effect.provideService(HostClient, deps.host),
+				Effect.map((outcomes) => ({ outcomes })),
+				Effect.mapError((e) => new AccessFailed({ message: e.message })),
+			),
+		),
 	);
 
 	const libraryGroup = HttpApiBuilder.group(RomManagerApi, "library", (h) =>
@@ -132,6 +147,7 @@ export const makeApi = (
 				Layer.mergeAll(
 					statusGroup,
 					configGroup,
+					accessGroup,
 					libraryGroup,
 					catalogGroup,
 					artGroup,
