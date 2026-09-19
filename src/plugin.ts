@@ -67,11 +67,73 @@ const databaseCandidates = (): string[] => {
 	return out;
 };
 
+const allDatabases = (cfg: { databasePath?: string }): string[] => [
+	...(cfg.databasePath ? [cfg.databasePath] : []),
+	...databaseCandidates(),
+];
+
 const findDatabase = (cfg: { databasePath?: string }): string | undefined =>
-	[
-		...(cfg.databasePath ? [cfg.databasePath] : []),
-		...databaseCandidates(),
-	].find(isFile);
+	allDatabases(cfg).find(isFile);
+
+/** The current, legacy-cache and Flatpak roots Lutris can put cover files under. */
+const artRoots = (): string[] => {
+	const home = os.homedir();
+	return home
+		? [
+				path.join(home, ".local/share/lutris"),
+				path.join(home, ".cache/lutris"),
+				path.join(home, ".var/app/net.lutris.Lutris/data/lutris"),
+				path.join(home, ".var/app/net.lutris.Lutris/cache/lutris"),
+			]
+		: [];
+};
+
+/** The installed rows Lutris names, falling back to the older schema's reduced columns. */
+const gameRows = (db: string): GameRow[] => {
+	const rows =
+		withReadOnlyDb(db, (h) =>
+			// `directory`, `year` and `platform` are not load-bearing for the library, so a
+			// schema without one must not cost the whole source — the helper answers [] on a
+			// bad query, and the fallback keeps the titles.
+			h.query<GameRow>(
+				"SELECT id, slug, name, directory, year, platform FROM games " +
+					"WHERE installed = 1 AND name IS NOT NULL AND name <> '' " +
+					"ORDER BY name COLLATE NOCASE",
+			),
+		) ?? [];
+	return rows.length > 0
+		? rows
+		: (withReadOnlyDb(db, (h) =>
+				h.query<GameRow>(
+					"SELECT id, slug, name, NULL AS directory, NULL AS year, " +
+						"NULL AS platform FROM games " +
+						"WHERE installed = 1 AND name IS NOT NULL AND name <> '' " +
+						"ORDER BY name COLLATE NOCASE",
+				),
+			) ?? []);
+};
+
+/** The install dirs a readable database names, whether or not they are readable yet. */
+export const wantedDbDirs = (db: string): string[] => [
+	...new Set(
+		gameRows(db).flatMap((row) => {
+			const dir = row.directory?.trim();
+			return dir ? [dir] : [];
+		}),
+	),
+];
+
+/** Database and art roots, plus install dirs a readable database names. */
+export const wantedDirs = (cfg: { databasePath?: string }): string[] => {
+	const db = findDatabase(cfg);
+	return [
+		...new Set([
+			...allDatabases(cfg).map(path.dirname),
+			...artRoots(),
+			...(db ? wantedDbDirs(db) : []),
+		]),
+	];
+};
 
 /**
  * `<kind>/<slug>.jpg` across the current, legacy-cache and Flatpak Lutris roots.
@@ -91,15 +153,7 @@ export const artFile = (kind: string, slug: string): string | undefined => {
 	) {
 		return undefined;
 	}
-	const home = os.homedir();
-	if (!home) return undefined;
-	const roots = [
-		path.join(home, ".local/share/lutris"),
-		path.join(home, ".cache/lutris"),
-		path.join(home, ".var/app/net.lutris.Lutris/data/lutris"),
-		path.join(home, ".var/app/net.lutris.Lutris/cache/lutris"),
-	];
-	for (const root of roots) {
+	for (const root of artRoots()) {
 		for (const ext of ["jpg", "png"]) {
 			const p = path.join(root, kind, `${slug}.${ext}`);
 			if (isFile(p)) return p;
@@ -175,28 +229,7 @@ export const plugin = defineLibraryPlugin({
 			if (!db) return [];
 			// Read-only + immutable: a running Lutris holding the file can neither block us nor be
 			// disturbed by us.
-			const rows =
-				withReadOnlyDb(db, (h) =>
-					// `directory`, `year` and `platform` are not load-bearing for the library, so a
-					// schema without one must not cost the whole source — the helper answers [] on a
-					// bad query, and the fallback keeps the titles.
-					h.query<GameRow>(
-						"SELECT id, slug, name, directory, year, platform FROM games " +
-							"WHERE installed = 1 AND name IS NOT NULL AND name <> '' " +
-							"ORDER BY name COLLATE NOCASE",
-					),
-				) ?? [];
-			const usable =
-				rows.length > 0
-					? rows
-					: (withReadOnlyDb(db, (h) =>
-							h.query<GameRow>(
-								"SELECT id, slug, name, NULL AS directory, NULL AS year, " +
-									"NULL AS platform FROM games " +
-									"WHERE installed = 1 AND name IS NOT NULL AND name <> '' " +
-									"ORDER BY name COLLATE NOCASE",
-							),
-						) ?? []);
+			const usable = gameRows(db);
 
 			return usable.map((row): ProviderEntry => {
 				const portrait = row.slug ? artFile("coverart", row.slug) : undefined;
@@ -223,6 +256,8 @@ export const plugin = defineLibraryPlugin({
 		}),
 
 	launchers: launcherEntries,
+
+	wants: wantedDirs,
 
 	// Re-scan when Lutris writes: installing a game touches the database, and downloading art
 	// touches the cover directories.
