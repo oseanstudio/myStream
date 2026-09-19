@@ -1,6 +1,6 @@
 {
 	"name": "@punktfunk/plugin-bottles",
-	"version": "0.2.0",
+	"version": "0.2.1",
 	"private": false,
 	"type": "module",
 	"description": "Punktfunk plugin: adds the programs you added to your Bottles wine prefixes to the host's library, launched through bottles-cli.",
@@ -37,7 +37,7 @@
 		"check": "bunx biome check ."
 	},
 	"dependencies": {
-		"@punktfunk/plugin-kit": "^0.5.0",
+		"@punktfunk/plugin-kit": "^0.5.2",
 		"effect": "4.0.0-beta.99",
 		"yaml": "2.9.0"
 	},
