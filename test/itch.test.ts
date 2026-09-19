@@ -6,10 +6,12 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import {
+	accessHint,
 	deniedDatabase,
-	grantHint,
 	pickCandidate,
 	scanDb,
+	wantedDbDirs,
+	wantedDirs,
 } from "../src/plugin.js";
 
 // A throwaway butler.db beside a real install location: the scan requires each executable to
@@ -250,10 +252,27 @@ describe("launch", () => {
 	});
 });
 
+describe("folder requests", () => {
+	test("name the database directory and launchable install dirs", () => {
+		const dirs = wantedDbDirs(db, "windows");
+		expect(dirs).toEqual([
+			path.join(location, "quail"),
+			path.join(location, "custom"),
+		]);
+		const hostDirs = wantedDbDirs(
+			db,
+			process.platform === "win32" ? "windows" : "linux",
+		);
+		expect(wantedDirs({ databasePath: db })).toEqual(
+			expect.arrayContaining([path.dirname(db), ...hostDirs]),
+		);
+	});
+});
+
 describe("an unreadable database", () => {
 	// itch used to report this as "not installed": scan returned [] and detect said absent, so the
-	// operator saw silence where a one-line grant was all that was missing.
-	test("is told apart from an absent one, and names its grant", () => {
+	// operator saw silence where an access request was all that was missing.
+	test("is told apart from an absent one", () => {
 		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pf-itch-denied-"));
 		const db = path.join(dir, "butler.db");
 		fs.writeFileSync(db, "x");
@@ -273,11 +292,12 @@ describe("an unreadable database", () => {
 		}
 	});
 
-	test("the hint names the database it found", () => {
-		const hint = grantHint(
+	test("the hint points at the console request", () => {
+		const hint = accessHint(
 			"C:\\Users\\e\\AppData\\Roaming\\itch\\db\\butler.db",
 		);
 		expect(hint).toContain("butler.db");
-		if (process.platform === "win32") expect(hint).toContain("*S-1-5-19");
+		expect(hint).toContain("console");
+		expect(hint).not.toContain("icacls");
 	});
 });
