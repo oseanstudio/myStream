@@ -10,7 +10,6 @@ import {
 	confinedJoin,
 	defineLibraryPlugin,
 	fileAccess,
-	grantCommand,
 	isFile,
 	listDir,
 	type ReadOnlyDb,
@@ -78,11 +77,10 @@ export const deniedDatabase = (cfg: {
 }): string | undefined =>
 	allCandidates(cfg).find((p) => fileAccess(p) === "denied");
 
-/** What the operator runs once, naming the database we actually found. */
-export const grantHint = (db: string): string =>
-	`itch is installed but ${db} is unreadable from the plugin runner ` +
-	"(NT AUTHORITY\\LocalService). Grant it once, from an elevated prompt: " +
-	`${grantCommand(db) ?? "(no grant applies on this platform)"}`;
+/** Why the plugin is present but empty, once the host has been asked for the folder. */
+export const accessHint = (db: string): string =>
+	`itch is installed but ${db} is unreadable from the plugin runner — ` +
+	"its access request is waiting in the console";
 
 /** One entry of a butler verdict's `candidates` — only the fields the pick reads. */
 interface Candidate {
@@ -139,6 +137,38 @@ const columns = (h: ReadOnlyDb, table: string): Set<string> =>
 		h.query<{ name: string }>(`PRAGMA table_info(${table})`).map((r) => r.name),
 	);
 
+/** The directory a cave resolves to, before checking whether its executable exists. */
+const caveDir = (row: CaveRow): string | undefined =>
+	row.custom_install_folder ||
+	(row.location && row.install_folder_name
+		? confinedJoin(row.location, row.install_folder_name)
+		: undefined);
+
+/** The joined rows the scan and the folder request both classify the same way. */
+const caveRows = (h: ReadOnlyDb): CaveRow[] => {
+	const caves = columns(h, "caves");
+	const games = columns(h, "games");
+	// A column this butler version lacks costs its field, never the whole source.
+	const opt = (have: Set<string>, alias: string, name: string) =>
+		have.has(name) ? `${alias}.${name} AS ${name}` : `NULL AS ${name}`;
+	// The developer is the uploading account's display name; no `users` table, no developer.
+	const byUser =
+		games.has("user_id") && columns(h, "users").has("display_name");
+	return h.query<CaveRow>(
+		"SELECT c.id AS id, c.verdict AS verdict, " +
+			"c.install_folder_name AS install_folder_name, " +
+			`${opt(caves, "c", "custom_install_folder")}, g.title AS title, ` +
+			`${opt(games, "g", "classification")}, ${opt(games, "g", "cover_url")}, ` +
+			`${opt(games, "g", "still_cover_url")}, ${opt(games, "g", "short_text")}, ` +
+			`${opt(games, "g", "published_at")}, ` +
+			`${byUser ? "u.display_name" : "NULL"} AS developer, l.path AS location ` +
+			"FROM caves c JOIN games g ON g.id = c.game_id " +
+			"LEFT JOIN install_locations l ON l.id = c.install_location_id " +
+			(byUser ? "LEFT JOIN users u ON u.id = g.user_id " : "") +
+			"ORDER BY g.title COLLATE NOCASE",
+	);
+};
+
 /** Only `https://` art is published: a client fetches it directly, so nothing else is loadable. */
 const httpsArt = (v: string | null): string | undefined =>
 	v?.startsWith("https://") ? v : undefined;
@@ -153,37 +183,12 @@ const httpsArt = (v: string | null): string | undefined =>
  */
 export const scanDb = (db: string, platform: Platform): ProviderEntry[] =>
 	withReadOnlyDb(db, (h) => {
-		const caves = columns(h, "caves");
-		const games = columns(h, "games");
-		// A column this butler version lacks costs its field, never the whole source.
-		const opt = (have: Set<string>, alias: string, name: string) =>
-			have.has(name) ? `${alias}.${name} AS ${name}` : `NULL AS ${name}`;
-		// The developer is the uploading account's display name; no `users` table, no developer.
-		const byUser =
-			games.has("user_id") && columns(h, "users").has("display_name");
-		const rows = h.query<CaveRow>(
-			"SELECT c.id AS id, c.verdict AS verdict, " +
-				"c.install_folder_name AS install_folder_name, " +
-				`${opt(caves, "c", "custom_install_folder")}, g.title AS title, ` +
-				`${opt(games, "g", "classification")}, ${opt(games, "g", "cover_url")}, ` +
-				`${opt(games, "g", "still_cover_url")}, ${opt(games, "g", "short_text")}, ` +
-				`${opt(games, "g", "published_at")}, ` +
-				`${byUser ? "u.display_name" : "NULL"} AS developer, l.path AS location ` +
-				"FROM caves c JOIN games g ON g.id = c.game_id " +
-				"LEFT JOIN install_locations l ON l.id = c.install_location_id " +
-				(byUser ? "LEFT JOIN users u ON u.id = g.user_id " : "") +
-				"ORDER BY g.title COLLATE NOCASE",
-		);
 		const out: ProviderEntry[] = [];
-		for (const row of rows) {
+		for (const row of caveRows(h)) {
 			const title = row.title?.trim();
 			if (!row.id || !title) continue;
 			if ((row.classification ?? "game") !== "game") continue;
-			const dir =
-				row.custom_install_folder ||
-				(row.location && row.install_folder_name
-					? confinedJoin(row.location, row.install_folder_name)
-					: undefined);
+			const dir = caveDir(row);
 			if (!dir) continue;
 			const rel = pickCandidate(row.verdict, platform);
 			if (!rel) continue;
@@ -222,6 +227,30 @@ export const scanDb = (db: string, platform: Platform): ProviderEntry[] =>
 		return out;
 	}) ?? [];
 
+/** Install dirs this platform can launch from, whether or not they are readable yet. */
+export const wantedDbDirs = (db: string, platform: Platform): string[] =>
+	withReadOnlyDb(db, (h) => [
+		...new Set(
+			caveRows(h).flatMap((row) => {
+				if ((row.classification ?? "game") !== "game") return [];
+				if (!pickCandidate(row.verdict, platform)) return [];
+				const dir = caveDir(row);
+				return dir ? [dir] : [];
+			}),
+		),
+	]) ?? [];
+
+/** Database directories and the install dirs a readable database names. */
+export const wantedDirs = (cfg: { databasePath?: string }): string[] => {
+	const db = findDatabase(cfg);
+	return [
+		...new Set([
+			...allCandidates(cfg).map(path.dirname),
+			...(db ? wantedDbDirs(db, hostPlatform()) : []),
+		]),
+	];
+};
+
 export const plugin = defineLibraryPlugin({
 	// One string: plugin id, provider id and store claim, matching the package and repo names.
 	name: "itch",
@@ -242,9 +271,11 @@ export const plugin = defineLibraryPlugin({
 			const db = findDatabase(cfg);
 			if (db) return scanDb(db, hostPlatform());
 			const denied = deniedDatabase(cfg);
-			if (denied) yield* Effect.logWarning(grantHint(denied));
+			if (denied) yield* Effect.logWarning(accessHint(denied));
 			return [];
 		}),
+
+	wants: wantedDirs,
 
 	// The itch app rewrites butler.db on every install and uninstall.
 	watchDirs: (cfg) => {
