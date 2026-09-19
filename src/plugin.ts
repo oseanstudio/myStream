@@ -32,18 +32,25 @@ const BottlesConfig = Schema.Struct({
 const flatpakData = (): string =>
 	path.join(os.homedir(), ".var/app/com.usebottles.bottles/data");
 
-/** Bottle roots that exist: the override, `$XDG_DATA_HOME`, the classic path, Flatpak. */
-export const bottleRoots = (cfg: { bottlesDir?: string }): string[] => {
+/** Bottle roots before existence filtering: the override, `$XDG_DATA_HOME`, the classic path, Flatpak. */
+export const bottleRootCandidates = (cfg: {
+	bottlesDir?: string;
+}): string[] => {
 	const home = os.homedir();
 	const xdg = process.env.XDG_DATA_HOME || path.join(home, ".local/share");
-	const roots = new Set([
-		...(cfg.bottlesDir ? [cfg.bottlesDir] : []),
-		path.join(xdg, "bottles/bottles"),
-		path.join(home, ".local/share/bottles/bottles"),
-		path.join(flatpakData(), "bottles/bottles"),
-	]);
-	return [...roots].filter(isDir);
+	return [
+		...new Set([
+			...(cfg.bottlesDir ? [cfg.bottlesDir] : []),
+			path.join(xdg, "bottles/bottles"),
+			path.join(home, ".local/share/bottles/bottles"),
+			path.join(flatpakData(), "bottles/bottles"),
+		]),
+	];
 };
+
+/** Bottle roots that exist: the override, `$XDG_DATA_HOME`, the classic path, Flatpak. */
+export const bottleRoots = (cfg: { bottlesDir?: string }): string[] =>
+	bottleRootCandidates(cfg).filter(isDir);
 
 /** One stored program: what `bottles-cli run -b <bottle> -p <name>` needs, plus detect hints. */
 export interface BottleProgram {
@@ -75,23 +82,30 @@ const exePath = (bottleDir: string, p: unknown): string | undefined => {
 		: undefined;
 };
 
-/** Programs stored in `<dir>/bottle.yml`. Empty for a missing, oversized or unparsable file. */
-export const parseBottle = (dir: string): BottleProgram[] => {
+interface ParsedBottle {
+	readonly programs: BottleProgram[];
+	/** Folders the metadata names, before the current sandbox's existence check. */
+	readonly wanted: string[];
+}
+
+/** Programs and named folders in `<dir>/bottle.yml`; empty on missing or unparsable state. */
+const parseBottleDetail = (dir: string): ParsedBottle => {
 	const text = readTextCapped(path.join(dir, "bottle.yml"));
-	if (text === undefined) return [];
+	if (text === undefined) return { programs: [], wanted: [] };
 	let doc: unknown;
 	try {
 		doc = parseYaml(text);
 	} catch {
-		return [];
+		return { programs: [], wanted: [] };
 	}
-	if (!isRecord(doc)) return [];
+	if (!isRecord(doc)) return { programs: [], wanted: [] };
 	const bottle =
 		typeof doc.Name === "string" && doc.Name !== ""
 			? doc.Name
 			: path.basename(dir);
 	const programs = isRecord(doc.External_Programs) ? doc.External_Programs : {};
 	const out: BottleProgram[] = [];
+	const wanted = new Set<string>();
 	for (const [id, p] of Object.entries(programs)) {
 		// `removed: true` is how Bottles hides a program without forgetting its settings.
 		if (!isRecord(p) || p.removed === true) continue;
@@ -101,6 +115,8 @@ export const parseBottle = (dir: string): BottleProgram[] => {
 			typeof p.folder === "string" && p.folder.startsWith("/")
 				? p.folder
 				: exe && path.dirname(exe);
+		if (exe) wanted.add(path.dirname(exe));
+		if (folder) wanted.add(folder);
 		out.push({
 			bottleDir: dir,
 			id,
@@ -110,14 +126,37 @@ export const parseBottle = (dir: string): BottleProgram[] => {
 			...(folder && isDir(folder) ? { installDir: folder } : {}),
 		});
 	}
-	return out;
+	return { programs: out, wanted: [...wanted] };
 };
+
+/** Programs stored in `<dir>/bottle.yml`. Empty for a missing, oversized or unparsable file. */
+export const parseBottle = (dir: string): BottleProgram[] =>
+	parseBottleDetail(dir).programs;
 
 /** Every stored program under a bottles root, bottles in name order. */
 export const scanRoot = (root: string): BottleProgram[] =>
 	listDir(root)
 		.sort()
 		.flatMap((name) => parseBottle(path.join(root, name)));
+
+/**
+ * Bottle roots, their parents (`library.yml` and `umu/covers` live there), and any program
+ * paths outside the root. Candidate roots stay unfiltered so the host can classify them.
+ */
+export const wantedDirs = (cfg: { bottlesDir?: string }): string[] => {
+	const roots = bottleRootCandidates(cfg);
+	return [
+		...new Set([
+			...roots,
+			...roots.map(path.dirname),
+			...roots.flatMap((root) =>
+				listDir(root)
+					.sort()
+					.flatMap((name) => parseBottleDetail(path.join(root, name)).wanted),
+			),
+		]),
+	];
+};
 
 /**
  * Covers from `library.yml`, the Library view's list beside the bottles dir, keyed like launch
@@ -208,6 +247,8 @@ export const plugin = defineLibraryPlugin({
 					})
 				: [],
 		),
+
+	wants: wantedDirs,
 
 	// `bottle.yml` sits one level below each root; the kit's watcher is recursive on Linux.
 	watchDirs: bottleRoots,

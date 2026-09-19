@@ -4,7 +4,7 @@ import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { scanRoot, toEntry, usesFlatpak } from "../src/plugin.js";
+import { scanRoot, toEntry, usesFlatpak, wantedDirs } from "../src/plugin.js";
 
 const HADES = "0f3e1e2a-1111-4c2b-9b1e-000000000001";
 const ROCK = "0f3e1e2a-1111-4c2b-9b1e-000000000002";
@@ -120,6 +120,30 @@ describe("scanning a bottles root", () => {
 		fs.mkdirSync(path.join(root, "Bad"));
 		fs.writeFileSync(path.join(root, "Bad/bottle.yml"), "Name: [unclosed");
 		expect(scanRoot(root)).toEqual([]);
+	});
+
+	test("folder requests cover the root, its library metadata, and program dirs", () => {
+		const { root, games } = makeRoot();
+		const dirs = wantedDirs({ bottlesDir: root });
+		expect(dirs).toContain(root);
+		expect(dirs).toContain(path.dirname(root));
+		expect(dirs).toContain(path.join(games, "drive_c/Program Files/Hades"));
+		expect(dirs).toContain(
+			path.join(games, "drive_c/Program Files/Rock 'n' Roll"),
+		);
+	});
+
+	test("folder requests keep a program dir the sandbox cannot stat", () => {
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), "pf-bottles-"));
+		const bottle = path.join(root, "Games");
+		const locked = path.join(root, "locked");
+		fs.mkdirSync(bottle, { recursive: true });
+		fs.writeFileSync(
+			path.join(bottle, "bottle.yml"),
+			`External_Programs:\n  game:\n    name: Locked\n    path: ${locked}/Game.exe\nName: Games\n`,
+		);
+		expect(scanRoot(root)[0]?.installDir).toBeUndefined();
+		expect(wantedDirs({ bottlesDir: root })).toContain(locked);
 	});
 });
 
