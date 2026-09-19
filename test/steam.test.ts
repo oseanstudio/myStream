@@ -10,6 +10,7 @@ import {
 	installedApps,
 	launcherEntries,
 	parseHiddenAppIds,
+	wantedDirs,
 } from "../src/plugin.js";
 
 const tmp = (): string => fs.mkdtempSync(path.join(os.tmpdir(), "pf-steam-"));
@@ -85,6 +86,22 @@ describe("installed apps", () => {
 		);
 		expect([...installedApps([dir]).keys()]).toEqual([570]);
 		expect(installedApps([path.join(tmp(), "does-not-exist")]).size).toBe(0);
+	});
+});
+
+describe("folder requests", () => {
+	test("keep a listed library that this sandbox cannot stat", () => {
+		const root = tmp();
+		const apps = path.join(root, "steamapps");
+		const extra = path.join(root, "other-drive");
+		fs.mkdirSync(apps, { recursive: true });
+		fs.writeFileSync(
+			path.join(apps, "libraryfolders.vdf"),
+			`"libraryfolders"\n{\n\t"1"\n\t{\n\t\t"path" "${extra}"\n\t}\n}`,
+		);
+		expect(wantedDirs([root])).toEqual(
+			expect.arrayContaining([path.resolve(extra), path.resolve(root)]),
+		);
 	});
 });
 
