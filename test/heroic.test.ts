@@ -14,6 +14,7 @@ import {
 	launcherEntries,
 	type Runner,
 	runnerGames,
+	wantedDirs,
 } from "../src/plugin.js";
 
 // A throwaway Heroic config root with real store_cache files, real installed.json files, and real
@@ -192,6 +193,20 @@ describe("installedPaths reads all three shapes", () => {
 		expect(installedPaths(root, "junk/installed.json").size).toBe(0);
 		write("scalar/installed.json", 42);
 		expect(installedPaths(root, "scalar/installed.json").size).toBe(0);
+	});
+});
+
+describe("folder requests", () => {
+	test("name the config root and every install dir the launcher state knows", () => {
+		const dirs = wantedDirs({ configRoot: ` ${root} ` });
+		expect(dirs).toContain(root);
+		expect(dirs).toContain(installed);
+		expect(dirs.filter((d) => d === installed)).toHaveLength(1);
+	});
+
+	test("keep a configured root the sandbox cannot stat", () => {
+		const missing = path.join(root, "sandboxed");
+		expect(wantedDirs({ configRoot: missing })).toContain(missing);
 	});
 });
 
