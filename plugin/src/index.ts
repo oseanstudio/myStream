@@ -1,7 +1,7 @@
 // The plugin entry — the default export the runner discovers. Everything is Effect
 // inside definePluginKit's async-main boundary (see @punktfunk/plugin-kit): migrate,
 // start the sync engine, serve the console UI, park until interruption.
-import { definePluginKit, serveUi } from "@punktfunk/plugin-kit";
+import { definePluginKit, HostClient, serveUi } from "@punktfunk/plugin-kit";
 import { Effect } from "effect";
 import pkg from "../package.json" with { type: "json" };
 import { romLayer } from "./layer.js";
@@ -24,6 +24,7 @@ const plugin = definePluginKit({
 		const sync = yield* RomSync;
 		const config = yield* RomConfig;
 		const cache = yield* RomCache;
+		const host = yield* HostClient;
 
 		// Headless sync first — the library reconciles even if the UI can't come up.
 		yield* sync.engine.start;
@@ -32,7 +33,7 @@ const plugin = definePluginKit({
 			title: UI_TITLE,
 			icon: UI_ICON,
 			staticDir: new URL("./ui/", import.meta.url),
-			api: makeApi({ sync, config, cache }),
+			api: makeApi({ sync, config, cache, host }),
 		}).pipe(
 			Effect.catch((e) =>
 				Effect.logWarning(

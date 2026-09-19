@@ -16,6 +16,7 @@ import {
 	SyncReport,
 } from "./domain.js";
 import {
+	AccessFailed,
 	ArtSearchFailed,
 	ConfigInvalid,
 	DetectFailed,
@@ -37,15 +38,32 @@ export const PreviewResult = Schema.Struct({
 export type PreviewResult = typeof PreviewResult.Type;
 
 /**
- * A candidate path that is installed but unreadable by the plugin runner — on Windows the runner is
- * `NT AUTHORITY\LocalService`, which holds no ACE inside a user profile. Surfaced instead of a
- * silent "not detected", with the grant that opens it.
+ * A candidate directory that is installed but unreadable by the plugin runner — on Windows the
+ * runner is `NT AUTHORITY\LocalService`, which holds no ACE inside a user profile. Surfaced instead of a
+ * silent "not detected".
  */
 export const BlockedPath = Schema.Struct({
 	path: Schema.String,
-	grant: Schema.NullOr(Schema.String),
 });
 export type BlockedPath = typeof BlockedPath.Type;
+
+/** POST /api/access: folders the console asks the host to put before the operator. */
+export const AccessRequestPayload = Schema.Struct({
+	paths: Schema.Array(Schema.String),
+});
+export type AccessRequestPayload = typeof AccessRequestPayload.Type;
+
+/** One host decision for a requested folder. */
+export const AccessRequestOutcome = Schema.Struct({
+	path: Schema.String,
+	outcome: Schema.String,
+});
+export type AccessRequestOutcome = typeof AccessRequestOutcome.Type;
+
+export const AccessRequestResult = Schema.Struct({
+	outcomes: Schema.Array(AccessRequestOutcome),
+});
+export type AccessRequestResult = typeof AccessRequestResult.Type;
 
 export const EmulatorsPayload = Schema.Struct({
 	detected: Schema.Array(DetectedEmulator),
@@ -106,6 +124,15 @@ export const RomManagerApi = HttpApi.make("rom-manager")
 					error: ConfigInvalid.pipe(HttpApiSchema.status(400)),
 				}),
 			),
+	)
+	.add(
+		HttpApiGroup.make("access").add(
+			HttpApiEndpoint.post("request", "/api/access", {
+				payload: AccessRequestPayload,
+				success: AccessRequestResult,
+				error: AccessFailed.pipe(HttpApiSchema.status(500)),
+			}),
+		),
 	)
 	.add(
 		HttpApiGroup.make("library").add(

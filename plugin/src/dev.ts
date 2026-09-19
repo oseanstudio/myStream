@@ -6,6 +6,7 @@
 // This is NOT part of the shipped plugin (never bundled into dist/index.js or cli.js).
 import { connect, type Punktfunk } from "@punktfunk/host";
 import {
+	HostClient,
 	hostClientFromFacade,
 	loggingLayer,
 	pluginInfoLayer,
@@ -49,8 +50,9 @@ const { handler, dispose } = await rt.runPromise(
 		const sync = yield* RomSync;
 		const config = yield* RomConfig;
 		const cache = yield* RomCache;
+		const host = yield* HostClient;
 		yield* sync.engine.start;
-		return HttpRouter.toWebHandler(makeApi({ sync, config, cache }));
+		return HttpRouter.toWebHandler(makeApi({ sync, config, cache, host }));
 	}),
 );
 

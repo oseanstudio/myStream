@@ -24,6 +24,6 @@ export const Default: Story = {};
 export const FirstRun: Story = { parameters: { scenario: "firstRun" } };
 /**
  * Re-detect fails (DetectFailed 500) — surfaces as a toast, roster keeps its last state. Also
- * carries an unreadable emulator, so the permission card and its grant command are visible here.
+ * carries an unreadable emulator, so the permission card and its request button are visible here.
  */
 export const DetectFails: Story = { parameters: { scenario: "errors" } };

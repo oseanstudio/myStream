@@ -12,6 +12,7 @@ import { dirAccess, fileAccess } from "@punktfunk/plugin-kit/library";
 // injectable IO seam local to the plugin).
 import type {
 	BlockedPath,
+	Config,
 	DefaultLaunch,
 	DetectedEmulator,
 	EmulatorDef,
@@ -269,7 +270,7 @@ export const resolveEmulators = (
 
 /**
  * Why a candidate path is unusable. `denied` is not a missing install: the path is there and this
- * process may not read it, which is a grant the operator can make (see {@link grantCommand}).
+ * process may not read it, so its parent directory becomes an operator-review request.
  */
 export type Access = "ok" | "missing" | "denied";
 
@@ -413,24 +414,14 @@ export const detectAll = (
 	return out;
 };
 
-/**
- * The command granting the plugin runner read on `p`'s directory. Windows only: the runner is
- * `NT AUTHORITY\LocalService` (SID `S-1-5-19`), which holds no ACE anywhere inside a user profile.
- * A grant on the emulator's own directory is enough — "bypass traverse checking" means the locked
- * parents above it are never access-checked, so the profile itself stays shut.
- */
-export const grantCommand = (o: Os, p: string): string | null =>
-	o === "windows"
-		? `icacls "${path.win32.dirname(p)}" /grant "*S-1-5-19:(OI)(CI)(RX)"`
-		: null;
+/** The folder to request for a candidate path, using the candidate OS's separator rules. */
+const containingDir = (o: Os, p: string): string =>
+	o === "windows" ? path.win32.dirname(p) : path.posix.dirname(p);
 
 /**
- * Candidate paths that EXIST but this process may not read — reported so the operator sees a grant
- * to make instead of a silent "not installed". This is the whole Windows per-user story: an
- * emulator under `%APPDATA%` is invisible to the runner until its directory is granted.
- *
- * Deliberately a second pass rather than a channel out of {@link detectEmulator}: a denied path is
- * operator-facing diagnostics, not part of the detection result, and the walk is a few dozen stats.
+ * Candidate directories that EXIST but this process may not read — reported so the console can
+ * ask the host instead of showing a silent "not installed". A denied path is operator-facing
+ * diagnostics, not part of the detection result, and the walk is a few dozen stats.
  */
 export const blockedPaths = (
 	env: DetectEnv,
@@ -444,12 +435,40 @@ export const blockedPaths = (
 			if (entry.startsWith("flatpak:") || !looksLikePath(entry)) continue;
 			for (const c of env.candidates(entry)) {
 				if (env.access(c) !== "denied") continue;
-				if (out.some((b) => b.path === c)) continue;
-				out.push({ path: c, grant: grantCommand(env.os, c) });
+				const dir = containingDir(env.os, c);
+				if (out.some((b) => b.path === dir)) continue;
+				out.push({ path: dir });
 			}
 		}
 	}
 	return out;
+};
+
+/**
+ * Configured ROM roots and emulator folders detection may inspect, before existence filtering.
+ * Candidate files are reduced to their parent directories because the host grants folders.
+ */
+export const wantedDirs = (
+	env: DetectEnv,
+	config: Pick<Config, "roots" | "emulators">,
+): string[] => {
+	const out = new Set(
+		config.roots.map((root) => root.dir.trim()).filter((dir) => dir !== ""),
+	);
+	for (const def of resolveEmulators(config.emulators).values()) {
+		const detected =
+			env.os === "windows" ? def.detect.windows : def.detect.linux;
+		for (const entry of detected) {
+			if (!looksLikePath(entry)) continue;
+			for (const c of env.candidates(entry)) {
+				out.add(containingDir(env.os, c));
+			}
+		}
+		for (const entry of def.coresDir?.[env.os] ?? []) {
+			for (const c of env.candidates(entry)) out.add(c);
+		}
+	}
+	return [...out];
 };
 
 // ---------------------------------------------------------------- default DetectEnv (Bun/node)

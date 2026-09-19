@@ -44,6 +44,9 @@ export const RUN_SYNC_KEYS = ["status", "preview"] as const;
 export const runDetect = Api.mutation("catalog", "detect");
 export const RUN_DETECT_KEYS = ["emulators", "status"] as const;
 
+/** Folder requests do not mutate this plugin's views; the host stores the decision. */
+export const requestAccess = Api.mutation("access", "request");
+
 /**
  * Cover search — a pure read, so it invalidates nothing. The *pick* is an ordinary config save, and
  * `SAVE_CONFIG_KEYS` already refreshes the preview the new cover shows up in.
