@@ -117,12 +117,15 @@ const rootCandidates = (): string[] => {
 	return out;
 };
 
-const findRoot = (cfg: { configRoot?: string }): string | undefined => {
+const configCandidates = (cfg: { configRoot?: string }): string[] => {
 	// Trimmed: this is a path someone pasted into a settings field, and a trailing newline would
 	// otherwise send them silently back to auto-discovery with no hint that their path was ignored.
 	const configured = cfg.configRoot?.trim();
-	return [...(configured ? [configured] : []), ...rootCandidates()].find(isDir);
+	return [...(configured ? [configured] : []), ...rootCandidates()];
 };
+
+const findRoot = (cfg: { configRoot?: string }): string | undefined =>
+	configCandidates(cfg).find(isDir);
 
 /** One entry in a runner's cached library array — only the fields we read. */
 interface HeroicGame {
@@ -232,6 +235,41 @@ export const installedPaths = (
 		if (app && dir) out.set(app, dir);
 	}
 	return out;
+};
+
+/** Install dirs baked into a runner's cache, for entries still marked installed there. */
+const cachedInstallDirs = (root: string, r: Runner): string[] => {
+	const doc = readJsonCapped<Record<string, unknown>>(
+		path.join(root, "store_cache", r.file),
+		32 * 1024 * 1024,
+	);
+	const arr = doc?.[r.key];
+	if (!Array.isArray(arr)) return [];
+	return arr.flatMap((g) => {
+		const game = g as HeroicGame;
+		const dir =
+			game.is_installed === true ? text(game.install?.install_path) : undefined;
+		return dir ? [dir] : [];
+	});
+};
+
+/**
+ * Every folder this plugin reads: the Heroic roots themselves, then the install dirs their
+ * current state names. Roots are unfiltered so the host can tell a sandboxed `missing` from absent.
+ */
+export const wantedDirs = (cfg: { configRoot?: string }): string[] => {
+	const roots = configCandidates(cfg);
+	return [
+		...new Set([
+			...roots,
+			...roots.flatMap((root) =>
+				RUNNERS.flatMap((r) => [
+					...installedPaths(root, r.installed).values(),
+					...cachedInstallDirs(root, r),
+				]),
+			),
+		]),
+	];
 };
 
 /** The installed titles of one runner: its library cache, with install state from its own store. */
@@ -365,6 +403,8 @@ export const plugin = defineLibraryPlugin({
 		}),
 
 	launchers: launcherEntries,
+
+	wants: wantedDirs,
 
 	// Both halves of what a scan reads. `store_cache` is rewritten on a library refresh; each
 	// runner's installed.json is written the moment a game finishes installing — so watching only
