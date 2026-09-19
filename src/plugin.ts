@@ -14,6 +14,7 @@
 // readable there (measured 2026-08-06), which is what `steamRoots()` needs, but HKCU is not — the
 // kit's root discovery is built around that. On Linux the runner is the user's own systemd service,
 // so `~/.steam` and `~/.var/app` are directly readable.
+import * as os from "node:os";
 import * as path from "node:path";
 import { makeCacheStore, pluginInfoLayer } from "@punktfunk/plugin-kit";
 import {
@@ -33,9 +34,11 @@ import {
 	parseShortcuts,
 	readBytesCapped,
 	readTextCapped,
+	regQueryValue,
 	shortcutGameId,
 	steamCdnUrl,
 	steamLibraryDirs,
+	steamListedLibraries,
 	steamRoots,
 	steamUserConfigDirs,
 } from "@punktfunk/plugin-kit/library";
@@ -98,6 +101,40 @@ type Config = {
 	installedGames?: boolean;
 	shortcuts?: boolean;
 };
+
+/** Steam install roots before `steamapps` existence filtering, including HKLM's custom path. */
+const steamRootCandidates = (): string[] => {
+	const candidates: string[] = [];
+	if (process.platform === "win32") {
+		for (const v of ["ProgramFiles(x86)", "ProgramFiles", "ProgramW6432"]) {
+			const pf = process.env[v];
+			if (pf) candidates.push(path.join(pf, "Steam"));
+		}
+		for (const key of [
+			"HKLM\\SOFTWARE\\WOW6432Node\\Valve\\Steam",
+			"HKLM\\SOFTWARE\\Valve\\Steam",
+		]) {
+			const install = regQueryValue(key, "InstallPath");
+			if (install) candidates.push(install);
+		}
+	} else {
+		const home = os.homedir();
+		if (home) {
+			candidates.push(
+				path.join(home, ".local/share/Steam"),
+				path.join(home, ".steam/steam"),
+				path.join(home, ".steam/root"),
+				path.join(home, ".var/app/com.valvesoftware.Steam/.local/share/Steam"),
+			);
+		}
+	}
+	return [...new Set(candidates.map((p) => path.resolve(p)))];
+};
+
+/** Install roots plus every library Steam lists, including ones this sandbox cannot stat. */
+export const wantedDirs = (roots = steamRoots()): string[] => [
+	...new Set([...steamRootCandidates(), ...steamListedLibraries(roots)]),
+];
 
 /**
  * Artwork for an appid: the local Steam caches first (exact — no guessing), then the flat CDN URL.
@@ -417,6 +454,8 @@ export const plugin = defineLibraryPlugin({
 		}),
 
 	launchers: launcherEntries,
+
+	wants: () => wantedDirs(),
 
 	// Steam rewrites a library's steamapps dir on install/remove/update, and shortcuts.vdf when the
 	// user adds a non-Steam game.
