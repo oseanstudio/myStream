@@ -1,11 +1,17 @@
 // The Lutris-specific half. Everything else this plugin does (claiming the store, reconciling,
 // serving __config, the CLI verbs) is the kit's and is tested there; the real end-to-end proof is
 // `punktfunk-plugin-lutris parity --compare`, run on a box with Lutris actually installed.
+import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { artFile, launcherEntries } from "../src/plugin.js";
+import {
+	artFile,
+	launcherEntries,
+	wantedDbDirs,
+	wantedDirs,
+} from "../src/plugin.js";
 
 describe("cover-art lookup", () => {
 	test("refuses a slug that could escape the art roots", () => {
@@ -60,6 +66,44 @@ describe("cover-art lookup", () => {
 		} finally {
 			fs.rmSync(file, { force: true });
 		}
+	});
+});
+
+describe("folder requests", () => {
+	test("name the configured database directory and every art root", () => {
+		const configured = path.join(os.tmpdir(), "pf-lutris-config", "pga.db");
+		const dirs = wantedDirs({ databasePath: configured });
+		expect(dirs).toContain(path.dirname(configured));
+		expect(dirs).toContain(path.join(os.homedir(), ".local/share/lutris"));
+		expect(dirs).toContain(path.join(os.homedir(), ".cache/lutris"));
+		expect(new Set(dirs).size).toBe(dirs.length);
+	});
+
+	test("name install dirs a readable database lists", () => {
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), "pf-lutris-db-"));
+		const db = path.join(root, "pga.db");
+		const install = path.join(root, "games", "installed");
+		const database = new Database(db);
+		database.exec(
+			"CREATE TABLE games (id INTEGER PRIMARY KEY, slug TEXT, name TEXT, " +
+				"directory TEXT, year INTEGER, platform TEXT, installed INTEGER)",
+		);
+		database
+			.query(
+				"INSERT INTO games (slug, name, directory, installed) VALUES (?, ?, ?, ?)",
+			)
+			.run("game", "Game", install, 1);
+		database
+			.query(
+				"INSERT INTO games (slug, name, directory, installed) VALUES (?, ?, ?, ?)",
+			)
+			.run("removed", "Removed", path.join(root, "removed"), 0);
+		database.close();
+
+		expect(wantedDbDirs(db)).toEqual([install]);
+		expect(wantedDirs({ databasePath: db })).toEqual(
+			expect.arrayContaining([path.dirname(db), install]),
+		);
 	});
 });
 
