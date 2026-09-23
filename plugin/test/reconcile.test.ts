@@ -12,8 +12,8 @@ const RA: DetectedEmulator = {
 	template: "{exe} -f -L {core} {rom}",
 	supportsArchives: true,
 	exeToken: "'/usr/bin/retroarch'",
-	// Detection always records the program it found for a non-Flatpak emulator; the manifest's
-	// template takes that path, not the quoted token.
+	// Detection records the program it found. A registry command on PATH launches by name through
+	// its own template; any other program travels as this path.
 	exePath: "/usr/bin/retroarch",
 	via: "path",
 	coresDir: "/cores",
@@ -61,9 +61,8 @@ describe("computeDesired", () => {
 			title: "Chrono Trigger",
 			launch: {
 				kind: "exec",
-				value: "retroarch",
+				value: "retroarch-bin-retroarch",
 				args: [
-					{ name: "exe", value: "/usr/bin/retroarch" },
 					{ name: "core", value: "/cores/snes9x_libretro.so" },
 					{ name: "rom", value: "/roms/snes/Chrono Trigger (USA).sfc" },
 				],

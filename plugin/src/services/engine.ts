@@ -52,6 +52,9 @@ import { makeDatFetcher } from "./meta.js";
 
 export const PROVIDER_ID = "rom-manager";
 
+/** How long a detection holds. An emulator installed later, or a grant, shows up without Detect. */
+const DETECT_TTL_MS = 15 * 60_000;
+
 export interface RomSyncService {
 	readonly engine: SyncEngine<SyncReport>;
 	/** Scan + cached detect + cached art → desired entries. NO warming, NO reconcile. */
@@ -59,7 +62,7 @@ export interface RomSyncService {
 		{ entries: ReadonlyArray<ProviderEntry>; report: SyncReport },
 		unknown
 	>;
-	/** Emulator detection (cached; `force` re-probes — the UI's Detect button). */
+	/** Emulator detection (cached for `DETECT_TTL_MS`; `force` re-probes — the Detect button). */
 	readonly detect: (
 		force: boolean,
 	) => Effect.Effect<ReadonlyArray<DetectedEmulator>>;
@@ -165,7 +168,12 @@ function make(): Effect.Effect<
 			Effect.gen(function* () {
 				const config = yield* loadOrDefault;
 				const cached = (yield* cache.get).detect;
-				if (!force && cached && cached.os === os) {
+				if (
+					!force &&
+					cached &&
+					cached.os === os &&
+					Date.now() - cached.at < DETECT_TTL_MS
+				) {
 					return cached.emulators;
 				}
 				const defs = resolveEmulators(config.emulators);

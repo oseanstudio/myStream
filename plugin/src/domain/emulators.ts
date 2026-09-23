@@ -302,6 +302,17 @@ const looksLikePath = (s: string): boolean =>
 	s.includes("%") ||
 	/^[A-Za-z]:/.test(s);
 
+/** A detect entry the host resolves from PATH: neither a path nor a Flatpak. */
+export const isCommand = (entry: string): boolean =>
+	!entry.startsWith("flatpak:") && !looksLikePath(entry);
+
+/**
+ * The manifest template that runs `cmd` by name. The host refuses a `/usr/bin/…` path argument
+ * (no root covers it), so a program found on PATH launches through its own template.
+ */
+export const pathTemplate = (emulator: string, cmd: string): string =>
+	`${emulator}-bin-${cmd}`;
+
 /** Quote an absolute path into a verbatim `{exe}` token, or `null` if it can't be safely quoted. */
 const exeTokenFor = (os: Os, absPath: string): string | null => {
 	const q = quoteFor(os)(absPath);
@@ -527,6 +538,15 @@ const candidatesReal = (o: Os, p: string): string[] => {
 	return [...perProfile, own].filter((c, i, all) => all.indexOf(c) === i);
 };
 
+/**
+ * Where Flatpak deploys apps, system-wide and per user. Declared as manifest reads: the sandbox
+ * shows neither, so `flatpak info` inside it finds nothing.
+ */
+export const FLATPAK_APP_DIRS = [
+	"/var/lib/flatpak/app",
+	"~/.local/share/flatpak/app",
+];
+
 /** Run a command and return whether it exited 0 (used for `flatpak info`). Bun-first. */
 const runOk = (cmd: string, args: string[]): boolean => {
 	try {
@@ -562,9 +582,15 @@ export const realDetectEnv = (): DetectEnv => {
 			const asFile = fileAccess(p);
 			return asFile === "missing" ? dirAccess(p) : asFile;
 		},
+		// A deployed app has `<installation>/app/<id>/current`. `flatpak info` still finds a
+		// custom installation when the plugin runs outside the sandbox.
 		flatpakInstalled(appId) {
 			if (o === "windows") return false;
-			return runOk("flatpak", ["info", appId]);
+			return (
+				FLATPAK_APP_DIRS.some((dir) =>
+					fs.existsSync(path.join(expandPathReal(o, dir), appId, "current")),
+				) || runOk("flatpak", ["info", appId])
+			);
 		},
 		listDir(p) {
 			try {

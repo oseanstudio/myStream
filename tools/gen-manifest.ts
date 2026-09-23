@@ -7,7 +7,12 @@
 //   bun run tools/gen-manifest.ts          # rewrite package.json's `punktfunk` block
 //   bun run tools/gen-manifest.ts --check  # fail if it is out of date (CI)
 
-import { EMULATORS } from "../plugin/src/domain/emulators.js";
+import {
+	EMULATORS,
+	FLATPAK_APP_DIRS,
+	isCommand,
+	pathTemplate,
+} from "../plugin/src/domain/emulators.js";
 
 type Params = Record<string, "path" | "name" | "id" | "digits" | "args">;
 interface Template {
@@ -22,6 +27,7 @@ const READS = [
 	"~/.config/retroarch",
 	"~/.var/app/org.libretro.RetroArch",
 	"~/.local/share/rom-manager",
+	...FLATPAK_APP_DIRS,
 ];
 
 /** `{exe} -f -L {core} {rom}` → the argv after the program, with `{extra}` for operator flags. */
@@ -52,6 +58,14 @@ export const manifest = (): {
 		const args = argsOf(e.template);
 		// The detected program, confined to the directories this plugin may reach.
 		exec[e.id] = { exe: "{exe}", args, params: paramsOf(args, true) };
+		// …or a program on PATH, named here rather than passed.
+		for (const cmd of e.detect.linux.filter(isCommand)) {
+			exec[pathTemplate(e.id, cmd)] = {
+				exe: cmd,
+				args,
+				params: paramsOf(args, false),
+			};
+		}
 		// …or the Flatpak the registry names, where the app id is fixed here rather than passed.
 		const flatpak = e.detect.linux
 			.concat(e.detect.windows ?? [])

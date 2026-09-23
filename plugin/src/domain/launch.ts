@@ -6,7 +6,12 @@
 // assembles the argv itself, so a ROM filename is one argument and can never become syntax — which
 // is also why an unquotable Windows filename is no longer a refusal.
 
-import type { DetectedEmulator, EmulatorDef } from "./emulators.js";
+import {
+	type DetectedEmulator,
+	type EmulatorDef,
+	emulatorById,
+	pathTemplate,
+} from "./emulators.js";
 import type { Platform } from "./platforms.js";
 import type { Os } from "./quote.js";
 import type { RomCandidate } from "./scanner.js";
@@ -126,11 +131,18 @@ export const resolveLaunch = (params: {
 		return { ok: true, plan: { template: "custom", args }, warnings };
 	}
 
-	// A detected emulator: either the Flatpak the registry names (its app id is baked into that
-	// template) or the program we found on this box.
+	// A detected emulator: the Flatpak the registry names, a registry command found on PATH (both
+	// baked into their own template), or the program we found on this box.
 	const flatpak = det.via === "flatpak";
+	const cmd =
+		os === "linux" && det.via === "path"
+			? det.exePath?.split("/").pop()
+			: undefined;
+	const named =
+		cmd !== undefined &&
+		(emulatorById(launch.emulator)?.detect.linux.includes(cmd) ?? false);
 	const args: LaunchArg[] = [];
-	if (!flatpak) {
+	if (!flatpak && !named) {
 		if (!det.exePath) {
 			return {
 				ok: false,
@@ -178,7 +190,11 @@ export const resolveLaunch = (params: {
 	return {
 		ok: true,
 		plan: {
-			template: flatpak ? `${launch.emulator}-flatpak` : launch.emulator,
+			template: flatpak
+				? `${launch.emulator}-flatpak`
+				: named && cmd
+					? pathTemplate(launch.emulator, cmd)
+					: launch.emulator,
 			args,
 		},
 		warnings,

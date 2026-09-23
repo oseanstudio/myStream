@@ -1,6 +1,6 @@
 {
 	"name": "@punktfunk/plugin-rom-manager",
-	"version": "0.6.1",
+	"version": "0.6.2",
 	"private": false,
 	"type": "module",
 	"description": "Punktfunk plugin: scans ROM directories, maps them to emulators, and reconciles them into the host game library as a provider — with a console-hosted web UI. The reference plugin built on @punktfunk/plugin-kit.",
@@ -56,7 +56,9 @@
 		"reads": [
 			"~/.config/retroarch",
 			"~/.var/app/org.libretro.RetroArch",
-			"~/.local/share/rom-manager"
+			"~/.local/share/rom-manager",
+			"/var/lib/flatpak/app",
+			"~/.local/share/flatpak/app"
 		],
 		"network": true,
 		"exec": {
@@ -71,6 +73,21 @@
 				],
 				"params": {
 					"exe": "path",
+					"core": "name",
+					"rom": "path",
+					"extra": "args"
+				}
+			},
+			"retroarch-bin-retroarch": {
+				"exe": "retroarch",
+				"args": [
+					"-f",
+					"-L",
+					"{core}",
+					"{rom}",
+					"{extra}"
+				],
+				"params": {
 					"core": "name",
 					"rom": "path",
 					"extra": "args"
@@ -107,6 +124,19 @@
 					"extra": "args"
 				}
 			},
+			"dolphin-bin-dolphin-emu": {
+				"exe": "dolphin-emu",
+				"args": [
+					"-b",
+					"-e",
+					"{rom}",
+					"{extra}"
+				],
+				"params": {
+					"rom": "path",
+					"extra": "args"
+				}
+			},
 			"dolphin-flatpak": {
 				"exe": "flatpak",
 				"args": [
@@ -133,6 +163,34 @@
 				],
 				"params": {
 					"exe": "path",
+					"rom": "path",
+					"extra": "args"
+				}
+			},
+			"pcsx2-bin-pcsx2-qt": {
+				"exe": "pcsx2-qt",
+				"args": [
+					"-batch",
+					"-fullscreen",
+					"--",
+					"{rom}",
+					"{extra}"
+				],
+				"params": {
+					"rom": "path",
+					"extra": "args"
+				}
+			},
+			"pcsx2-bin-pcsx2": {
+				"exe": "pcsx2",
+				"args": [
+					"-batch",
+					"-fullscreen",
+					"--",
+					"{rom}",
+					"{extra}"
+				],
+				"params": {
 					"rom": "path",
 					"extra": "args"
 				}
@@ -168,6 +226,34 @@
 					"extra": "args"
 				}
 			},
+			"duckstation-bin-duckstation-qt": {
+				"exe": "duckstation-qt",
+				"args": [
+					"-batch",
+					"-fullscreen",
+					"--",
+					"{rom}",
+					"{extra}"
+				],
+				"params": {
+					"rom": "path",
+					"extra": "args"
+				}
+			},
+			"duckstation-bin-duckstation": {
+				"exe": "duckstation",
+				"args": [
+					"-batch",
+					"-fullscreen",
+					"--",
+					"{rom}",
+					"{extra}"
+				],
+				"params": {
+					"rom": "path",
+					"extra": "args"
+				}
+			},
 			"duckstation-flatpak": {
 				"exe": "flatpak",
 				"args": [
@@ -193,6 +279,42 @@
 				],
 				"params": {
 					"exe": "path",
+					"rom": "path",
+					"extra": "args"
+				}
+			},
+			"ppsspp-bin-PPSSPPSDL": {
+				"exe": "PPSSPPSDL",
+				"args": [
+					"--fullscreen",
+					"{rom}",
+					"{extra}"
+				],
+				"params": {
+					"rom": "path",
+					"extra": "args"
+				}
+			},
+			"ppsspp-bin-PPSSPPQt": {
+				"exe": "PPSSPPQt",
+				"args": [
+					"--fullscreen",
+					"{rom}",
+					"{extra}"
+				],
+				"params": {
+					"rom": "path",
+					"extra": "args"
+				}
+			},
+			"ppsspp-bin-ppsspp": {
+				"exe": "ppsspp",
+				"args": [
+					"--fullscreen",
+					"{rom}",
+					"{extra}"
+				],
+				"params": {
 					"rom": "path",
 					"extra": "args"
 				}
@@ -224,6 +346,30 @@
 					"extra": "args"
 				}
 			},
+			"mgba-bin-mgba-qt": {
+				"exe": "mgba-qt",
+				"args": [
+					"-f",
+					"{rom}",
+					"{extra}"
+				],
+				"params": {
+					"rom": "path",
+					"extra": "args"
+				}
+			},
+			"mgba-bin-mgba": {
+				"exe": "mgba",
+				"args": [
+					"-f",
+					"{rom}",
+					"{extra}"
+				],
+				"params": {
+					"rom": "path",
+					"extra": "args"
+				}
+			},
 			"mgba-flatpak": {
 				"exe": "flatpak",
 				"args": [
@@ -250,6 +396,28 @@
 					"extra": "args"
 				}
 			},
+			"melonds-bin-melonDS": {
+				"exe": "melonDS",
+				"args": [
+					"{rom}",
+					"{extra}"
+				],
+				"params": {
+					"rom": "path",
+					"extra": "args"
+				}
+			},
+			"melonds-bin-melonds": {
+				"exe": "melonds",
+				"args": [
+					"{rom}",
+					"{extra}"
+				],
+				"params": {
+					"rom": "path",
+					"extra": "args"
+				}
+			},
 			"melonds-flatpak": {
 				"exe": "flatpak",
 				"args": [
@@ -271,6 +439,17 @@
 				],
 				"params": {
 					"exe": "path",
+					"rom": "path",
+					"extra": "args"
+				}
+			},
+			"flycast-bin-flycast": {
+				"exe": "flycast",
+				"args": [
+					"{rom}",
+					"{extra}"
+				],
+				"params": {
 					"rom": "path",
 					"extra": "args"
 				}
@@ -302,6 +481,19 @@
 					"extra": "args"
 				}
 			},
+			"xemu-bin-xemu": {
+				"exe": "xemu",
+				"args": [
+					"-full-screen",
+					"-dvd_path",
+					"{rom}",
+					"{extra}"
+				],
+				"params": {
+					"rom": "path",
+					"extra": "args"
+				}
+			},
 			"xemu-flatpak": {
 				"exe": "flatpak",
 				"args": [
@@ -325,6 +517,17 @@
 				],
 				"params": {
 					"exe": "path",
+					"rom": "path",
+					"extra": "args"
+				}
+			},
+			"azahar-bin-azahar": {
+				"exe": "azahar",
+				"args": [
+					"{rom}",
+					"{extra}"
+				],
+				"params": {
 					"rom": "path",
 					"extra": "args"
 				}
@@ -354,6 +557,28 @@
 					"extra": "args"
 				}
 			},
+			"ryujinx-bin-Ryujinx": {
+				"exe": "Ryujinx",
+				"args": [
+					"{rom}",
+					"{extra}"
+				],
+				"params": {
+					"rom": "path",
+					"extra": "args"
+				}
+			},
+			"ryujinx-bin-ryujinx": {
+				"exe": "ryujinx",
+				"args": [
+					"{rom}",
+					"{extra}"
+				],
+				"params": {
+					"rom": "path",
+					"extra": "args"
+				}
+			},
 			"ryujinx-flatpak": {
 				"exe": "flatpak",
 				"args": [
@@ -376,6 +601,18 @@
 				],
 				"params": {
 					"exe": "path",
+					"rom": "path",
+					"extra": "args"
+				}
+			},
+			"rpcs3-bin-rpcs3": {
+				"exe": "rpcs3",
+				"args": [
+					"--no-gui",
+					"{rom}",
+					"{extra}"
+				],
+				"params": {
 					"rom": "path",
 					"extra": "args"
 				}
@@ -408,6 +645,32 @@
 					"extra": "args"
 				}
 			},
+			"cemu-bin-Cemu": {
+				"exe": "Cemu",
+				"args": [
+					"-f",
+					"-g",
+					"{rom}",
+					"{extra}"
+				],
+				"params": {
+					"rom": "path",
+					"extra": "args"
+				}
+			},
+			"cemu-bin-cemu": {
+				"exe": "cemu",
+				"args": [
+					"-f",
+					"-g",
+					"{rom}",
+					"{extra}"
+				],
+				"params": {
+					"rom": "path",
+					"extra": "args"
+				}
+			},
 			"cemu-flatpak": {
 				"exe": "flatpak",
 				"args": [
@@ -432,6 +695,30 @@
 				],
 				"params": {
 					"exe": "path",
+					"rom": "path",
+					"extra": "args"
+				}
+			},
+			"vita3k-bin-Vita3K": {
+				"exe": "Vita3K",
+				"args": [
+					"--run",
+					"{rom}",
+					"{extra}"
+				],
+				"params": {
+					"rom": "path",
+					"extra": "args"
+				}
+			},
+			"vita3k-bin-vita3k": {
+				"exe": "vita3k",
+				"args": [
+					"--run",
+					"{rom}",
+					"{extra}"
+				],
+				"params": {
 					"rom": "path",
 					"extra": "args"
 				}
@@ -478,6 +765,34 @@
 					"extra": "args"
 				}
 			},
+			"dosbox-staging-bin-dosbox-staging": {
+				"exe": "dosbox-staging",
+				"args": [
+					"-conf",
+					"{rom}",
+					"-fullscreen",
+					"-exit",
+					"{extra}"
+				],
+				"params": {
+					"rom": "path",
+					"extra": "args"
+				}
+			},
+			"dosbox-staging-bin-dosbox": {
+				"exe": "dosbox",
+				"args": [
+					"-conf",
+					"{rom}",
+					"-fullscreen",
+					"-exit",
+					"{extra}"
+				],
+				"params": {
+					"rom": "path",
+					"extra": "args"
+				}
+			},
 			"dosbox-staging-flatpak": {
 				"exe": "flatpak",
 				"args": [
@@ -505,6 +820,20 @@
 				],
 				"params": {
 					"exe": "path",
+					"rom": "path",
+					"extra": "args"
+				}
+			},
+			"scummvm-bin-scummvm": {
+				"exe": "scummvm",
+				"args": [
+					"-f",
+					"-p",
+					"{rom}",
+					"--auto-detect",
+					"{extra}"
+				],
+				"params": {
 					"rom": "path",
 					"extra": "args"
 				}

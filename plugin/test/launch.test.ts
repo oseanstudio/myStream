@@ -1,7 +1,14 @@
 // The launch plan is what the host turns into an argv, so what matters here is that every value
 // travels as its own argument and that a template nobody declared is never named.
 import { describe, expect, test } from "bun:test";
-import type { DetectedEmulator, EmulatorDef } from "../src/domain/emulators.js";
+import { manifest } from "../../tools/gen-manifest.js";
+import {
+	type DetectedEmulator,
+	EMULATORS,
+	type EmulatorDef,
+	isCommand,
+	pathTemplate,
+} from "../src/domain/emulators.js";
 import { resolveLaunch, splitExtraArgs } from "../src/domain/launch.js";
 import type { Platform } from "../src/domain/platforms.js";
 import type { RomCandidate } from "../src/domain/scanner.js";
@@ -46,16 +53,41 @@ const resolve = (
 	});
 
 describe("resolveLaunch", () => {
-	test("names the emulator's template and passes each value separately", () => {
+	test("a registry command on PATH runs by name and passes each value separately", () => {
 		const r = resolve({ emulator: "retroarch", core: "snes9x" });
 		expect(r.ok && r.plan).toEqual({
-			template: "retroarch",
+			template: "retroarch-bin-retroarch",
 			args: [
-				{ name: "exe", value: "/usr/bin/retroarch" },
 				{ name: "core", value: "/cores/snes9x_libretro.so" },
 				{ name: "rom", value: "/roms/snes/Chrono Trigger (USA).sfc" },
 			],
 		});
+	});
+
+	test("any other program is passed as a path the operator granted", () => {
+		const own: DetectedEmulator = {
+			...RA,
+			via: "file",
+			exePath: "/opt/emu/retroarch",
+		};
+		const r = resolve({ emulator: "retroarch", core: "snes9x" }, [own]);
+		expect(r.ok && r.plan.template).toBe("retroarch");
+		expect(r.ok && r.plan.args[0]).toEqual({
+			name: "exe",
+			value: "/opt/emu/retroarch",
+		});
+	});
+
+	test("every template a launch can name is in the shipped manifest", async () => {
+		const pkg = await Bun.file(
+			new URL("../package.json", import.meta.url),
+		).json();
+		expect(pkg.punktfunk).toEqual(manifest());
+		for (const e of EMULATORS) {
+			for (const cmd of e.detect.linux.filter(isCommand)) {
+				expect(pkg.punktfunk.exec[pathTemplate(e.id, cmd)]?.exe).toBe(cmd);
+			}
+		}
 	});
 
 	test("a Flatpak emulator uses the template that bakes its app id, and passes no program", () => {
