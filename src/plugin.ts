@@ -113,27 +113,13 @@ const gameRows = (db: string): GameRow[] => {
 			) ?? []);
 };
 
-/** The install dirs a readable database names, whether or not they are readable yet. */
-export const wantedDbDirs = (db: string): string[] => [
-	...new Set(
-		gameRows(db).flatMap((row) => {
-			const dir = row.directory?.trim();
-			return dir ? [dir] : [];
-		}),
-	),
+/**
+ * Database and art roots. A game's install dir is only passed on as the host's detect hint and
+ * never read here, so it is not asked for.
+ */
+export const wantedDirs = (cfg: { databasePath?: string }): string[] => [
+	...new Set([...allDatabases(cfg).map(path.dirname), ...artRoots()]),
 ];
-
-/** Database and art roots, plus install dirs a readable database names. */
-export const wantedDirs = (cfg: { databasePath?: string }): string[] => {
-	const db = findDatabase(cfg);
-	return [
-		...new Set([
-			...allDatabases(cfg).map(path.dirname),
-			...artRoots(),
-			...(db ? wantedDbDirs(db) : []),
-		]),
-	];
-};
 
 /**
  * `<kind>/<slug>.jpg` across the current, legacy-cache and Flatpak Lutris roots.

@@ -6,12 +6,7 @@ import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import {
-	artFile,
-	launcherEntries,
-	wantedDbDirs,
-	wantedDirs,
-} from "../src/plugin.js";
+import { artFile, launcherEntries, wantedDirs } from "../src/plugin.js";
 
 describe("cover-art lookup", () => {
 	test("refuses a slug that could escape the art roots", () => {
@@ -79,7 +74,7 @@ describe("folder requests", () => {
 		expect(new Set(dirs).size).toBe(dirs.length);
 	});
 
-	test("name install dirs a readable database lists", () => {
+	test("never name install dirs, which the scan does not read", () => {
 		const root = fs.mkdtempSync(path.join(os.tmpdir(), "pf-lutris-db-"));
 		const db = path.join(root, "pga.db");
 		const install = path.join(root, "games", "installed");
@@ -100,10 +95,9 @@ describe("folder requests", () => {
 			.run("removed", "Removed", path.join(root, "removed"), 0);
 		database.close();
 
-		expect(wantedDbDirs(db)).toEqual([install]);
-		expect(wantedDirs({ databasePath: db })).toEqual(
-			expect.arrayContaining([path.dirname(db), install]),
-		);
+		const dirs = wantedDirs({ databasePath: db });
+		expect(dirs).toContain(path.dirname(db));
+		expect(dirs).not.toContain(install);
 	});
 });
 
