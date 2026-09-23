@@ -254,8 +254,9 @@ const cachedInstallDirs = (root: string, r: Runner): string[] => {
 };
 
 /**
- * Every folder this plugin reads: the Heroic roots themselves, then the install dirs their
- * current state names. Roots are unfiltered so the host can tell a sandboxed `missing` from absent.
+ * Every folder this plugin reads: the Heroic roots themselves, then the folders holding the install
+ * dirs their current state names. Roots are unfiltered so the host can tell a sandboxed `missing`
+ * from absent.
  */
 export const wantedDirs = (cfg: { configRoot?: string }): string[] => {
 	const roots = configCandidates(cfg);
@@ -266,10 +267,21 @@ export const wantedDirs = (cfg: { configRoot?: string }): string[] => {
 				RUNNERS.flatMap((r) => [
 					...installedPaths(root, r.installed).values(),
 					...cachedInstallDirs(root, r),
-				]),
+				]).map(installRoot),
 			),
 		]),
 	];
+};
+
+/**
+ * The folder to ask for one install dir: its parent, so one grant covers every game installed
+ * beside it. The home folder and `/` are never granted, so a game directly in either asks for itself.
+ */
+export const installRoot = (dir: string): string => {
+	const parent = path.dirname(dir);
+	return parent === os.homedir() || parent === path.dirname(parent)
+		? dir
+		: parent;
 };
 
 /** The installed titles of one runner: its library cache, with install state from its own store. */

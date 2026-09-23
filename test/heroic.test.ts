@@ -11,6 +11,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import {
 	installedPaths,
+	installRoot,
 	launcherEntries,
 	type Runner,
 	runnerGames,
@@ -197,11 +198,20 @@ describe("installedPaths reads all three shapes", () => {
 });
 
 describe("folder requests", () => {
-	test("name the config root and every install dir the launcher state knows", () => {
+	test("name the config root and the folder holding each install dir", () => {
 		const dirs = wantedDirs({ configRoot: ` ${root} ` });
 		expect(dirs).toContain(root);
-		expect(dirs).toContain(installed);
-		expect(dirs.filter((d) => d === installed)).toHaveLength(1);
+		// One grant of `games/` covers every title installed there, not one request per game.
+		expect(dirs).toContain(path.dirname(installed));
+		expect(dirs).not.toContain(installed);
+		expect(new Set(dirs).size).toBe(dirs.length);
+	});
+
+	test("a game directly in the home folder asks for itself", () => {
+		const own = path.join(os.homedir(), "Quail");
+		expect(installRoot(own)).toBe(own);
+		expect(installRoot("/Quail")).toBe("/Quail");
+		expect(installRoot("/mnt/games/Quail")).toBe("/mnt/games");
 	});
 
 	test("keep a configured root the sandbox cannot stat", () => {
