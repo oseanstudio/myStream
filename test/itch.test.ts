@@ -8,6 +8,7 @@ import * as path from "node:path";
 import {
 	accessHint,
 	deniedDatabase,
+	installRoot,
 	pickCandidate,
 	scanDb,
 	wantedDbDirs,
@@ -253,12 +254,13 @@ describe("launch", () => {
 });
 
 describe("folder requests", () => {
-	test("name the database directory and launchable install dirs", () => {
+	test("name the database directory and the folder holding launchable installs", () => {
+		// Both caves sit in one install location, so one grant covers them.
 		const dirs = wantedDbDirs(db, "windows");
-		expect(dirs).toEqual([
-			path.join(location, "quail"),
-			path.join(location, "custom"),
-		]);
+		expect(dirs).toEqual([location]);
+		expect(installRoot(path.join(os.homedir(), "Quail"))).toBe(
+			path.join(os.homedir(), "Quail"),
+		);
 		const hostDirs = wantedDbDirs(
 			db,
 			process.platform === "win32" ? "windows" : "linux",

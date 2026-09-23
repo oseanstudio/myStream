@@ -227,7 +227,10 @@ export const scanDb = (db: string, platform: Platform): ProviderEntry[] =>
 		return out;
 	}) ?? [];
 
-/** Install dirs this platform can launch from, whether or not they are readable yet. */
+/**
+ * The folders holding the install dirs this platform can launch from, whether or not they are
+ * readable yet: one grant of an install location covers every game in it.
+ */
 export const wantedDbDirs = (db: string, platform: Platform): string[] =>
 	withReadOnlyDb(db, (h) => [
 		...new Set(
@@ -235,12 +238,20 @@ export const wantedDbDirs = (db: string, platform: Platform): string[] =>
 				if ((row.classification ?? "game") !== "game") return [];
 				if (!pickCandidate(row.verdict, platform)) return [];
 				const dir = caveDir(row);
-				return dir ? [dir] : [];
+				return dir ? [installRoot(dir)] : [];
 			}),
 		),
 	]) ?? [];
 
-/** Database directories and the install dirs a readable database names. */
+/** An install dir's parent. The home folder and `/` are never granted, so those ask for the dir. */
+export const installRoot = (dir: string): string => {
+	const parent = path.dirname(dir);
+	return parent === os.homedir() || parent === path.dirname(parent)
+		? dir
+		: parent;
+};
+
+/** Database directories and the install locations a readable database names. */
 export const wantedDirs = (cfg: { databasePath?: string }): string[] => {
 	const db = findDatabase(cfg);
 	return [
