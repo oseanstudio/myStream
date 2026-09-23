@@ -1,6 +1,6 @@
 {
 	"name": "@punktfunk/plugin-desktop",
-	"version": "0.2.0",
+	"version": "0.2.1",
 	"private": false,
 	"type": "module",
 	"description": "Punktfunk plugin: adds every Linux desktop entry and Flatpak that calls itself a game to the host's library, with its icon as art.",
@@ -38,7 +38,7 @@
 		"check": "bunx biome check ."
 	},
 	"dependencies": {
-		"@punktfunk/plugin-kit": "^0.5.0",
+		"@punktfunk/plugin-kit": "^0.5.2",
 		"effect": "4.0.0-beta.99"
 	},
 	"devDependencies": {
@@ -51,10 +51,12 @@
 		"id": "desktop",
 		"reads": [
 			"~/.local/share/applications",
-			"~/.local/share/flatpak/exports/share/applications",
+			"~/.local/share/flatpak/exports/share",
+			"~/.local/share/flatpak/app",
 			"/usr/local/share/applications",
 			"/usr/share/applications",
-			"/var/lib/flatpak/exports/share/applications",
+			"/var/lib/flatpak/exports/share",
+			"/var/lib/flatpak/app",
 			"~/.local/share/icons",
 			"/usr/share/icons",
 			"/usr/share/pixmaps"

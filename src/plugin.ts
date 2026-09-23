@@ -107,6 +107,7 @@ const isLauncherId = (id: string): boolean => {
 	const bare = id.toLowerCase().replace(/\.desktop$/, "");
 	return (
 		bare.startsWith("punktfunk") ||
+		bare.endsWith(".punktfunk") ||
 		LAUNCHER_IDS.has(bare) ||
 		LAUNCHER_IDS.has(bare.slice(bare.lastIndexOf(".") + 1))
 	);
@@ -119,6 +120,8 @@ const LAUNCHER_EXEC =
 
 const FLATPAK_RUN = /^(?:\S*\/)?flatpak\s+run\s+(.*)$/;
 const APP_ID = /^[A-Za-z0-9._-]+$/;
+/** The ids the host launches: `Bloons TD 6.desktop` has no desktop id it will accept. */
+const DESKTOP_ID = /^[A-Za-z0-9._+-]{1,255}$/;
 
 const onPath = (exe: string): boolean =>
 	path.isAbsolute(exe)
@@ -172,6 +175,7 @@ const readGame = (id: string, file: string): DesktopGame | undefined => {
 	const exec = kv.get("Exec");
 	const name = kv.get("Name");
 	if (!exec || !name || kv.get("Type") !== "Application") return undefined;
+	if (!DESKTOP_ID.test(id.replace(/\.desktop$/, ""))) return undefined;
 	if (!(kv.get("Categories") ?? "").split(";").includes("Game")) {
 		return undefined;
 	}
@@ -311,4 +315,7 @@ export const plugin = defineLibraryPlugin({
 		}),
 
 	watchDirs: (cfg) => applicationDirs(cfg).filter(isDir),
+
+	// The manifest reads the XDG and Flatpak dirs; an extra dir is the operator's to grant.
+	wants: (cfg) => cfg.extraDirs ?? [],
 });

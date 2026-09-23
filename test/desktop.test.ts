@@ -109,6 +109,18 @@ beforeAll(() => {
 		"net.lutris.Lutris.desktop",
 		"Type=Application\nName=Lutris\nExec=lutris %U\nCategories=Game;",
 	);
+	// The Punktfunk client calls itself a game; streaming it from the host is never the point.
+	entry(
+		system,
+		"io.unom.Punktfunk.desktop",
+		"Type=Application\nName=Punktfunk\nExec=punktfunk\nCategories=Game;",
+	);
+	// A space is no desktop id the host launches, so it is never published.
+	entry(
+		user,
+		"Bloons TD 6.desktop",
+		"Type=Application\nName=Bloons TD 6\nExec=bloons\nCategories=Game;",
+	);
 });
 
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -116,7 +128,7 @@ afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
 const scan = () => scanDirs([user, system]);
 
 describe("scan", () => {
-	test("lists games, first dir wins, launchers and their shortcuts are skipped", () => {
+	test("lists games, first dir wins, launchers, their shortcuts and bad ids are skipped", () => {
 		const ids = scan().map((g) => g.id);
 		expect(ids).toEqual([
 			"dup.desktop",
