@@ -116,45 +116,6 @@ export const mockHttpClientLayer = (
 						});
 					}
 
-					case "POST /api/art/search": {
-						// A believable picker needs believable ambiguity: the wrong-cover bug is
-						// several plausible games for one term, so the mock returns several.
-						const term =
-							((requestJson(request) ?? {}) as { term?: string }).term ?? "";
-						// firstRun has no SteamGridDB key, so the active provider is keyless
-						// libretro — which has no searchable catalogue at all.
-						if (scenario === "firstRun") {
-							return json({ provider: null, candidates: [] });
-						}
-						// Distinct covers, and one candidate with none — the picker has to stay
-						// aligned when a provider returns a game it has no art for.
-						return json({
-							provider: "steamgriddb",
-							candidates: [
-								{
-									id: "steamgriddb:5407",
-									name: term || "Unknown",
-									thumb: fx.candidateThumb(term || "Unknown", 0),
-								},
-								{
-									id: "steamgriddb:5408",
-									name: `${term} II`,
-									thumb: fx.candidateThumb(`${term} II`, 1),
-								},
-								{
-									id: "steamgriddb:5409",
-									name: `${term} (Remaster)`,
-									thumb: fx.candidateThumb(`${term} (Remaster)`, 2),
-								},
-								{
-									id: "steamgriddb:5410",
-									name: `${term} (Prototype)`,
-									thumb: null,
-								},
-							],
-						});
-					}
-
 					case "POST /api/sync": {
 						if (scenario === "syncing") {
 							return json({ _tag: "SyncInProgress" }, 409);

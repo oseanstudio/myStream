@@ -49,7 +49,6 @@ const EMPTY_REPORT: SyncReport = {
 const FIRST_RUN_STATUS: EngineStatus = {
 	rootsConfigured: 0,
 	os: "linux",
-	artProvider: null,
 	syncing: false,
 	lastSync: null,
 	lastReport: null,
@@ -99,7 +98,6 @@ const stubDeps = () => {
 		} satisfies PreviewResult),
 		detect: () => Effect.succeed([FRESHLY_DETECTED]),
 		blocked: Effect.succeed([BLOCKED]),
-		searchArt: () => Effect.succeed({ provider: null, candidates: [] }),
 		status: Effect.succeed(FIRST_RUN_STATUS),
 		statusChanges: Stream.empty,
 	};

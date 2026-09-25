@@ -1,6 +1,7 @@
-// RomSync — the plugin's engine service: wires the pure domain (scan → detect → warm →
+// RomSync — the plugin's engine service: wires the pure domain (scan → detect →
 // computeDesired) into the kit's generic SyncEngine (poll/watch/debounce/coalesce/
-// fingerprint) and the ProviderClient reconcile. Also owns the EngineStatus assembly the
+// fingerprint) and the ProviderClient reconcile. Covers and details come from the host's
+// Art & Metadata sources, which match these entries by `ids`. Also owns the EngineStatus assembly the
 // API and the SSE feed share, and the side-effect-light preview the Library page uses.
 
 import * as nodePath from "node:path";
@@ -15,7 +16,6 @@ import {
 } from "@punktfunk/plugin-kit";
 import type { ProviderEntry } from "@punktfunk/plugin-kit/wire";
 import {
-	type ArtSearchResult,
 	type BlockedPath,
 	type Config,
 	type DetectedEmulator,
@@ -25,12 +25,6 @@ import {
 } from "@rom-manager/contract";
 import { Context, Duration, Effect, Layer, type Scope, Stream } from "effect";
 import {
-	type ArtVerdict,
-	artIdentity,
-	selectArtProvider,
-	warmArt,
-} from "../art/provider.js";
-import {
 	blockedPaths,
 	detectAll,
 	realDetectEnv,
@@ -39,16 +33,10 @@ import {
 } from "../domain/emulators.js";
 import { resolvePlatforms } from "../domain/platforms.js";
 import { currentOs } from "../domain/quote.js";
-import { computeDesired, enumerateTitles } from "../domain/reconcile.js";
+import { computeDesired } from "../domain/reconcile.js";
 import { type RomCandidate, realScanFs, scanRoot } from "../domain/scanner.js";
-import {
-	LibretroMetaSource,
-	type MetaVerdict,
-	warmMeta,
-} from "../meta/libretro-db.js";
 import { RomCache } from "./cache.js";
 import { RomConfig } from "./config.js";
-import { makeDatFetcher } from "./meta.js";
 
 export const PROVIDER_ID = "rom-manager";
 
@@ -57,7 +45,7 @@ const DETECT_TTL_MS = 15 * 60_000;
 
 export interface RomSyncService {
 	readonly engine: SyncEngine<SyncReport>;
-	/** Scan + cached detect + cached art → desired entries. NO warming, NO reconcile. */
+	/** Scan + cached detect → desired entries. NO reconcile. */
 	readonly preview: Effect.Effect<
 		{ entries: ReadonlyArray<ProviderEntry>; report: SyncReport },
 		unknown
@@ -71,8 +59,6 @@ export interface RomSyncService {
 	 * state the operator changes out from under us, and the walk is a few dozen stats.
 	 */
 	readonly blocked: Effect.Effect<ReadonlyArray<BlockedPath>>;
-	/** Candidate games for a term — the Library page's cover picker (`POST /api/art/search`). */
-	readonly searchArt: (term: string) => Effect.Effect<ArtSearchResult, string>;
 	readonly status: Effect.Effect<EngineStatus>;
 	/** The SSE feed: a full EngineStatus on every engine transition. */
 	readonly statusChanges: Stream.Stream<EngineStatus>;
@@ -102,13 +88,6 @@ function make(): Effect.Effect<
 		const host = yield* HostClient;
 		const os = currentOs();
 		const detectEnv = realDetectEnv();
-		// Metadata dats live beside cache.json, not inside it: they are upstream files with their own
-		// refresh cadence, and only the per-title VERDICT belongs in the plugin's cache.
-		const metaSource = new LibretroMetaSource(
-			makeDatFetcher(
-				nodePath.join(nodePath.dirname(cache.path), "libretro-db"),
-			),
-		);
 
 		// Pure helpers collect log lines; callers flush them through Effect.log so they
 		// go through the runtime's journal-format logger (never console directly).
@@ -198,137 +177,28 @@ function make(): Effect.Effect<
 			) as ReadonlyArray<BlockedPath>;
 		});
 
-		/**
-		 * Warm the art AND metadata caches for everything the current scan will include
-		 * (best-effort). Both are network lookups keyed by `external_id` that cache definitive
-		 * verdicts, so they share one phase — and neither runs on the reconcile's hot path.
-		 */
-		const warm = (config: Config, scan: RomCandidate[]) =>
-			Effect.gen(function* () {
-				const lines: string[] = [];
-				const { survivors } = enumerateTitles(config, scan);
-				const artProvider = selectArtProvider(config, (l) => lines.push(l));
-				if (artProvider) {
-					const targets = survivors.map((s) => ({
-						externalId: s.externalId,
-						platform: s.platform,
-						parsed: s.parsed,
-						// A corrected title or a picked cover travels with the target, and is folded
-						// into the cached verdict — so changing either actually re-resolves.
-						identity: artIdentity(s.override),
-					}));
-					// warmArt mutates a working copy; the store persists it atomically.
-					const working: { art: Record<string, ArtVerdict> } = {
-						art: { ...(yield* cache.get).art },
-					};
-					const n = yield* Effect.promise(() =>
-						warmArt(artProvider, targets, working, {
-							log: (l) => lines.push(l),
-						}),
-					);
-					if (n > 0) {
-						yield* cache
-							.update((c) => ({ ...c, art: working.art }))
-							.pipe(Effect.ignore);
-						lines.push(
-							`art: resolved ${n} title(s) via ${artProvider.id.split(":")[0]}`,
-						);
-					}
-				}
-
-				const metaWorking: { meta: Record<string, MetaVerdict> } = {
-					meta: { ...(yield* cache.get).meta },
-				};
-				const metaTargets = survivors.map((s) => ({
-					externalId: s.externalId,
-					// Platforms with no libretro catalogue (PS3, Wii U, Vita, Xbox 360, GameCube,
-					// Saturn…) resolve to a cached `null` rather than being retried every sync.
-					system: s.platform.libretroSystem,
-					parsed: s.parsed,
-				}));
-				const metaCount = yield* Effect.promise(() =>
-					warmMeta(metaSource, metaTargets, metaWorking, {
-						log: (l) => lines.push(l),
-					}),
-				);
-				if (metaCount > 0) {
-					yield* cache
-						.update((c) => ({ ...c, meta: metaWorking.meta }))
-						.pipe(Effect.ignore);
-					const withData = Object.values(metaWorking.meta).filter(
-						(v) => v.meta !== null,
-					).length;
-					lines.push(
-						`meta: looked up ${metaCount} title(s) via libretro-database (${withData} with data)`,
-					);
-				}
-				yield* flush(lines);
+		const compute = Effect.gen(function* () {
+			const config = yield* cfg.load;
+			yield* requestFolders(config);
+			const lines: string[] = [];
+			const scan = scanAll(config, lines);
+			yield* flush(lines);
+			const detected = yield* detect(false);
+			const result = computeDesired({
+				config,
+				scan,
+				detected: [...detected],
+				os,
 			});
-
-		/**
-		 * The last compute's `external_id → command line`.
-		 *
-		 * Entries no longer carry their command to the host (it refuses an executable field from a
-		 * plugin), so this is what answers the host's `/__launch` ask when a client picks a ROM
-		 * tile. Refreshed by every compute, which is what keeps it honest across a config edit.
-		 */
-
-		const computeWith = (withWarm: boolean) =>
-			Effect.gen(function* () {
-				const config = yield* cfg.load;
-				yield* requestFolders(config);
-				const lines: string[] = [];
-				const scan = scanAll(config, lines);
-				yield* flush(lines);
-				const detected = yield* detect(false);
-				if (withWarm) yield* warm(config, scan);
-				const cached = yield* cache.get;
-				const result = computeDesired({
-					config,
-					scan,
-					detected: [...detected],
-					art: cached.art,
-					meta: cached.meta,
-					os,
-				});
-				return { entries: result.entries, report: result.report };
-			});
-
-		/**
-		 * Candidate games for a term — what the cover picker lists.
-		 *
-		 * Ids come back already prefixed with the provider FAMILY, so the UI writes the value it
-		 * receives straight into `gameOverrides[].artGameId` without knowing the encoding.
-		 */
-		const searchArt = (term: string): Effect.Effect<ArtSearchResult, string> =>
-			Effect.gen(function* () {
-				const config = yield* loadOrDefault;
-				const provider = selectArtProvider(config);
-				const search = provider?.search?.bind(provider);
-				// No searchable catalogue (libretro-thumbnails is a filename convention): say so, so
-				// the UI offers the free-text title override instead of an empty picker.
-				if (!provider || !search) return { provider: null, candidates: [] };
-				const family = provider.id.split(":")[0] ?? provider.id;
-				const found = yield* Effect.tryPromise({
-					try: () => search(term),
-					catch: (cause) => String(cause),
-				});
-				return {
-					provider: family,
-					candidates: found.map((c) => ({
-						id: `${family}:${c.id}`,
-						name: c.name,
-						thumb: c.thumb,
-					})),
-				};
-			});
+			return { entries: result.entries, report: result.report };
+		});
 
 		const engine = yield* makeSyncEngine<
 			SyncReport,
 			ReadonlyArray<ProviderEntry>,
 			HostClient
 		>({
-			compute: () => computeWith(true),
+			compute: () => compute,
 			apply: (entries) => provider.reconcile(PROVIDER_ID, entries),
 			lastSync: {
 				get: cache.get.pipe(Effect.map((c) => c.lastSync)),
@@ -352,7 +222,6 @@ function make(): Effect.Effect<
 			return {
 				rootsConfigured: config.roots.length,
 				os,
-				artProvider: selectArtProvider(config)?.id ?? null,
 				syncing: engineStatus.syncing,
 				// Explicit nulls, never undefined — see the trap note in contract/domain.ts.
 				lastSync: engineStatus.lastSync ?? null,
@@ -368,10 +237,9 @@ function make(): Effect.Effect<
 
 		return {
 			engine,
-			preview: computeWith(false),
+			preview: compute,
 			detect,
 			blocked,
-			searchArt,
 			status,
 			// A fresh subscriber gets the CURRENT status immediately, then one frame per
 			// engine transition — so the console's live view is right the moment it

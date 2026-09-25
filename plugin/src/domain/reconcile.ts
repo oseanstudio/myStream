@@ -1,14 +1,9 @@
-// The desired-state compute (design §8) — a **pure function** of `config × scan results × detection ×
-// art cache → ProviderEntry[]`, unit-testable with no host and no filesystem. The engine
-// orchestrator (index.ts / cli.ts) does the I/O (scan, detect, art-probe) and hands the results here.
-//
-// `enumerateTitles` is factored out so the orchestrator can learn which titles need art (and warm the
-// cache) BEFORE the final `computeDesired`, without re-implementing the exclude/dedupe rules.
+// The desired-state compute (design §8) — a **pure function** of `config × scan results × detection →
+// ProviderEntry[]`, unit-testable with no host and no filesystem. The engine orchestrator (index.ts /
+// cli.ts) does the I/O (scan, detect) and hands the results here.
 
-import type { Artwork, ProviderEntry } from "@punktfunk/plugin-kit/wire";
+import type { ProviderEntry } from "@punktfunk/plugin-kit/wire";
 import type { Config, GameOverride } from "@rom-manager/contract";
-import type { ArtVerdict } from "../art/provider.js";
-import type { MetaVerdict } from "../meta/libretro-db.js";
 import { type DetectedEmulator, resolveEmulators } from "./emulators.js";
 import { type EffectiveLaunch, resolveLaunch } from "./launch.js";
 import { type Platform, resolvePlatforms } from "./platforms.js";
@@ -28,7 +23,7 @@ export interface Skipped {
 	reason: string;
 }
 
-/** One enumerated title (post-exclude, post-dedupe) — the unit both art-warming and reconcile key on. */
+/** One enumerated title (post-exclude, post-dedupe). */
 export interface EnumeratedTitle {
 	candidate: RomCandidate;
 	platform: Platform;
@@ -109,10 +104,7 @@ const externalIdFor = (
 		: `${candidate.platform}/${ord}/${candidate.relPath}`;
 };
 
-/**
- * Enumerate the titles a scan yields after excludes and optional region dedupe. Pure and cheap
- * (no launch resolution / no art) — the orchestrator calls this to know what art to warm.
- */
+/** Enumerate the titles a scan yields after excludes and optional region dedupe. Pure and cheap. */
 export const enumerateTitles = (
 	config: Config,
 	scan: RomCandidate[],
@@ -183,14 +175,18 @@ export const enumerateTitles = (
 	return { survivors, skipped, excluded };
 };
 
-/** Merge cached art with a per-game portrait override; `undefined` if there is nothing to attach. */
-const resolveArtwork = (
-	verdict: ArtVerdict | undefined,
-	override: GameOverride | undefined,
-): Artwork | undefined => {
-	const base = verdict?.art ?? undefined;
-	if (!override?.art) return base ?? undefined;
-	return { ...(base ?? {}), portrait: override.art };
+/**
+ * What an Art & Metadata source matches this title on: Libretro by the file's No-Intro name, and a
+ * SteamGridDB game the operator picked here before covers moved out of this plugin.
+ */
+const matchIds = (p: EnumeratedTitle): Record<string, string> => {
+	const ids: Record<string, string> = {};
+	if (p.platform.libretroSystem) {
+		ids.libretro = `${p.platform.libretroSystem}/${p.parsed.noIntroName}`;
+	}
+	const sgdb = /^steamgriddb:(\d+)$/.exec(p.override?.artGameId ?? "")?.[1];
+	if (sgdb) ids.sgdb = sgdb;
+	return ids;
 };
 
 /**
@@ -201,12 +197,9 @@ export const computeDesired = (params: {
 	config: Config;
 	scan: RomCandidate[];
 	detected: DetectedEmulator[];
-	art: Record<string, ArtVerdict>;
-	/** Cached libretro-database verdicts by `external_id` (see `meta/libretro-db.ts`). */
-	meta: Record<string, MetaVerdict>;
 	os: Os;
 }): DesiredResult => {
-	const { config, scan, detected, art, meta, os } = params;
+	const { config, scan, detected, os } = params;
 	const defs = resolveEmulators(config.emulators);
 	const detectedMap = new Map<string, DetectedEmulator>(
 		detected.map((d) => [d.id, d]),
@@ -271,19 +264,8 @@ export const computeDesired = (params: {
 			entry.region = p.parsed.regions.join(", ");
 		}
 
-		// The rest of the host's flattened GameMeta, from libretro-database. Absent for platforms it
-		// has no catalogue for (every folder-shaped system, GameCube, Saturn) — those entries still
-		// carry platform, region and the detect hints below.
-		const titleMeta = meta[p.externalId]?.meta;
-		if (titleMeta?.developer) entry.developer = titleMeta.developer;
-		if (titleMeta?.publisher) entry.publisher = titleMeta.publisher;
-		if (titleMeta?.genres && titleMeta.genres.length > 0) {
-			entry.genres = titleMeta.genres;
-		}
-		if (titleMeta?.release_year !== undefined) {
-			entry.release_year = titleMeta.release_year;
-		}
-		if (titleMeta?.players !== undefined) entry.players = titleMeta.players;
+		const ids = matchIds(p);
+		if (Object.keys(ids).length > 0) entry.ids = ids;
 
 		// How the host recognizes the running game after our command hands off. This is not
 		// decoration: the dominant launch shape here is `flatpak run <emulator>`, where the child the
@@ -302,8 +284,8 @@ export const computeDesired = (params: {
 		}
 		entry.detect = detect;
 
-		const artwork = resolveArtwork(art[p.externalId], p.override);
-		if (artwork && Object.keys(artwork).length > 0) entry.art = artwork;
+		// A cover pasted in by hand stays this entry's own; sources fill everything else.
+		if (p.override?.art) entry.art = { portrait: p.override.art };
 
 		entries.push(entry);
 		perPlatform[p.platform.id] = (perPlatform[p.platform.id] ?? 0) + 1;

@@ -40,8 +40,7 @@ import type { PageProps } from "@/routes";
 
 const PageSkeleton = () => (
 	<div className="space-y-6">
-		<div className="grid grid-cols-2 gap-card xl:grid-cols-4">
-			<Skeleton className="h-28" />
+		<div className="grid grid-cols-2 gap-card xl:grid-cols-3">
 			<Skeleton className="h-28" />
 			<Skeleton className="h-28" />
 			<Skeleton className="h-28" />
@@ -172,12 +171,31 @@ const ActivityFeed = () => {
 	);
 };
 
+/** Covers and details come from the host's Art & Metadata sources, not from this plugin. */
+const CoversNotice = () => (
+	<Card>
+		<div className="flex items-start gap-3">
+			<Image className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
+			<div className="space-y-1 text-sm">
+				<p className="font-medium">
+					Covers come from Art &amp; Metadata sources
+				</p>
+				<p className="text-muted-foreground">
+					Install Libretro for box art and details, and SteamGridDB with an API
+					key for the rest: in the punktfunk console, Plugins → Browse. Choose a
+					game's cover on its page there.
+				</p>
+			</div>
+		</div>
+	</Card>
+);
+
 const Dashboard = ({ status }: { status: EngineStatus }) => {
 	const inLibrary = status.lastSync?.count ?? status.lastReport?.included ?? 0;
 	const skipped = status.lastReport?.skipped.length ?? 0;
 	return (
 		<div className="space-y-6">
-			<div className="grid grid-cols-2 gap-card xl:grid-cols-4">
+			<div className="grid grid-cols-2 gap-card xl:grid-cols-3">
 				<StatCard
 					label="ROM sources"
 					value={status.rootsConfigured}
@@ -197,18 +215,12 @@ const Dashboard = ({ status }: { status: EngineStatus }) => {
 					tone={skipped > 0 ? "warn" : "default"}
 					hint={skipped > 0 ? "see Library for reasons" : "nothing skipped"}
 				/>
-				<StatCard
-					label="Art provider"
-					value={status.artProvider ?? "off"}
-					icon={Image}
-					tone={status.artProvider === null ? "default" : "success"}
-					hint={status.artProvider === null ? "covers disabled" : "covers on"}
-				/>
 			</div>
 			<div className="flex items-center gap-3">
 				<SyncButton status={status} />
 			</div>
 			<Warnings status={status} />
+			<CoversNotice />
 			<ActivityFeed />
 		</div>
 	);
