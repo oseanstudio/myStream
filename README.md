@@ -33,7 +33,7 @@ The tab shows which slot is in place, the slots each game has, and anything the 
 - Use absolute paths. On Linux, `~/.config/<game>` works.
 - On Windows, write the full `C:\Users\<you>\Documents\My Games\<game>`. The plugin runs as a
   service account, so `%APPDATA%` points somewhere else.
-- A folder is swapped as a whole. A single file is swapped too; its folder must be writable.
+- A folder is swapped as a whole. A single file works too.
 
 ## What it doesn't do
 

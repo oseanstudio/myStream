@@ -66,7 +66,7 @@ const exists = (p: string): Promise<boolean> =>
 
 const isScratch = (p: string): boolean => {
 	const name = path.basename(p);
-	return name === STAGE || name === OLD || name.endsWith(STAGE);
+	return name === STAGE || name === OLD;
 };
 
 const rmrf = (p: string) => fs.rm(p, { recursive: true, force: true });
@@ -90,9 +90,9 @@ const snapshot = async (src: string, dst: string): Promise<void> => {
 };
 
 /**
- * Put `src` at the tracked path `real`. A directory swaps its children through two scratch
- * dirs inside it, because the grant covers the directory and not its parent. A file stages
- * beside itself; its grant covers the parent. A crash midway is repaired by running it again.
+ * Put `src` at the tracked path `real`. The grant covers that path and not its parent, so a
+ * directory swaps its children through two scratch dirs inside it and a file is overwritten in
+ * place. A crash midway is repaired by running it again: `src` stays until the journal clears.
  */
 const place = async (src: string, real: string): Promise<void> => {
 	if ((await fs.stat(real)).isDirectory()) {
@@ -113,9 +113,9 @@ const place = async (src: string, real: string): Promise<void> => {
 		await rmrf(old);
 		return;
 	}
-	const stage = `${real}${STAGE}`;
-	await fs.cp(src, stage, { preserveTimestamps: true, force: true });
-	await fs.rename(stage, real);
+	await fs.copyFile(src, real);
+	const { atime, mtime } = await fs.stat(src);
+	await fs.utimes(real, atime, mtime);
 };
 
 const clock = (ms: number): string => new Date(ms).toTimeString().slice(0, 5);

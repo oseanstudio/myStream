@@ -153,6 +153,24 @@ describe("slots", () => {
 		});
 	});
 
+	test.skipIf(process.platform === "win32")(
+		"a file swaps when only the file is writable, as in the sandbox",
+		async () => {
+			await slots.swapIn(launch("aa"));
+			await write(cfgFile, "deck ini");
+			await slots.restore(APP);
+			await fs.chmod(path.dirname(cfgFile), 0o555);
+			try {
+				await slots.swapIn(launch("aa"));
+				expect(await read(cfgFile)).toBe("deck ini");
+				await slots.restore(APP);
+				expect(await read(cfgFile)).toBe("host ini");
+			} finally {
+				await fs.chmod(path.dirname(cfgFile), 0o755);
+			}
+		},
+	);
+
 	test("scratch dirs never land in a slot", async () => {
 		await fs.mkdir(path.join(cfgDir, ".pf-slot-incoming"));
 		await slots.swapIn(launch("aa"));
