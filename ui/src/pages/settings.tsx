@@ -6,14 +6,6 @@ import type { RawConfig } from "@rom-manager/contract";
 import { SettingsGroup, SettingsRow } from "@unom/app-ui/settings";
 import { CodeBlock } from "@unom/ui/code-block";
 import { InputNumber } from "@unom/ui/form/input-number";
-import { InputText } from "@unom/ui/form/input-text";
-import {
-	Select,
-	SelectContent,
-	SelectItem,
-	SelectTrigger,
-	SelectValue,
-} from "@unom/ui/form/select";
 import { Switch } from "@unom/ui/form/switch";
 import { Skeleton } from "@unom/ui/skeleton";
 import { Gate } from "@/components/gate";
@@ -22,7 +14,6 @@ import { configAtom, liveStatusAtom, statusAtom } from "@/data/atoms";
 import { useConfigDraft } from "@/data/drafts";
 import type { PageProps } from "@/routes";
 
-type ArtRaw = NonNullable<RawConfig["art"]>;
 type SyncRaw = NonNullable<RawConfig["sync"]>;
 
 const PageSkeleton = () => (
@@ -33,8 +24,6 @@ const PageSkeleton = () => (
 	</div>
 );
 
-const PROVIDERS = ["auto", "steamgriddb", "libretro"] as const;
-
 export const SettingsPage = (_: PageProps) => {
 	const config = useAtomValue(configAtom);
 	const retry = useAtomRefresh(configAtom);
@@ -43,82 +32,13 @@ export const SettingsPage = (_: PageProps) => {
 	const draft = useConfigDraft();
 	const { resolved } = draft;
 
-	const patchArt = (patch: Partial<ArtRaw>) =>
-		draft.patch({ art: { ...(draft.draft.art ?? {}), ...patch } });
 	const patchSync = (patch: Partial<SyncRaw>) =>
 		draft.patch({ sync: { ...(draft.draft.sync ?? {}), ...patch } });
-
-	const provider = resolved?.art.provider ?? "auto";
 
 	return (
 		<Gate result={config} skeleton={<PageSkeleton />} retry={retry}>
 			{() => (
 				<div className="space-y-6">
-					<SettingsGroup
-						title="Artwork"
-						description="Cover art for library entries — fetched at sync time, cached on disk."
-					>
-						<SettingsRow
-							label="Fetch artwork"
-							description="Look up portraits, heroes, and logos for scanned games."
-						>
-							<Switch
-								checked={resolved?.art.enabled ?? true}
-								onCheckedChange={(checked) =>
-									patchArt({ enabled: checked === true })
-								}
-							/>
-						</SettingsRow>
-						<SettingsRow
-							label="Provider"
-							description="auto prefers SteamGridDB when a key is set, libretro otherwise."
-						>
-							<Select
-								value={provider}
-								onValueChange={(value) =>
-									patchArt({ provider: value as ArtRaw["provider"] })
-								}
-							>
-								<SelectTrigger size="sm" className="w-44">
-									<SelectValue />
-								</SelectTrigger>
-								<SelectContent>
-									{PROVIDERS.map((p) => (
-										<SelectItem key={p} value={p}>
-											{p}
-										</SelectItem>
-									))}
-								</SelectContent>
-							</Select>
-						</SettingsRow>
-						{provider !== "libretro" ? (
-							<SettingsRow
-								label="SteamGridDB API key"
-								description="From steamgriddb.com — stored in the plugin's config file."
-							>
-								<InputText
-									type="password"
-									autoComplete="off"
-									className="w-64"
-									value={draft.draft.art?.steamGridDbKey ?? ""}
-									placeholder="API key"
-									onChange={(event) => {
-										const key = event.target.value;
-										// optionalKey — omit when cleared.
-										const { steamGridDbKey: _drop, ...rest } =
-											draft.draft.art ?? {};
-										draft.patch({
-											art:
-												key.length > 0
-													? { ...rest, steamGridDbKey: key }
-													: rest,
-										});
-									}}
-								/>
-							</SettingsRow>
-						) : null}
-					</SettingsGroup>
-
 					<SettingsGroup
 						title="Sync"
 						description="When and how the scanner reconciles your folders into the library."

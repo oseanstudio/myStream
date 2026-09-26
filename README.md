@@ -1,13 +1,12 @@
 # @punktfunk/plugin-rom-manager
 
 A [Punktfunk](https://git.unom.io/unom/punktfunk) plugin that scans your ROM folders, maps them to
-emulators, fetches box art, and reconciles everything into the host game library — so your retro games
-appear automatically in the Punktfunk web console, native clients, and Moonlight `/applist`, each
-launchable and covered in art. It ships a web UI that lives **inside the Punktfunk console** (no second
-password, no second port).
+emulators, and reconciles everything into the host game library — so your retro games appear
+automatically in the Punktfunk web console, native clients, and Moonlight `/applist`, each
+launchable. Covers and details come from the host's Art & Metadata sources ([below](#box-art-and-details)).
+It ships a web UI that lives **inside the Punktfunk console** (no second password, no second port).
 
-Think of it as [Steam ROM Manager](https://github.com/SteamGridDB/steam-rom-manager) for Punktfunk: it
-even uses the same art source (SteamGridDB) when you give it an API key.
+Think of it as [Steam ROM Manager](https://github.com/SteamGridDB/steam-rom-manager) for Punktfunk.
 
 ---
 
@@ -51,8 +50,7 @@ The plugin owns `<config_dir>/plugin-state/rom-manager/config.json`. A minimal e
   "roots": [
     { "dir": "/mnt/roms/snes", "platform": "snes" },
     { "dir": "/mnt/roms/ps1",  "platform": "ps1", "excludes": ["*.sav", "bios/**"] }
-  ],
-  "art": { "provider": "auto", "steamGridDbKey": "" }
+  ]
 }
 ```
 
@@ -66,19 +64,20 @@ bunx punktfunk-plugin-rom-manager preview    # the desired library (no host writ
 bunx punktfunk-plugin-rom-manager sync       # reconcile into the live library
 ```
 
-## Box art
+## Box art and details
 
-Two sources, selected by `art.provider`:
+Covers and details come from the host's **Art & Metadata** sources, not from this plugin. Install
+them from the console's plugin store:
 
-| Provider      | Key?  | Art types                          | Notes |
-|---------------|-------|------------------------------------|-------|
-| `steamgriddb` | yes   | portrait + hero + logo + header    | What Steam ROM Manager uses; best coverage + fuzzy title match. Free key from [steamgriddb.com › profile › preferences](https://www.steamgriddb.com/profile/preferences). |
-| `libretro`    | no    | box-art portrait only              | Keyless [libretro-thumbnails](https://thumbnails.libretro.com); works out of the box. |
-| `auto` (default) | —  | SteamGridDB if a key is set, else libretro | |
+| Source | Key? | What it adds |
+|---|---|---|
+| **Libretro** | no | Box art from [libretro-thumbnails](https://thumbnails.libretro.com); developer, publisher, genres, year and players from libretro-database |
+| **SteamGridDB** | yes | Covers, heroes and logos, for ROMs and every other game in the library |
 
-Art URLs are handed to the host as-is; native clients/console fetch them directly (so **clients need
-internet for covers**), and Moonlight covers are proxied host-side. Verdicts are cached in
-`cache.json` and never re-probed unless you change provider/key.
+Each entry carries the ids they match on: `ids.libretro` (`<libretro system>/<No-Intro name>`) for
+every platform libretro knows, and `ids.sgdb` for a SteamGridDB game you picked here before 0.7.0.
+Pick a game's cover on its page in the console: **Media** → **Choose…**. A portrait URL in a
+game's `art` override stays that entry's own cover.
 
 ## Platforms & emulators
 
@@ -118,7 +117,7 @@ directories it passes through.
 with the host; the console reverse-proxies it and gates it with your existing console sign-in. Five
 pages: **Overview** (health, stats, live sync activity), **Library** (scan preview with covers
 + include toggles), **Sources** (ROM roots), **Emulators** (detection + per-platform overrides),
-**Settings** (art, sync, file paths). The console surface is the only UI — the old standalone
+**Settings** (sync, file paths). The console surface is the only UI — the old standalone
 password server was removed in 0.3.0 (headless boxes drive the plugin via the CLI).
 
 ## Security
@@ -127,7 +126,7 @@ password server was removed in 0.3.0 (headless boxes drive the plugin via the CL
   user. Every path goes through strict per-OS quoting (`src/quote.ts`); on Windows, names containing
   `cmd.exe` metacharacters (`" % ! ^ & | < >`) are refused rather than risk injection.
 - `config.json` lives in the hardened `<config_dir>`; the plugin refuses a group/world-writable one.
-- Outbound network in v1: SteamGridDB (if keyed) and libretro-thumbnails only. No telemetry.
+- No outbound requests of its own since 0.7.0: art and details come from the Art & Metadata sources. No telemetry.
 
 ## Development — this repo is the plugin blueprint
 
@@ -138,7 +137,7 @@ repo's structure to start a new plugin. Three bun workspaces:
 | Workspace | What it is |
 |---|---|
 | `contract/` | **The single source of truth**: Effect Schemas for the config (raw↔resolved in one schema), domain DTOs, the `HttpApi` contract, API errors. Never published — bundled into the plugin, imported source-level by the UI. No hand-mirrored types anywhere. |
-| `plugin/` | The published package. `src/domain` + `src/art` are the pure, injectable, unit-tested core; `src/services` wires them into the kit (ConfigService, CacheStore, SyncEngine, ProviderClient, HttpApi handlers + SSE); `src/index.ts` is the `definePluginKit` entry (async at the runner boundary, Effect inside). |
+| `plugin/` | The published package. `src/domain` is the pure, injectable, unit-tested core; `src/services` wires them into the kit (ConfigService, CacheStore, SyncEngine, ProviderClient, HttpApi handlers + SSE); `src/index.ts` is the `definePluginKit` entry (async at the runner boundary, Effect inside). |
 | `ui/` | The SPA: React 19 + `@unom/ui` + `@unom/app-ui` + the kit's `/react` helpers + `/theme.css`, with an Effect-native data layer (`AtomHttpApi` atoms derived from the contract). Builds into `plugin/dist/ui`. |
 
 ```sh

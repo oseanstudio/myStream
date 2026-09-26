@@ -11,8 +11,6 @@ import {
 	sseRoute,
 } from "@punktfunk/plugin-kit";
 import {
-	AccessFailed,
-	ArtSearchFailed,
 	ConfigInvalid,
 	DetectFailed,
 	type EmulatorsPayload,
@@ -81,7 +79,6 @@ export const makeApi = (
 			requestAccess(payload.paths, "ROM Manager").pipe(
 				Effect.provideService(HostClient, deps.host),
 				Effect.map((outcomes) => ({ outcomes })),
-				Effect.mapError((e) => new AccessFailed({ message: e.message })),
 			),
 		),
 	);
@@ -115,14 +112,6 @@ export const makeApi = (
 			),
 	);
 
-	const artGroup = HttpApiBuilder.group(RomManagerApi, "art", (h) =>
-		h.handle("search", ({ payload }) =>
-			deps.sync
-				.searchArt(payload.term)
-				.pipe(Effect.mapError((message) => new ArtSearchFailed({ message }))),
-		),
-	);
-
 	const syncGroup = HttpApiBuilder.group(RomManagerApi, "sync", (h) =>
 		h.handle("run", () =>
 			deps.sync.engine.sync("manual").pipe(
@@ -150,7 +139,6 @@ export const makeApi = (
 					accessGroup,
 					libraryGroup,
 					catalogGroup,
-					artGroup,
 					syncGroup,
 				),
 			),

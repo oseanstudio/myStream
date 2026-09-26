@@ -33,12 +33,6 @@ export class SyncFailed extends Schema.TaggedErrorClass<SyncFailed>()(
 	{ message: Schema.String },
 ) {}
 
-/** The art provider could not be searched (network, or a rejected API key). → 500 */
-export class ArtSearchFailed extends Schema.TaggedErrorClass<ArtSearchFailed>()(
-	"ArtSearchFailed",
-	{ message: Schema.String },
-) {}
-
 /** Emulator detection failed. → 500 */
 export class DetectFailed extends Schema.TaggedErrorClass<DetectFailed>()(
 	"DetectFailed",

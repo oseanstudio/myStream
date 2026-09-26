@@ -160,7 +160,6 @@ export type LastSync = typeof LastSync.Type;
 export const EngineStatus = Schema.Struct({
 	rootsConfigured: Schema.Number,
 	os: Os,
-	artProvider: Schema.NullOr(Schema.String),
 	syncing: Schema.Boolean,
 	// Assembled fresh by the engine on every read and never persisted, so these can be
 	// strict: an explicit null on the wire, never an absent or undefined key.

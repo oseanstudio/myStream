@@ -69,21 +69,6 @@ const portraitWith = (title: string, from: string, to: string): string => {
 const portrait = (title: string): string =>
 	portraitWith(title, "#1c1530", "#2b2150");
 
-/** Distinct per-candidate covers for the picker — the point of the row is telling them apart. */
-const CANDIDATE_TINTS: ReadonlyArray<readonly [string, string]> = [
-	["#1c1530", "#3a2170"],
-	["#102a2a", "#1c5a4e"],
-	["#2c1520", "#6a2340"],
-];
-
-export const candidateThumb = (title: string, index: number): string => {
-	const [from, to] = CANDIDATE_TINTS[index % CANDIDATE_TINTS.length] ?? [
-		"#1c1530",
-		"#2b2150",
-	];
-	return portraitWith(title, from, to);
-};
-
 const game = (
 	platform: string,
 	file: string,
@@ -279,7 +264,6 @@ const HEALTHY_CONFIG: RawConfig = {
 	gameOverrides: {
 		"snes/Super Mario World (USA).sfc": { exclude: true },
 	},
-	art: { enabled: true, provider: "steamgriddb", steamGridDbKey: "sgdb-demo" },
 };
 
 export const configFor = (scenario: Scenario): RawConfig =>
@@ -379,7 +363,6 @@ export const statusFor = (scenario: Scenario): EngineStatus => {
 			return {
 				rootsConfigured: 0,
 				os: "linux",
-				artProvider: null,
 				syncing: false,
 				lastSync: null,
 				lastReport: null,
@@ -390,7 +373,6 @@ export const statusFor = (scenario: Scenario): EngineStatus => {
 			return {
 				rootsConfigured: 3,
 				os: "linux",
-				artProvider: "steamgriddb",
 				syncing: true,
 				lastSync: {
 					fingerprint: "b3c1a94efd02",
@@ -405,7 +387,6 @@ export const statusFor = (scenario: Scenario): EngineStatus => {
 			return {
 				rootsConfigured: 3,
 				os: "linux",
-				artProvider: null,
 				syncing: false,
 				lastSync: {
 					fingerprint: "b3c1a94efd02",
@@ -420,7 +401,6 @@ export const statusFor = (scenario: Scenario): EngineStatus => {
 			return {
 				rootsConfigured: 3,
 				os: "linux",
-				artProvider: "steamgriddb",
 				syncing: false,
 				lastSync: {
 					fingerprint: "b3c1a94efd02",

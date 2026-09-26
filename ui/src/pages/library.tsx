@@ -155,9 +155,8 @@ const GameCard = ({
 						<Badge variant="outline" size="sm">
 							{platform}
 						</Badge>
-						{/* Replaces the old launch-command line: entries no longer carry a command (the
-						    host asks the plugin at launch time), so that row showed only the entry's own
-						    id. Correcting a title or a cover is what an operator actually wants here. */}
+						{/* Correcting a title is what an operator wants here; covers are chosen on the
+						    game's page in the punktfunk console. */}
 						<Button
 							variant="ghost"
 							size="sm"
@@ -168,7 +167,7 @@ const GameCard = ({
 							Edit
 						</Button>
 					</div>
-					{override?.title || override?.artGameId || override?.artTitle ? (
+					{override?.title ? (
 						<p className="text-xs text-muted-foreground">Customised</p>
 					) : null}
 				</div>

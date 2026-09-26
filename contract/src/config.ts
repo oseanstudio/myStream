@@ -38,34 +38,17 @@ export const GameOverride = Schema.Struct({
 	emulator: Schema.optionalKey(Schema.String),
 	core: Schema.optionalKey(Schema.String),
 	extraArgs: Schema.optionalKey(Schema.String),
-	/** The displayed title. Also what art falls back to searching for, unless `artTitle` says otherwise. */
+	/** The displayed title. */
 	title: Schema.optionalKey(Schema.String),
-	/** A portrait URL pasted in by hand — the blunt escape hatch; `artGameId` is the better one. */
+	/** A portrait URL pasted in by hand: the entry's own cover, which no source replaces. */
 	art: Schema.optionalKey(Schema.String),
 	/**
-	 * Search art for THIS instead of the filename-derived title.
-	 *
-	 * A ROM named `Zone of the Enders - The 2nd Runner (USA)` matches nothing sensible, and until
-	 * this existed correcting `title` did NOT fix the cover — art resolved from the parsed filename
-	 * and the display title was never consulted.
-	 */
-	artTitle: Schema.optionalKey(Schema.String),
-	/**
-	 * Pin one exact provider game, `"<provider>:<id>"` (`"steamgriddb:5407"`). Beats `artTitle` and
-	 * skips searching entirely, which is what the UI's cover picker writes: fuzzy search returning
-	 * the wrong game is the whole reason wrong covers happen, so the fix has to be a choice, not a
-	 * better guess.
+	 * A SteamGridDB game picked here before covers moved out (`"steamgriddb:5407"`). Sent as
+	 * `ids.sgdb`, so the SteamGridDB source keeps the pick.
 	 */
 	artGameId: Schema.optionalKey(Schema.String),
 });
 export type GameOverride = typeof GameOverride.Type;
-
-export const ArtProviderChoice = Schema.Literals([
-	"auto",
-	"steamgriddb",
-	"libretro",
-]);
-export type ArtProviderChoice = typeof ArtProviderChoice.Type;
 
 export const SyncOptions = Schema.Struct({
 	/** Interval poll in minutes (watchers are unreliable on SMB/NFS — poll is primary). */
@@ -86,13 +69,6 @@ export const SyncOptions = Schema.Struct({
 });
 export type SyncOptions = typeof SyncOptions.Type;
 
-export const ArtOptions = Schema.Struct({
-	enabled: withDefault(Schema.Boolean, true),
-	provider: withDefault(ArtProviderChoice, "auto"),
-	steamGridDbKey: Schema.optionalKey(Schema.String),
-});
-export type ArtOptions = typeof ArtOptions.Type;
-
 export const RomConfigSchema = Schema.Struct({
 	roots: withDefault(Schema.Array(RomRoot), []),
 	platformLaunch: withDefault(Schema.Record(Schema.String, PlatformLaunch), {}),
@@ -102,7 +78,6 @@ export const RomConfigSchema = Schema.Struct({
 	/** Operator-added / overriding emulator defs (merged over built-ins by id). */
 	emulators: Schema.optionalKey(Schema.Array(EmulatorDef)),
 	sync: withDefault(SyncOptions, {}),
-	art: withDefault(ArtOptions, {}),
 });
 
 /** The fully-resolved config the engine consumes. */

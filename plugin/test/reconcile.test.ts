@@ -1,10 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { resolveConfig } from "@rom-manager/contract";
-import type { ArtVerdict } from "../src/art/provider.js";
 import type { DetectedEmulator } from "../src/domain/emulators.js";
 import { computeDesired } from "../src/domain/reconcile.js";
 import type { RomCandidate } from "../src/domain/scanner.js";
-import type { MetaVerdict } from "../src/meta/libretro-db.js";
 
 const RA: DetectedEmulator = {
 	id: "retroarch",
@@ -37,16 +35,12 @@ const base = { roots: [{ dir: "/roms/snes", platform: "snes" }] };
 const run = (
 	raw: Record<string, unknown>,
 	scan: RomCandidate[],
-	art: Record<string, ArtVerdict> = {},
 	detected = [RA],
-	meta: Record<string, MetaVerdict> = {},
 ) =>
 	computeDesired({
 		config: resolveConfig({ ...base, ...raw }),
 		scan,
 		detected,
-		art,
-		meta,
 		os: "linux",
 	});
 
@@ -81,28 +75,23 @@ describe("computeDesired", () => {
 		expect(report.warnings.some((w) => w.includes("closeOnEnd"))).toBe(true);
 	});
 
-	test("entries carry the host's GameMeta fields when metadata resolved", () => {
-		const { entries } = run({}, [cand("Chrono Trigger (USA).sfc")], {}, [RA], {
-			"snes/Chrono Trigger (USA).sfc": {
-				meta: {
-					developer: "Square",
-					publisher: "Square Soft",
-					genres: ["Role-Playing"],
-					release_year: 1995,
-					players: 1,
+	test("entries carry the ids an Art & Metadata source matches on", () => {
+		const { entries } = run(
+			{
+				gameOverrides: {
+					"snes/Chrono Trigger (USA).sfc": { artGameId: "steamgriddb:5407" },
 				},
-				source: "libretro-db",
-				matcher: 1,
 			},
-		});
+			[cand("Chrono Trigger (USA).sfc")],
+		);
 		expect(entries[0]).toMatchObject({
 			platform: "SNES",
 			region: "USA",
-			developer: "Square",
-			publisher: "Square Soft",
-			genres: ["Role-Playing"],
-			release_year: 1995,
-			players: 1,
+			ids: {
+				libretro:
+					"Nintendo - Super Nintendo Entertainment System/Chrono Trigger (USA)",
+				sgdb: "5407",
+			},
 		});
 	});
 
@@ -141,7 +130,6 @@ describe("computeDesired", () => {
 		const { entries: flatpak } = run(
 			{},
 			[cand("Chrono Trigger (USA).sfc")],
-			{},
 			[asFlatpak],
 		);
 		expect(flatpak[0]?.detect).toEqual({ install_dir: "/roms/snes" });
@@ -193,7 +181,7 @@ describe("computeDesired", () => {
 	});
 
 	test("an undetected emulator is skipped with a reason", () => {
-		const { entries, report } = run({}, [cand("A.sfc")], {}, []);
+		const { entries, report } = run({}, [cand("A.sfc")], []);
 		expect(entries).toHaveLength(0);
 		expect(report.skipped[0]?.reason).toContain("not detected");
 	});
@@ -207,38 +195,13 @@ describe("computeDesired", () => {
 		expect(report.skipped.some((s) => s.reason.includes("deduped"))).toBe(true);
 	});
 
-	test("attaches cached artwork, keyed by external_id", () => {
-		const art = {
-			"snes/A.sfc": {
-				art: { portrait: "http://x/p.png", hero: "http://x/h.png" },
-				provider: "steamgriddb:ab",
-				matcher: 1,
-			},
-		};
-		const { entries } = run({}, [cand("A.sfc")], art);
-		expect(entries[0]?.art).toEqual({
-			portrait: "http://x/p.png",
-			hero: "http://x/h.png",
-		});
-	});
-
-	test("per-game art override wins on portrait but keeps other cached art", () => {
-		const art = {
-			"snes/A.sfc": {
-				art: { portrait: "http://x/p.png", hero: "http://x/h.png" },
-				provider: "p",
-				matcher: 1,
-			},
-		};
+	test("a cover pasted in by hand stays the entry's own portrait", () => {
 		const { entries } = run(
 			{ gameOverrides: { "snes/A.sfc": { art: "http://o/p.png" } } },
 			[cand("A.sfc")],
-			art,
 		);
-		expect(entries[0]?.art).toEqual({
-			portrait: "http://o/p.png",
-			hero: "http://x/h.png",
-		});
+		expect(entries[0]?.art).toEqual({ portrait: "http://o/p.png" });
+		expect(run({}, [cand("B.sfc")]).entries[0]?.art).toBeUndefined();
 	});
 
 	test("archive gating skips a zip when the emulator can't read archives", () => {
@@ -246,7 +209,6 @@ describe("computeDesired", () => {
 		const { entries, report } = run(
 			{},
 			[cand("A.zip", { ext: ".zip", isArchive: true })],
-			{},
 			[noArc],
 		);
 		expect(entries).toHaveLength(0);
