@@ -11,7 +11,9 @@ Needs punktfunk 0.41 or later.
 1. Install **Game slots** from the console's **Plugins** page.
 2. Open a game in the **Library** and pick the **Game slots** tab.
 3. Turn on **Keep a slot per device** and add the game's config or save folders.
-4. Save. The console grants the plugin write access to each folder you added.
+4. Save. The console grants the plugin write access to each folder you added, and to the folder
+   holding each file. Remove a path and save to take that access back; a folder another game
+   still uses keeps it.
 
 Turn on **A slot per settings preset** to give one device a slot for each of its presets, like
 *Docked* and *Handheld*.
@@ -26,7 +28,8 @@ Turn on **A slot per settings preset** to give one device a slot for each of its
 - **The host's own files** are what's on disk whenever no device's slot is in place. Play at the
   PC as usual.
 
-The tab shows which slot is in place, the slots each game has, and anything the plugin skipped.
+The tab shows which slot is in place, each slot with the files it holds and when it was last
+saved, and anything the plugin skipped.
 
 ## Paths
 
@@ -45,7 +48,9 @@ The tab shows which slot is in place, the slots each game has, and anything the 
 - Devices must be paired. An unpaired device gets no slot.
 
 Slots live in the plugin's state folder, `<config>/plugin-state/game-slots/slots`, as plain
-folders.
+folders: one per game, then one per device. Each tracked path is kept under a short hash of the
+path, so a file's copy has no extension. `local` holds the host's own files only while a device's
+slot is in place.
 
 ## License
 

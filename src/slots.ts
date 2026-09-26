@@ -120,6 +120,12 @@ const place = async (src: string, real: string): Promise<void> => {
 
 const clock = (ms: number): string => new Date(ms).toTimeString().slice(0, 5);
 
+const stamp = (ms: number): string =>
+	new Date(ms).toLocaleString(undefined, {
+		dateStyle: "medium",
+		timeStyle: "short",
+	});
+
 export class Slots {
 	/** `root` is `<state dir>/slots`. */
 	constructor(readonly root: string) {}
@@ -251,7 +257,10 @@ export class Slots {
 			: `put the host's files back; ${who}'s swap never finished`;
 	}
 
-	/** The lines under the plugin's tab on the game's page. */
+	/**
+	 * The lines under the plugin's tab on the game's page: the swap in place, then each slot with
+	 * the tracked paths it holds a copy of and when it was last saved.
+	 */
 	async status(app: string, paths: readonly string[]): Promise<StatusLine[]> {
 		const lines: StatusLine[] = [];
 		const j = await this.journal(app);
@@ -271,13 +280,18 @@ export class Slots {
 			const meta = await this.readJson<SlotMeta>(
 				this.dir(app, e.name, "meta.json"),
 			);
-			if (meta)
-				slots.push(
-					meta.preset ? `${meta.device} · ${meta.preset}` : meta.device,
-				);
+			if (!meta) continue;
+			const slot = decodeURIComponent(e.name);
+			const held: string[] = [];
+			for (const p of paths) {
+				if (await exists(this.copyOf(app, slot, p)))
+					held.push(path.basename(p));
+			}
+			const who = meta.preset ? `${meta.device} · ${meta.preset}` : meta.device;
+			const what = held.join(", ") || "no copy of these paths yet";
+			slots.push(`${who}: ${what} — saved ${stamp(meta.updated)}`);
 		}
-		if (slots.length > 0)
-			lines.push({ level: "info", text: `Slots: ${slots.sort().join(", ")}` });
+		for (const text of slots.sort()) lines.push({ level: "info", text });
 		const note = await this.readJson<{ text: string; at: number }>(
 			this.dir(app, "note.json"),
 		);

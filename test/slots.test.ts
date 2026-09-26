@@ -84,10 +84,16 @@ describe("slots", () => {
 		expect(await read(cfgFile)).toBe("deck ini");
 		await slots.restore(APP);
 		const lines = await slots.status(APP, [cfgDir, cfgFile]);
-		expect(lines).toContainEqual({
-			level: "info",
-			text: "Slots: Living Room TV, Steam Deck",
-		});
+		expect(lines.map((l) => l.text.split(" — saved ")[0])).toEqual([
+			"Living Room TV: config, settings.ini",
+			"Steam Deck: config, settings.ini",
+		]);
+		// A path added after the slot was saved has no copy in it yet.
+		const added = path.join(tmp, "game", "extra.ini");
+		const [tv] = await slots.status(APP, [added]);
+		expect(tv?.text).toStartWith(
+			"Living Room TV: no copy of these paths yet — saved ",
+		);
 	});
 
 	test("split by preset makes a slot per preset of one device", async () => {
