@@ -1,0 +1,45 @@
+// The Libretro source: box art from libretro-thumbnails and details from libretro-database for
+// every entry that carries `ids.libretro` — which ROM Manager sets from the file's No-Intro name.
+// It matches nothing else, so it never guesses.
+import * as nodePath from "node:path";
+import { pluginStateDir } from "@punktfunk/plugin-kit";
+import { defineMetadataPlugin } from "@punktfunk/plugin-kit/metadata";
+import { Effect, Schema } from "effect";
+import { diskDatFetcher, LibretroDb } from "./db.js";
+import { findBoxart } from "./thumbs.js";
+import { splitLibretroId } from "./titles.js";
+
+const db = new LibretroDb(
+	diskDatFetcher(nodePath.join(pluginStateDir("libretro"), "libretro-db")),
+);
+
+export const plugin = defineMetadataPlugin({
+	name: "libretro",
+	title: "Libretro",
+	configSchema: Schema.Struct({}),
+	matching: "exact",
+	offers: {
+		art: ["portrait"],
+		meta: ["developer", "publisher", "genres", "release_year", "players"],
+	},
+	match: (entry) => {
+		const key = entry.ids?.libretro;
+		const parsed = key ? splitLibretroId(key) : undefined;
+		return Effect.succeed(
+			key && parsed ? { key, label: parsed.name.full } : null,
+		);
+	},
+	fetch: (match) =>
+		Effect.tryPromise(async () => {
+			const parsed = splitLibretroId(match.key);
+			if (!parsed) return {};
+			const [portrait, meta] = await Promise.all([
+				findBoxart(parsed.system, parsed.name),
+				db.lookup(parsed.system, parsed.name),
+			]);
+			return {
+				...(portrait ? { art: { portrait } } : {}),
+				...(meta ? { meta } : {}),
+			};
+		}),
+});
