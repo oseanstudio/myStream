@@ -1,0 +1,51 @@
+{
+	"name": "@punktfunk/plugin-play-history",
+	"version": "0.1.0",
+	"private": false,
+	"type": "module",
+	"description": "Punktfunk plugin: records how long each game is played and on which device, and shows it on the game's page in the console.",
+	"license": "MIT OR Apache-2.0",
+	"homepage": "https://git.unom.io/unom/punktfunk-plugin-play-history",
+	"repository": {
+		"type": "git",
+		"url": "https://git.unom.io/unom/punktfunk-plugin-play-history.git"
+	},
+	"keywords": [
+		"punktfunk",
+		"plugin",
+		"playtime",
+		"game-library",
+		"game-streaming"
+	],
+	"main": "./dist/index.js",
+	"module": "./dist/index.js",
+	"files": [
+		"dist"
+	],
+	"punktfunk": {
+		"schema": 1,
+		"id": "play-history",
+		"reads": [],
+		"writes": [],
+		"network": false
+	},
+	"publishConfig": {
+		"registry": "https://git.unom.io/api/packages/unom/npm/"
+	},
+	"scripts": {
+		"typecheck": "tsc --noEmit",
+		"test": "bun test",
+		"check": "bunx biome check .",
+		"build": "bun build src/index.ts --target=bun --outdir dist --external effect --external '@punktfunk/*'",
+		"prepublishOnly": "bun run build"
+	},
+	"dependencies": {
+		"@punktfunk/plugin-kit": "^0.7.0",
+		"effect": "4.0.0-beta.99"
+	},
+	"devDependencies": {
+		"@biomejs/biome": "^2.5.2",
+		"@types/bun": "^1.3.0",
+		"typescript": "^5.9.3"
+	}
+}
