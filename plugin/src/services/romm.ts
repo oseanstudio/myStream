@@ -28,6 +28,7 @@ import {
 	missing,
 	writePlaylist,
 } from "../domain/romm/layout.js";
+import { localCopies } from "../domain/romm/link.js";
 import { platformIdForSlug } from "../domain/romm/platforms.js";
 import type { RomCandidate } from "../domain/scanner.js";
 import type { Cache } from "./cache.js";
@@ -41,6 +42,8 @@ export interface CacheLike {
 
 export interface RommScan {
 	candidates: RomCandidate[];
+	/** The local titles handed in, each one a server lists too marked as its copy. */
+	local: RomCandidate[];
 	skipped: Skipped[];
 	/** Log lines for the caller to flush. */
 	lines: string[];
@@ -66,13 +69,22 @@ const ready = (
 	};
 };
 
+/** How many titles' file lists are asked for at once. */
+const DETAILS_AT_ONCE = 4;
+
 export const scanRomm = (
 	config: Config,
 	cache: CacheLike,
 	fetchImpl?: Fetch,
+	local: ReadonlyArray<RomCandidate> = [],
 ): Effect.Effect<RommScan> =>
 	Effect.gen(function* () {
-		const out: RommScan = { candidates: [], skipped: [], lines: [] };
+		const out: RommScan = {
+			candidates: [],
+			local: [...local],
+			skipped: [],
+			lines: [],
+		};
 		if (config.sources.length === 0) return out;
 		const platforms = resolvePlatforms(config.platforms);
 		for (const source of config.sources) {
@@ -93,8 +105,34 @@ export const scanRomm = (
 				catch: (e) => e,
 			}).pipe(Effect.result);
 			let roms: ReadonlyArray<Rom>;
+			const noFiles = new Set<number>();
 			if (Result.isSuccess(fetched)) {
-				roms = fetched.success;
+				// A title on disk here needs no file list; one that is a single file neither. The rest
+				// ask for theirs once, and keep it until RomM says the title changed.
+				const onDisk = localCopies(fetched.success, out.local);
+				const before = new Map(
+					((yield* cache.get).romm?.[r.key]?.roms ?? []).map((x) => [x.id, x]),
+				);
+				const filled = yield* Effect.forEach(
+					fetched.success,
+					(rom) => {
+						if (onDisk.has(rom.id) || rom.has_simple_single_file === true) {
+							return Effect.succeed(rom);
+						}
+						const kept = before.get(rom.id);
+						if (kept?.files?.length && kept.updated_at === rom.updated_at) {
+							return Effect.succeed({ ...rom, files: kept.files });
+						}
+						return Effect.tryPromise(() => client.romDetail(rom.id)).pipe(
+							Effect.orElseSucceed(() => {
+								noFiles.add(rom.id);
+								return rom;
+							}),
+						);
+					},
+					{ concurrency: DETAILS_AT_ONCE },
+				);
+				roms = filled;
 				yield* cache
 					.update((c) => ({
 						...c,
@@ -115,8 +153,24 @@ export const scanRomm = (
 					}`,
 				);
 			}
+			const copies = localCopies(roms, out.local);
+			out.local = out.local.map((c) => {
+				const rom = roms.find((x) => copies.get(x.id) === c);
+				return rom
+					? { ...c, linked: { externalId: externalIdFor(r.key, rom.id) } }
+					: c;
+			});
+			for (const rom of roms) {
+				if (noFiles.has(rom.id) && !copies.has(rom.id)) {
+					out.skipped.push({
+						external_id: externalIdFor(r.key, rom.id),
+						title: title(rom),
+						reason: "RomM didn't list its files this time",
+					});
+				}
+			}
 			const built = rommCandidates({
-				roms,
+				roms: roms.filter((x) => !copies.has(x.id) && !noFiles.has(x.id)),
 				base: r.base,
 				serverKey: r.key,
 				root: r.root,
@@ -144,16 +198,22 @@ export const externalIdOfApp = (
 	return romIdOf(bare) ? bare : undefined;
 };
 
-/** The host's ids (`custom:<id>`) for the RomM titles among what a reconcile echoed. */
+/**
+ * The host's ids (`custom:<id>`) for the RomM titles among what a reconcile echoed: the ones a
+ * server lists, and the local ones that are a copy of such a title.
+ */
 export const hostIdsOf = (
 	rows: ReadonlyArray<{ id: string; external_id?: string }>,
+	links: Readonly<Record<string, { remote: string }>> = {},
 ): Record<string, string> =>
 	Object.fromEntries(
-		rows.flatMap((r) =>
-			r.external_id && romIdOf(r.external_id)
-				? [[`custom:${r.id}`, r.external_id]]
-				: [],
-		),
+		rows.flatMap((r) => {
+			if (!r.external_id) return [];
+			const remote = romIdOf(r.external_id)
+				? r.external_id
+				: links[r.external_id]?.remote;
+			return remote ? [[`custom:${r.id}`, remote]] : [];
+		}),
 	);
 
 /** One download per title at a time; a launch while it runs waits for the same one. */
@@ -188,8 +248,8 @@ export interface HoldDeps {
 	) => Pick<RommClient, "download" | "romDetail">;
 	/** Save sync around the session; absent in tests that only download. */
 	readonly saves?: Pick<SaveSyncDeps, "detect" | "env" | "walk">;
-	/** Ask the host to let this plugin write into a folder (firmware placement). */
-	readonly requestWrite?: (path: string) => Effect.Effect<void>;
+	/** Ask the host to let this plugin write into a folder; true when it may already. */
+	readonly requestWrite?: (path: string) => Effect.Effect<boolean>;
 }
 
 /**
@@ -281,6 +341,21 @@ export const rommHold = (
 						: Effect.void,
 				),
 			);
+		// A copy on this host's own disk: nothing to fetch, only its saves travel.
+		const copy = Object.values((yield* deps.cache.get).links ?? {}).find(
+			(l) => l.remote === externalId,
+		);
+		if (copy) {
+			const rom =
+				cached ??
+				(yield* Effect.tryPromise({
+					try: () => client.romDetail(ref.romId),
+					catch: (e) =>
+						new Error(`RomM didn't answer for this title — ${String(e)}`),
+				}));
+			yield* syncSaves(rom, copy.dir);
+			return;
+		}
 		// Complete on disk: no server needed, so a title plays through an outage.
 		if (cached) {
 			const l = layoutOf(cached, r.root);

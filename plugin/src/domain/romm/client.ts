@@ -52,6 +52,9 @@ export const Rom = Schema.Struct({
 	url_cover: maybe(Schema.String),
 	merged_screenshots: maybe(Schema.Array(Schema.String)),
 	missing_from_fs: maybe(Schema.Boolean),
+	/** One file directly under the platform folder: its name is all a download needs. */
+	has_simple_single_file: maybe(Schema.Boolean),
+	updated_at: maybe(Schema.String),
 	metadatum: maybe(
 		Schema.Struct({
 			genres: maybe(Schema.Array(Schema.String)),
@@ -227,7 +230,10 @@ export const makeClient = (
 				bytes,
 			),
 
-		/** Every ROM on these platforms, with its files. */
+		/**
+		 * Every ROM on these platforms, without its files: a folder game lists thousands, and a
+		 * platform of them takes minutes to answer. `romDetail` has one title's files.
+		 */
 		roms: async (platformIds: ReadonlyArray<number>): Promise<Rom[]> => {
 			if (platformIds.length === 0) return [];
 			const out: Rom[] = [];
@@ -237,7 +243,7 @@ export const makeClient = (
 					offset: String(offset),
 					order_by: "id",
 					order_dir: "asc",
-					with_files: "true",
+					with_files: "false",
 					with_char_index: "false",
 					with_filter_values: "false",
 					with_rom_id_index: "false",

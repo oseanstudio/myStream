@@ -25,6 +25,16 @@ export const CacheSchema = Schema.Struct({
 	 */
 	hostIds: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
 	/**
+	 * Local titles a RomM server lists too, by our external id: the RomM title whose saves they
+	 * share, and the folder they play from. Nothing is downloaded for these.
+	 */
+	links: Schema.optionalKey(
+		Schema.Record(
+			Schema.String,
+			Schema.Struct({ remote: Schema.String, dir: Schema.String }),
+		),
+	),
+	/**
 	 * Per title (`romm/<server>/<id>`), per save file name: the hash both sides last agreed on
 	 * and the server row it lives in — the anchor of the three-way sync.
 	 */

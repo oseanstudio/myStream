@@ -72,6 +72,11 @@ cover. A game's files download into the source's folder the first time it starts
 the launch for up to two minutes; a bigger game keeps downloading and is ready the next time), and
 a complete game plays without the server.
 
+A game this host already has on disk, the same file or folder under one of its own ROM folders,
+is listed once and plays from there: nothing is downloaded, and its saves and BIOS still follow
+the server's copy. A host with the library share mounted and a RomM server on the same share
+therefore shows each game once.
+
 In **Sources → RomM servers** add the address, a client API token (RomM: Settings → Client API
 Tokens, with the `roms.read` and `platforms.read` scopes) and a download folder, then allow ROM
 Manager to write to that folder when the host asks. In the config file:

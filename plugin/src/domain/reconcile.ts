@@ -57,6 +57,8 @@ export interface DesiredResult {
 	missing: string[];
 	/** libretro cores titles launch with that the detected RetroArch lacks. */
 	missingCores: string[];
+	/** Local titles a RomM server lists too: our external id → RomM's, and the folder on disk. */
+	links: Record<string, { remote: string; dir: string }>;
 }
 
 /** Last path segment, for either separator — the host may be Windows and the paths are its own. */
@@ -339,9 +341,19 @@ export const computeDesired = (params: {
 	// Keep the two in lockstep past the cap: a command for a tile the host was never given would be
 	// an answer to a question it can never ask.
 	const kept = new Set(entries.map((e) => e.external_id));
+	const links: Record<string, { remote: string; dir: string }> = {};
+	for (const p of survivors) {
+		if (p.candidate.linked && kept.has(p.externalId)) {
+			links[p.externalId] = {
+				remote: p.candidate.linked.externalId,
+				dir: p.candidate.gameDir,
+			};
+		}
+	}
 
 	return {
 		entries,
+		links,
 		missing: [...missing].sort(),
 		missingCores: [...missingCores].sort(),
 		report: {

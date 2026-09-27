@@ -74,8 +74,11 @@ const plugin = definePluginKit({
 						requestWrite: (path) =>
 							requestAccess(
 								[{ path, write: true }],
-								"ROM Manager: firmware",
-							).pipe(Effect.provideService(HostClient, host), Effect.asVoid),
+								"ROM Manager: saves and firmware",
+							).pipe(
+								Effect.provideService(HostClient, host),
+								Effect.map((rows) => rows.some((r) => r.outcome === "granted")),
+							),
 					}),
 			},
 			holdTimeoutMs: 120_000,
