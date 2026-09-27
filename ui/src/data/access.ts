@@ -7,10 +7,15 @@ import { useCallback } from "react";
 import { errorText } from "@/lib/errors";
 import { requestAccess } from "./atoms";
 
+/** A folder, or one the plugin must also write into (a RomM download folder). */
+export type AccessAsk =
+	| string
+	| { readonly path: string; readonly write?: boolean };
+
 export const useFolderAccessRequest = () => {
 	const request = useAtomSet(requestAccess, { mode: "promiseExit" });
 	return useCallback(
-		(paths: ReadonlyArray<string>) => {
+		(paths: ReadonlyArray<AccessAsk>) => {
 			if (paths.length === 0) return;
 			void request({ payload: { paths: [...paths] } }).then((exit) => {
 				if (!Exit.isSuccess(exit)) {

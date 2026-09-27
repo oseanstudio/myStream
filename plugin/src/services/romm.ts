@@ -1,0 +1,251 @@
+// The RomM side of a sync and a launch. `scanRomm` lists every configured server as candidates,
+// falling back to the last list a server gave when it is unreachable. `rommHold` runs while the
+// host holds a launch: it fetches whatever of the title's files are missing, from the cached ROM
+// when the server is away, and lets an oversized download finish in the background.
+import * as fs from "node:fs";
+import type { Config, Skipped } from "@rom-manager/contract";
+import { Effect, Result } from "effect";
+import { resolvePlatforms } from "../domain/platforms.js";
+import {
+	externalIdFor,
+	romIdOf,
+	rommCandidates,
+	title,
+} from "../domain/romm/candidates.js";
+import {
+	baseUrl,
+	type Fetch,
+	makeClient,
+	type Rom,
+	type RommClient,
+	serverKey,
+} from "../domain/romm/client.js";
+import {
+	isComplete,
+	type Layout,
+	layoutOf,
+	missing,
+	writePlaylist,
+} from "../domain/romm/layout.js";
+import { platformIdForSlug } from "../domain/romm/platforms.js";
+import type { RomCandidate } from "../domain/scanner.js";
+import type { Cache } from "./cache.js";
+
+/** The slice of the cache store the RomM side touches. */
+export interface CacheLike {
+	readonly get: Effect.Effect<Cache>;
+	readonly update: (f: (c: Cache) => Cache) => Effect.Effect<unknown, unknown>;
+}
+
+export interface RommScan {
+	candidates: RomCandidate[];
+	skipped: Skipped[];
+	/** Log lines for the caller to flush. */
+	lines: string[];
+}
+
+/** A source with everything a scan needs, or why it is not scanned. */
+const ready = (
+	source: Config["sources"][number],
+): { base: string; key: string; root: string; token: string } | string => {
+	if (!source.enabled) return "";
+	const base = baseUrl(source.url);
+	if (!base || !source.token.trim()) {
+		return `romm ${source.url || "(no address)"}: needs a server address and a client API token`;
+	}
+	if (!source.downloadFolder?.trim()) {
+		return `romm ${base}: choose a download folder before its titles are listed`;
+	}
+	return {
+		base,
+		key: serverKey(base),
+		root: source.downloadFolder.trim(),
+		token: source.token.trim(),
+	};
+};
+
+export const scanRomm = (
+	config: Config,
+	cache: CacheLike,
+	fetchImpl?: Fetch,
+): Effect.Effect<RommScan> =>
+	Effect.gen(function* () {
+		const out: RommScan = { candidates: [], skipped: [], lines: [] };
+		if (config.sources.length === 0) return out;
+		const platforms = resolvePlatforms(config.platforms);
+		for (const source of config.sources) {
+			const r = ready(source);
+			if (typeof r === "string") {
+				if (r) out.lines.push(r);
+				continue;
+			}
+			const client = makeClient(r.base, r.token, fetchImpl);
+			const fetched = yield* Effect.tryPromise({
+				try: async () => {
+					const list = await client.platforms();
+					const ids = list
+						.filter((p) => platformIdForSlug(p.slug, p.fs_slug) !== undefined)
+						.map((p) => p.id);
+					return client.roms(ids);
+				},
+				catch: (e) => e,
+			}).pipe(Effect.result);
+			let roms: ReadonlyArray<Rom>;
+			if (Result.isSuccess(fetched)) {
+				roms = fetched.success;
+				yield* cache
+					.update((c) => ({
+						...c,
+						romm: {
+							...c.romm,
+							[r.key]: { at: Date.now(), base: r.base, roms: [...roms] },
+						},
+					}))
+					.pipe(Effect.ignore);
+			} else {
+				const last = (yield* cache.get).romm?.[r.key];
+				roms = last?.roms ?? [];
+				out.lines.push(
+					`romm ${r.base}: ${String(fetched.failure)} — ${
+						last
+							? `listing the ${roms.length} titles it gave last time`
+							: "nothing listed yet"
+					}`,
+				);
+			}
+			const built = rommCandidates({
+				roms,
+				base: r.base,
+				serverKey: r.key,
+				root: r.root,
+				platforms,
+			});
+			out.candidates.push(...built.candidates);
+			out.skipped.push(...built.skipped);
+		}
+		return out;
+	});
+
+/** Our external id inside the host's game id (`rom-manager:romm/<server>/<id>`), if it is ours. */
+export const externalIdOfApp = (
+	app: string | null | undefined,
+): string | undefined => {
+	if (!app) return undefined;
+	const bare = app.startsWith("rom-manager:")
+		? app.slice("rom-manager:".length)
+		: app;
+	return romIdOf(bare) ? bare : undefined;
+};
+
+/** One download per title at a time; a launch while it runs waits for the same one. */
+const inFlight = new Map<string, Promise<void>>();
+
+/** Fetch whatever of `layout` is missing, then write its playlist. */
+export const fetchFiles = async (
+	client: Pick<RommClient, "download">,
+	romId: number,
+	layout: Layout,
+): Promise<void> => {
+	for (const f of missing(layout)) {
+		const name = encodeURIComponent(f.rel.split("/").pop() ?? f.rel);
+		await client.download(
+			f.id !== undefined
+				? `/api/roms/${f.id}/files/content/${name}`
+				: `/api/roms/${romId}/content/${name}`,
+			`${layout.dir}/${f.rel}`,
+		);
+	}
+	writePlaylist(layout);
+};
+
+export interface HoldDeps {
+	readonly config: Effect.Effect<Config, unknown>;
+	readonly cache: CacheLike;
+	readonly fetchImpl?: Fetch;
+	/** Test seam: the client for a server. */
+	readonly client?: (
+		base: string,
+		token: string,
+	) => Pick<RommClient, "download" | "romDetail">;
+}
+
+/**
+ * The `game.launching` hold. Not ours, or already complete on disk: returns at once. Otherwise the
+ * files download while the host waits; past the hold they keep going, so the next launch finds
+ * the game ready.
+ */
+export const rommHold = (
+	app: string | null | undefined,
+	deps: HoldDeps,
+): Effect.Effect<void, Error> =>
+	Effect.gen(function* () {
+		const externalId = externalIdOfApp(app);
+		const ref = externalId ? romIdOf(externalId) : undefined;
+		if (!externalId || !ref) return;
+		const config = yield* deps.config.pipe(
+			Effect.mapError(
+				(e) => new Error(`ROM Manager's settings didn't load — ${String(e)}`),
+			),
+		);
+		const source = config.sources.find((s) => {
+			const base = baseUrl(s.url);
+			return base !== undefined && serverKey(base) === ref.serverKey;
+		});
+		const r = source
+			? ready(source)
+			: "this RomM server is no longer configured";
+		if (typeof r === "string") {
+			return yield* Effect.fail(
+				new Error(r || "this RomM source is switched off"),
+			);
+		}
+		const cached = (yield* deps.cache.get).romm?.[r.key]?.roms.find(
+			(rom) => rom.id === ref.romId,
+		);
+		// Complete on disk: no server needed, so a title plays through an outage.
+		if (cached) {
+			const l = layoutOf(cached, r.root);
+			if (l && isComplete(l)) return;
+		}
+		const client = (deps.client ?? makeClient)(r.base, r.token, deps.fetchImpl);
+		const rom = cached?.files?.length
+			? cached
+			: yield* Effect.tryPromise({
+					try: () => client.romDetail(ref.romId),
+					catch: (e) =>
+						new Error(`RomM didn't answer for this title — ${String(e)}`),
+				});
+		const layout = layoutOf(rom, r.root);
+		if (!layout) {
+			return yield* Effect.fail(
+				new Error(`${title(rom)}: its file names aren't safe to write`),
+			);
+		}
+		if (isComplete(layout)) return;
+		try {
+			fs.mkdirSync(layout.dir, { recursive: true });
+		} catch (e) {
+			return yield* Effect.fail(
+				new Error(
+					`Couldn't create ${layout.dir} — ${String(e)}. Allow ROM Manager to write to the download folder.`,
+				),
+			);
+		}
+		const id = externalIdFor(r.key, rom.id);
+		let job = inFlight.get(id);
+		if (!job) {
+			yield* Effect.logInfo(`romm: downloading ${title(rom)}`);
+			job = fetchFiles(client, rom.id, layout).finally(() =>
+				inFlight.delete(id),
+			);
+			// Past the hold nobody awaits it; an unhandled rejection would end the plugin.
+			job.catch((e) =>
+				console.warn(`romm: ${title(rom)} did not download — ${String(e)}`),
+			);
+			inFlight.set(id, job);
+		}
+		yield* Effect.tryPromise({
+			try: () => job,
+			catch: (e) => new Error(`${title(rom)} didn't download — ${String(e)}`),
+		});
+	});

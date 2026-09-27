@@ -20,6 +20,26 @@ export interface ScanFs {
 	readText(file: string): string;
 }
 
+/**
+ * What a remote library (RomM) knows about a title that a file name cannot: its own identity,
+ * its name, catalog ids and art. A candidate carrying this is listed and launched like a local
+ * one; only the files may still be on the server.
+ */
+export interface RemoteTitle {
+	/** Replaces the path-derived `external_id`: `romm/<server host>/<rom id>`. */
+	externalId: string;
+	title: string;
+	ids?: Record<string, string>;
+	description?: string;
+	developer?: string;
+	publisher?: string;
+	releaseYear?: number;
+	genres?: string[];
+	players?: number;
+	region?: string;
+	art?: { portrait?: string; hero?: string };
+}
+
 /** One launchable candidate produced by the scan. */
 export interface RomCandidate {
 	platform: string;
@@ -56,6 +76,8 @@ export interface RomCandidate {
 	 * when the launch command hands off (a `flatpak run`, a front-end starting the emulator).
 	 */
 	gameDir: string;
+	/** Present for a title listed by a remote library rather than found on disk. */
+	remote?: RemoteTitle;
 }
 
 const ARCHIVE_EXT = new Set([".zip", ".7z"]);

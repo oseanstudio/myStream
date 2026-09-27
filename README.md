@@ -64,6 +64,28 @@ bunx punktfunk-plugin-rom-manager preview    # the desired library (no host writ
 bunx punktfunk-plugin-rom-manager sync       # reconcile into the live library
 ```
 
+## RomM servers
+
+A [RomM](https://github.com/rommapp/romm) library is a source beside the local folders: every
+game on the server whose system an emulator here plays is listed, with RomM's name, details and
+cover. A game's files download into the source's folder the first time it starts (the host holds
+the launch for up to two minutes; a bigger game keeps downloading and is ready the next time), and
+a complete game plays without the server.
+
+In **Sources → RomM servers** add the address, a client API token (RomM: Settings → Client API
+Tokens, with the `roms.read` and `platforms.read` scopes) and a download folder, then allow ROM
+Manager to write to that folder when the host asks. In the config file:
+
+```jsonc
+"sources": [
+  { "kind": "romm", "url": "https://romm.example.lan", "token": "rmm_…", "downloadFolder": "/mnt/games/romm" }
+]
+```
+
+Titles are keyed `romm/<server>/<id>`, so a per-game override applies to them like to any
+other. A system no emulator here plays, or a game RomM has lost from its disk, shows up in the
+sync report rather than in the library.
+
 ## Box art and details
 
 Covers and details come from the host's **Art & Metadata** sources, not from this plugin. Install

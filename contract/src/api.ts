@@ -48,7 +48,16 @@ export type BlockedPath = typeof BlockedPath.Type;
 
 /** POST /api/access: folders the console asks the host to put before the operator. */
 export const AccessRequestPayload = Schema.Struct({
-	paths: Schema.Array(Schema.String),
+	paths: Schema.Array(
+		Schema.Union([
+			Schema.String,
+			Schema.Struct({
+				path: Schema.String,
+				/** A folder the plugin writes into (a RomM download folder). */
+				write: Schema.optionalKey(Schema.Boolean),
+			}),
+		]),
+	),
 });
 export type AccessRequestPayload = typeof AccessRequestPayload.Type;
 

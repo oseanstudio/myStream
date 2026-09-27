@@ -69,8 +69,25 @@ export const SyncOptions = Schema.Struct({
 });
 export type SyncOptions = typeof SyncOptions.Type;
 
+/**
+ * A RomM server whose library is listed beside the local roots. A title's files download into
+ * `downloadFolder` on its first launch (design: sources seam); nothing is listed until it is set.
+ */
+export const RommSource = Schema.Struct({
+	kind: Schema.Literal("romm"),
+	/** `https://romm.example.lan` */
+	url: Schema.String,
+	/** A RomM client API token (`rmm_…`) with the roms.read, platforms.read and firmware.read scopes. */
+	token: Schema.String,
+	downloadFolder: Schema.optionalKey(Schema.String),
+	enabled: withDefault(Schema.Boolean, true),
+});
+export type RommSource = typeof RommSource.Type;
+
 export const RomConfigSchema = Schema.Struct({
 	roots: withDefault(Schema.Array(RomRoot), []),
+	/** Libraries beyond the local roots. */
+	sources: withDefault(Schema.Array(RommSource), []),
 	platformLaunch: withDefault(Schema.Record(Schema.String, PlatformLaunch), {}),
 	gameOverrides: withDefault(Schema.Record(Schema.String, GameOverride), {}),
 	/** Operator-added / overriding platform defs (merged over built-ins by id). */
