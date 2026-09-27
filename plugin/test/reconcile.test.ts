@@ -258,3 +258,33 @@ describe("missing emulators", () => {
 		expect(covered.missing).toEqual([]);
 	});
 });
+
+describe("missing cores", () => {
+	test("names the cores titles launch with that RetroArch lacks", () => {
+		const n64: RomCandidate = {
+			...cand("Mario 64 (USA).z64"),
+			platform: "n64",
+			rootDir: "/roms/n64",
+			absPath: "/roms/n64/Mario 64 (USA).z64",
+			ext: ".z64",
+			gameDir: "/roms/n64",
+		};
+		const raw = { roots: [{ dir: "/roms/n64", platform: "n64" }] };
+		const lacking = computeDesired({
+			config: resolveConfig(raw),
+			scan: [n64, cand("Chrono Trigger (USA).sfc")],
+			detected: [RA],
+			os: "linux",
+		});
+		expect(lacking.missingCores).toEqual(["mupen64plus_next"]);
+		const withCore = { ...RA, cores: ["snes9x", "mupen64plus_next"] };
+		expect(
+			computeDesired({
+				config: resolveConfig(raw),
+				scan: [n64],
+				detected: [withCore],
+				os: "linux",
+			}).missingCores,
+		).toEqual([]);
+	});
+});

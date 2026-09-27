@@ -246,7 +246,12 @@ function make(): Effect.Effect<
 		// until the set changes; the operator decides in the console.
 		let askedEmulators: string | undefined;
 		const requestOutcomes = new Map<string, string>();
-		const requestEmulators = (ids: ReadonlyArray<string>) => {
+		const requestEmulators = (
+			emulators: ReadonlyArray<string>,
+			cores: ReadonlyArray<string>,
+		) => {
+			// Outcomes come back in the order asked, emulators then cores, keyed apart here.
+			const ids = [...emulators, ...cores.map((c) => `core:${c}`)];
 			const key = ids.join("\0");
 			if (key === askedEmulators) return Effect.void;
 			for (const id of [...requestOutcomes.keys()]) {
@@ -259,7 +264,8 @@ function make(): Effect.Effect<
 			return host
 				.request("POST", "/plugin-access/requests", {
 					paths: [],
-					emulators: [...ids],
+					emulators: [...emulators],
+					cores: [...cores],
 					reason: "ROM Manager: games in the library need it",
 				})
 				.pipe(
@@ -298,7 +304,7 @@ function make(): Effect.Effect<
 				os,
 				skipped: remote.skipped,
 			});
-			yield* requestEmulators(result.missing);
+			yield* requestEmulators(result.missing, result.missingCores);
 			return { entries: result.entries, report: result.report };
 		});
 
