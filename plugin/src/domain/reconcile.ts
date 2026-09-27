@@ -53,6 +53,8 @@ export interface SyncReport {
 export interface DesiredResult {
 	entries: ProviderEntry[];
 	report: SyncReport;
+	/** Registry emulators some title launches with and no copy provides, for the host to install. */
+	missing: string[];
 }
 
 /** Last path segment, for either separator — the host may be Windows and the paths are its own. */
@@ -224,8 +226,12 @@ export const computeDesired = (params: {
 				"which only the operator's admin token may publish. Entries are synced without it.",
 		);
 	}
+	const missing = new Set<string>();
 	for (const p of survivors) {
 		const launch = effectiveLaunch(p.platform, config, p.override);
+		if (!detectedMap.has(launch.emulator) && defs.has(launch.emulator)) {
+			missing.add(launch.emulator);
+		}
 		const resolution = resolveLaunch({
 			platform: p.platform,
 			candidate: p.candidate,
@@ -324,6 +330,7 @@ export const computeDesired = (params: {
 
 	return {
 		entries,
+		missing: [...missing].sort(),
 		report: {
 			considered: survivors.length,
 			included: entries.length,

@@ -77,6 +77,11 @@ export const EmulatorsPayload = Schema.Struct({
 	detected: Schema.Array(DetectedEmulator),
 	detectedAt: Schema.NullOr(Schema.Number),
 	blocked: Schema.Array(BlockedPath),
+	/**
+	 * Emulators the library needs and no copy provides, by id, with the host's answer to the
+	 * install this plugin asked for: `pending`, `granted`, `denied`, or `refused:<rule>`.
+	 */
+	requests: Schema.Record(Schema.String, Schema.String),
 });
 export type EmulatorsPayload = typeof EmulatorsPayload.Type;
 
