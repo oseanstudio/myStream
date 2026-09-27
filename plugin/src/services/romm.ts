@@ -248,8 +248,8 @@ export interface HoldDeps {
 	) => Pick<RommClient, "download" | "romDetail">;
 	/** Save sync around the session; absent in tests that only download. */
 	readonly saves?: Pick<SaveSyncDeps, "detect" | "env" | "walk">;
-	/** Ask the host to let this plugin write into a folder (firmware placement). */
-	readonly requestWrite?: (path: string) => Effect.Effect<void>;
+	/** Ask the host to let this plugin write into a folder; true when it may already. */
+	readonly requestWrite?: (path: string) => Effect.Effect<boolean>;
 }
 
 /**

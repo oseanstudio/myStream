@@ -182,6 +182,37 @@ describe("before a launch", () => {
 		expect(fs.readFileSync(local, "utf8")).toBe("mine");
 	});
 
+	test("a folder the host has not shared takes no save; it is asked for and waits", async () => {
+		fs.rmSync(path.join(memcards, "SLUS-20946.ps2"), { force: true });
+		const cache = memCache();
+		const s = server([row({})], { "/api/raw/assets/1": "server" });
+		const asked: string[] = [];
+		const shared = { value: false };
+		const run = () =>
+			Effect.runPromise(
+				pullAndArm(
+					{ externalId, rom, layoutDir: "/dl", client: s.client },
+					{
+						...deps(cache),
+						requestWrite: (dir: string) =>
+							Effect.sync(() => {
+								asked.push(dir);
+								return shared.value;
+							}),
+					},
+				),
+			);
+		await run();
+		expect(asked).toEqual([memcards]);
+		expect(fs.existsSync(path.join(memcards, "SLUS-20946.ps2"))).toBe(false);
+		expect(cache.current().saveSync?.[externalId]).toBeUndefined();
+		shared.value = true;
+		await run();
+		expect(fs.readFileSync(path.join(memcards, "SLUS-20946.ps2"), "utf8")).toBe(
+			"server",
+		);
+	});
+
 	test("an emulator without save sync arms nothing", async () => {
 		const cache = memCache();
 		const s = server([], {});

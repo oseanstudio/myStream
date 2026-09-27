@@ -43,8 +43,11 @@ export interface SaveSyncDeps {
 	readonly detect: Effect.Effect<ReadonlyArray<DetectedEmulator>>;
 	readonly env: SaveEnv;
 	readonly walk?: Walk;
-	/** Ask the host for write access to a save folder the sandbox only reads. */
-	readonly requestWrite?: (path: string) => Effect.Effect<void>;
+	/**
+	 * Ask the host for write access to a save folder; true when this plugin holds it already.
+	 * Absent outside a sandbox, where every folder is the real one.
+	 */
+	readonly requestWrite?: (path: string) => Effect.Effect<boolean>;
 }
 
 /** What a launch armed: the spec and the snapshot to diff against at exit. */
@@ -196,6 +199,7 @@ export const pullAndArm = (
 			Effect.orElseSucceed((): RommSave[] => []),
 		);
 		const anchors = anchorsOf(yield* deps.cache.get, p.externalId);
+		const writable = new Set<string>();
 		for (const row of ours(rows, emulator)) {
 			const local = readUnit(spec, row.file_name, walk);
 			const call = decidePull({
@@ -224,6 +228,21 @@ export const pullAndArm = (
 			}
 			const dest = local?.dest ?? placeFor(spec, row.file_name);
 			if (!dest || !row.download_path) continue;
+			// A folder the host has not shared is not the real one in here: a write would land in
+			// the sandbox and be gone with it. Only a granted folder takes a save.
+			const root =
+				spec.roots.find((r) => dest.startsWith(`${r.dir}/`))?.dir ??
+				dest.replace(/[\\/][^\\/]*$/, "");
+			if (deps.requestWrite && !writable.has(root)) {
+				if (yield* deps.requestWrite(root)) {
+					writable.add(root);
+				} else {
+					yield* Effect.logWarning(
+						`saves: ${row.file_name} waits on the server — asked the host for ${root}; allow it under Library → Sources and it is restored at the next launch`,
+					);
+					continue;
+				}
+			}
 			const bytes = yield* Effect.tryPromise(() =>
 				p.client.bytes(row.download_path ?? ""),
 			).pipe(Effect.orElseSucceed(() => undefined));
@@ -232,11 +251,9 @@ export const pullAndArm = (
 			try {
 				writeUnit(dest, relOf(row.file_name).kind, bytes);
 			} catch (e) {
-				const dir = dest.replace(/[\\/][^\\/]*$/, "");
 				yield* Effect.logWarning(
-					`saves: couldn't place ${row.file_name} in ${dir} — asked the host; allow it under Library → Sources (${String(e)})`,
+					`saves: couldn't place ${row.file_name} in ${root} — ${String(e)}`,
 				);
-				if (deps.requestWrite) yield* deps.requestWrite(dir);
 				continue;
 			}
 			yield* setAnchor(deps.cache, p.externalId, row.file_name, {
