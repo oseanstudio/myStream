@@ -116,18 +116,33 @@ const dayStart = (ms: number): number => {
 	return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
 };
 
+/** Fixed names: ICU data differs between runtimes (`Sep` vs `Sept`). */
+const MONTHS = [
+	"Jan",
+	"Feb",
+	"Mar",
+	"Apr",
+	"May",
+	"Jun",
+	"Jul",
+	"Aug",
+	"Sep",
+	"Oct",
+	"Nov",
+	"Dec",
+];
+
 /** `today`, `yesterday`, `on 20 Sep`, or `on 20 Sep 2025` for another year. */
 export const when = (ms: number, nowMs: number): string => {
 	const days = Math.round((dayStart(nowMs) - dayStart(ms)) / 86_400_000);
 	if (days <= 0) return "today";
 	if (days === 1) return "yesterday";
 	const d = new Date(ms);
-	const sameYear = d.getFullYear() === new Date(nowMs).getFullYear();
-	return `on ${d.toLocaleDateString("en-GB", {
-		day: "numeric",
-		month: "short",
-		...(sameYear ? {} : { year: "numeric" }),
-	})}`;
+	const year =
+		d.getFullYear() === new Date(nowMs).getFullYear()
+			? ""
+			: ` ${d.getFullYear()}`;
+	return `on ${d.getDate()} ${MONTHS[d.getMonth()]}${year}`;
 };
 
 export interface Line {
