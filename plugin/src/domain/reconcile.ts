@@ -55,6 +55,8 @@ export interface DesiredResult {
 	report: SyncReport;
 	/** Registry emulators some title launches with and no copy provides, for the host to install. */
 	missing: string[];
+	/** libretro cores titles launch with that the detected RetroArch lacks. */
+	missingCores: string[];
 }
 
 /** Last path segment, for either separator — the host may be Windows and the paths are its own. */
@@ -227,10 +229,20 @@ export const computeDesired = (params: {
 		);
 	}
 	const missing = new Set<string>();
+	const missingCores = new Set<string>();
 	for (const p of survivors) {
 		const launch = effectiveLaunch(p.platform, config, p.override);
 		if (!detectedMap.has(launch.emulator) && defs.has(launch.emulator)) {
 			missing.add(launch.emulator);
+		}
+		const ra = detectedMap.get(launch.emulator);
+		if (
+			ra?.id === "retroarch" &&
+			launch.core &&
+			ra.cores &&
+			!ra.cores.includes(launch.core)
+		) {
+			missingCores.add(launch.core);
 		}
 		const resolution = resolveLaunch({
 			platform: p.platform,
@@ -331,6 +343,7 @@ export const computeDesired = (params: {
 	return {
 		entries,
 		missing: [...missing].sort(),
+		missingCores: [...missingCores].sort(),
 		report: {
 			considered: survivors.length,
 			included: entries.length,

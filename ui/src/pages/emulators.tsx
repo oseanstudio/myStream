@@ -274,6 +274,19 @@ const DetectedList = ({
 									{requestText(emulators.requests[row.id])}
 								</p>
 							) : null}
+							{row.id === "retroarch"
+								? Object.entries(emulators.requests)
+										.filter(([key]) => key.startsWith("core:"))
+										.map(([key, outcome]) => (
+											<p
+												key={key}
+												className="mt-0.5 text-xs text-muted-foreground"
+											>
+												Core {key.slice("core:".length)}:{" "}
+												{requestText(outcome) ?? outcome}
+											</p>
+										))
+								: null}
 						</div>
 					</div>
 				))}
