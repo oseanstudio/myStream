@@ -98,6 +98,7 @@ const stubDeps = () => {
 		} satisfies PreviewResult),
 		detect: () => Effect.succeed([FRESHLY_DETECTED]),
 		blocked: Effect.succeed([BLOCKED]),
+		requests: Effect.succeed({}),
 		status: Effect.succeed(FIRST_RUN_STATUS),
 		statusChanges: Stream.empty,
 	};

@@ -46,7 +46,8 @@ const emulatorsPayload = (
 		const detected = yield* deps.sync.detect(force);
 		const at = (yield* deps.cache.get).detect?.at ?? null;
 		const blocked = yield* deps.sync.blocked;
-		return { detected, detectedAt: at, blocked };
+		const requests = yield* deps.sync.requests;
+		return { detected, detectedAt: at, blocked, requests };
 	});
 
 export const makeApi = (

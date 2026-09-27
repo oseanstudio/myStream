@@ -246,11 +246,12 @@ const BLOCKED_PATHS = [
 
 export const emulatorsFor = (scenario: Scenario): EmulatorsPayload =>
 	scenario === "firstRun"
-		? { detected: [], detectedAt: null, blocked: [] }
+		? { detected: [], detectedAt: null, blocked: [], requests: {} }
 		: {
 				detected: [...DETECTED_EMULATORS],
 				detectedAt: DETECTED_AT,
 				blocked: scenario === "errors" ? BLOCKED_PATHS : [],
+				requests: scenario === "errors" ? { pcsx2: "pending" } : {},
 			};
 
 // ── Config ─────────────────────────────────────────────────────────────────────

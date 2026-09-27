@@ -412,6 +412,58 @@ export const detectEmulator = (
 	return found;
 };
 
+/** One row of the host's `GET /emulators`, as far as launching needs it. */
+export interface ManagedCopy {
+	readonly id: string;
+	/** The program, or `flatpak run <app id>`. */
+	readonly exe: string;
+}
+
+/**
+ * Emulators the host installed (hermir), as detected ones: a Flatpak launches through the
+ * registry's own template, a program through `{exe}` under the folder the host granted. The
+ * cores of a managed RetroArch sit beside its program; nothing scans them here.
+ */
+export const managedDetected = (
+	rows: ReadonlyArray<ManagedCopy>,
+	defs: Map<string, EmulatorDef>,
+	os: Os,
+): DetectedEmulator[] => {
+	const out: DetectedEmulator[] = [];
+	for (const row of rows) {
+		const def = defs.get(row.id);
+		if (!def) continue;
+		const base = {
+			id: def.id,
+			name: def.name,
+			template: def.template,
+			supportsArchives: def.supportsArchives,
+			contested: def.contested,
+		};
+		const app = row.exe.startsWith("flatpak run ")
+			? row.exe.slice("flatpak run ".length)
+			: undefined;
+		if (app) {
+			if (!FLATPAK_ID_RE.test(app)) continue;
+			out.push({ ...base, exeToken: row.exe, appId: app, via: "flatpak" });
+			continue;
+		}
+		const exeToken = exeTokenFor(os, row.exe);
+		if (!exeToken) continue;
+		const dir = row.exe.replace(/[\\/][^\\/]*$/, "");
+		out.push({
+			...base,
+			exeToken,
+			exePath: row.exe,
+			via: "file",
+			...(def.coresDir
+				? { coresDir: `${dir}${os === "windows" ? "\\" : "/"}cores` }
+				: {}),
+		});
+	}
+	return out;
+};
+
 /** Detect every emulator in the registry that is installed. */
 export const detectAll = (
 	env: DetectEnv,

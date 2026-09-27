@@ -28,6 +28,8 @@ import { Context, Duration, Effect, Layer, type Scope, Stream } from "effect";
 import {
 	blockedPaths,
 	detectAll,
+	type ManagedCopy,
+	managedDetected,
 	realDetectEnv,
 	resolveEmulators,
 	wantedDirs,
@@ -61,6 +63,8 @@ export interface RomSyncService {
 	 * state the operator changes out from under us, and the walk is a few dozen stats.
 	 */
 	readonly blocked: Effect.Effect<ReadonlyArray<BlockedPath>>;
+	/** The host's answer per emulator the library lacks and this plugin asked it to install. */
+	readonly requests: Effect.Effect<Record<string, string>>;
 	readonly status: Effect.Effect<EngineStatus>;
 	/** The SSE feed: a full EngineStatus on every engine transition. */
 	readonly statusChanges: Stream.Stream<EngineStatus>;
@@ -168,7 +172,43 @@ function make(): Effect.Effect<
 			);
 		};
 
+		// Emulators the host installed for us: read fresh, so a copy installed a moment ago
+		// launches without waiting out the detection cache.
+		const managed: Effect.Effect<ManagedCopy[]> = host
+			.request("GET", "/emulators")
+			.pipe(
+				Effect.map((value) =>
+					(Array.isArray(value) ? value : []).flatMap((row) => {
+						const r = row as {
+							id?: unknown;
+							managed?: { exe?: unknown } | null;
+						};
+						return typeof r.id === "string" &&
+							typeof r.managed?.exe === "string"
+							? [{ id: r.id, exe: r.managed.exe }]
+							: [];
+					}),
+				),
+				Effect.catch(() => Effect.succeed([] as ManagedCopy[])),
+			);
+
 		const detect = (force: boolean) =>
+			Effect.gen(function* () {
+				const local = yield* detectLocal(force);
+				const config = yield* loadOrDefault;
+				const fromHost = managedDetected(
+					yield* managed,
+					resolveEmulators(config.emulators),
+					os,
+				);
+				const ids = new Set(fromHost.map((d) => d.id));
+				return [
+					...fromHost,
+					...local.filter((d) => !ids.has(d.id)),
+				] as ReadonlyArray<DetectedEmulator>;
+			});
+
+		const detectLocal = (force: boolean) =>
 			Effect.gen(function* () {
 				const config = yield* loadOrDefault;
 				const cached = (yield* cache.get).detect;
@@ -202,6 +242,47 @@ function make(): Effect.Effect<
 			) as ReadonlyArray<BlockedPath>;
 		});
 
+		// The emulators the library lacks, asked from the host once per set. Its answers stick
+		// until the set changes; the operator decides in the console.
+		let askedEmulators: string | undefined;
+		const requestOutcomes = new Map<string, string>();
+		const requestEmulators = (ids: ReadonlyArray<string>) => {
+			const key = ids.join("\0");
+			if (key === askedEmulators) return Effect.void;
+			for (const id of [...requestOutcomes.keys()]) {
+				if (!ids.includes(id)) requestOutcomes.delete(id);
+			}
+			if (ids.length === 0) {
+				askedEmulators = key;
+				return Effect.void;
+			}
+			return host
+				.request("POST", "/plugin-access/requests", {
+					paths: [],
+					emulators: [...ids],
+					reason: "ROM Manager: games in the library need it",
+				})
+				.pipe(
+					Effect.tap((value) =>
+						Effect.sync(() => {
+							// Outcomes come in the order asked; the host names the folder, not the id.
+							const rows = Array.isArray(value) ? value : [];
+							ids.forEach((id, i) => {
+								const row = rows[i] as { outcome?: unknown } | undefined;
+								if (typeof row?.outcome === "string") {
+									requestOutcomes.set(id, row.outcome);
+								}
+							});
+							askedEmulators = key;
+						}),
+					),
+					Effect.catch((e) =>
+						Effect.logWarning(`emulator install request failed — ${e.message}`),
+					),
+					Effect.asVoid,
+				);
+		};
+
 		const compute = Effect.gen(function* () {
 			const config = yield* cfg.load;
 			yield* requestFolders(config);
@@ -217,6 +298,7 @@ function make(): Effect.Effect<
 				os,
 				skipped: remote.skipped,
 			});
+			yield* requestEmulators(result.missing);
 			return { entries: result.entries, report: result.report };
 		});
 
@@ -267,6 +349,7 @@ function make(): Effect.Effect<
 			preview: compute,
 			detect,
 			blocked,
+			requests: Effect.sync(() => Object.fromEntries(requestOutcomes)),
 			status,
 			// A fresh subscriber gets the CURRENT status immediately, then one frame per
 			// engine transition — so the console's live view is right the moment it

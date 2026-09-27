@@ -68,6 +68,22 @@ const EMULATOR_LABELS: Record<string, string> = {
 const emulatorLabel = (id: string, detected?: DetectedEmulator): string =>
 	detected?.name ?? EMULATOR_LABELS[id] ?? id;
 
+/** The host's answer to the install this plugin asked for, in the operator's words. */
+const requestText = (outcome: string | undefined): string | undefined => {
+	switch (outcome) {
+		case "pending":
+			return "Asked the host to install it — allow it in the console under Library → Sources.";
+		case "granted":
+			return "The host installed it — re-detect to pick it up.";
+		case "denied":
+			return "The host was told not to install it. Forget that under Library → Sources to ask again.";
+		case "refused:not_offered":
+			return "The host can't install it on this system.";
+		default:
+			return undefined;
+	}
+};
+
 type RosterRow = {
 	readonly id: string;
 	readonly name: string;
@@ -250,6 +266,12 @@ const DetectedList = ({
 							{row.detected?.exePath ? (
 								<p className="mt-0.5 truncate font-mono text-xs text-muted-foreground">
 									{row.detected.exePath}
+								</p>
+							) : null}
+							{row.detected === undefined &&
+							requestText(emulators.requests[row.id]) ? (
+								<p className="mt-0.5 text-xs text-muted-foreground">
+									{requestText(emulators.requests[row.id])}
 								</p>
 							) : null}
 						</div>

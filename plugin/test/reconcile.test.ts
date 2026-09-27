@@ -224,3 +224,37 @@ describe("computeDesired", () => {
 		expect(report.truncated).toBe(1);
 	});
 });
+
+describe("missing emulators", () => {
+	test("names the registry emulators titles need and no copy provides", () => {
+		const ps2: RomCandidate = {
+			...cand("Okami (USA).iso"),
+			platform: "ps2",
+			rootDir: "/roms/ps2",
+			absPath: "/roms/ps2/Okami (USA).iso",
+			ext: ".iso",
+			gameDir: "/roms/ps2",
+		};
+		const withRoots = { roots: [{ dir: "/roms/ps2", platform: "ps2" }] };
+		const lacking = computeDesired({
+			config: resolveConfig(withRoots),
+			scan: [ps2, cand("Chrono Trigger (USA).sfc")],
+			detected: [RA],
+			os: "linux",
+		});
+		expect(lacking.missing).toEqual(["pcsx2"]);
+		const pcsx2 = {
+			...RA,
+			id: "pcsx2",
+			name: "PCSX2",
+			template: "{exe} -- {rom}",
+		};
+		const covered = computeDesired({
+			config: resolveConfig(withRoots),
+			scan: [ps2],
+			detected: [RA, pcsx2],
+			os: "linux",
+		});
+		expect(covered.missing).toEqual([]);
+	});
+});
