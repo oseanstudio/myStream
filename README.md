@@ -82,6 +82,11 @@ Manager to write to that folder when the host asks. In the config file:
 ]
 ```
 
+**BIOS** comes from the server too: the platform's firmware (RomM → platform → Firmware) lands in
+the emulator's own folder on a game's first launch — PCSX2 and DuckStation `bios/`, RetroArch
+`system/`, Flycast `data/` — once the host lets ROM Manager write there (it asks). RPCS3 installs
+its firmware itself from a `PS3UPDAT.PUP`, and xemu needs paths in its config: those stay by hand.
+
 **Saves** follow the game (`"saves": true` per server, the default). Before a launch, a save the
 server has newer replaces the local one (the local copy is kept beside it as `.bak`); when the
 game exits, what the session changed goes up. Both directions are a three-way call against the

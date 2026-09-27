@@ -20,6 +20,7 @@ import {
 	type RommClient,
 	serverKey,
 } from "../domain/romm/client.js";
+import { ensureFirmware, firmwareDirs } from "../domain/romm/firmware.js";
 import {
 	isComplete,
 	type Layout,
@@ -30,7 +31,7 @@ import {
 import { platformIdForSlug } from "../domain/romm/platforms.js";
 import type { RomCandidate } from "../domain/scanner.js";
 import type { Cache } from "./cache.js";
-import { pullAndArm, type SaveSyncDeps } from "./saves.js";
+import { emulatorFor, pullAndArm, type SaveSyncDeps } from "./saves.js";
 
 /** The slice of the cache store the RomM side touches. */
 export interface CacheLike {
@@ -170,6 +171,8 @@ export interface HoldDeps {
 	) => Pick<RommClient, "download" | "romDetail">;
 	/** Save sync around the session; absent in tests that only download. */
 	readonly saves?: Pick<SaveSyncDeps, "detect" | "env" | "walk">;
+	/** Ask the host to let this plugin write into a folder (firmware placement). */
+	readonly requestWrite?: (path: string) => Effect.Effect<void>;
 }
 
 /**
@@ -206,14 +209,54 @@ export const rommHold = (
 			(rom) => rom.id === ref.romId,
 		);
 		const client = (deps.client ?? makeClient)(r.base, r.token, deps.fetchImpl);
-		// Saves first, so a restored save is there when the game starts; never blocks the launch.
-		const syncSaves = (rom: Rom, layoutDir: string) =>
-			deps.saves && source?.saves && "saves" in client
-				? pullAndArm(
-						{ externalId, rom, layoutDir, client: client as RommClient },
-						{ config: deps.config, cache: deps.cache, ...deps.saves },
+		// Firmware, then saves, so both are there when the game starts; neither blocks the launch.
+		const machine = deps.saves;
+		const placeFirmware = (rom: Rom) =>
+			machine && "firmware" in client
+				? Effect.gen(function* () {
+						const emulator = emulatorFor(config, rom, externalId);
+						if (!emulator) return;
+						const det = (yield* machine.detect).find((d) => d.id === emulator);
+						const dirs = firmwareDirs(emulator, det, machine.env);
+						if (!dirs) return;
+						const out = yield* Effect.tryPromise(() =>
+							ensureFirmware(client as RommClient, rom.platform_id, dirs),
+						);
+						switch (out.kind) {
+							case "placed":
+								yield* Effect.logInfo(
+									`firmware: placed ${out.files.join(", ")} in ${out.dir}`,
+								);
+								return;
+							case "needs_write":
+								yield* Effect.logWarning(
+									`firmware: ${out.dir} isn't writable — asked the host; allow it under Library → Sources`,
+								);
+								if (deps.requestWrite) yield* deps.requestWrite(out.dir);
+								return;
+							case "no_folder":
+								yield* Effect.logInfo(
+									`firmware: ${emulator} has no firmware folder yet (${out.dirs[0]}); start it once, or place the files by hand`,
+								);
+								return;
+							default:
+								return;
+						}
+					}).pipe(
+						Effect.catch((e) => Effect.logWarning(`firmware: ${String(e)}`)),
 					)
 				: Effect.void;
+		const syncSaves = (rom: Rom, layoutDir: string) =>
+			placeFirmware(rom).pipe(
+				Effect.andThen(
+					deps.saves && source?.saves && "saves" in client
+						? pullAndArm(
+								{ externalId, rom, layoutDir, client: client as RommClient },
+								{ config: deps.config, cache: deps.cache, ...deps.saves },
+							)
+						: Effect.void,
+				),
+			);
 		// Complete on disk: no server needed, so a title plays through an outage.
 		if (cached) {
 			const l = layoutOf(cached, r.root);

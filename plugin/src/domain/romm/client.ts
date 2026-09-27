@@ -85,6 +85,15 @@ export const RommSave = Schema.Struct({
 export type RommSave = typeof RommSave.Type;
 const trimSave = Schema.decodeUnknownSync(RommSave);
 
+/** A firmware file the server holds for a platform. */
+export const RommFirmware = Schema.Struct({
+	id: Schema.Number,
+	file_name: Schema.String,
+	file_size_bytes: Schema.Number,
+});
+export type RommFirmware = typeof RommFirmware.Type;
+const trimFirmware = Schema.decodeUnknownSync(RommFirmware);
+
 /** A failure worth one plain line in the plugin's log. */
 export class RommError extends Error {}
 
@@ -174,6 +183,12 @@ export const makeClient = (
 		/** One ROM with its files. */
 		romDetail: async (id: number): Promise<Rom> =>
 			trimRom(await json<unknown>(`/api/roms/${id}`)),
+
+		/** The firmware files the server holds for a platform. */
+		firmware: async (platformId: number): Promise<RommFirmware[]> =>
+			(await json<unknown[]>(`/api/firmware?platform_id=${platformId}`)).map(
+				(f) => trimFirmware(f),
+			),
 
 		/** The saves the server holds for one ROM. */
 		saves: async (romId: number): Promise<RommSave[]> =>

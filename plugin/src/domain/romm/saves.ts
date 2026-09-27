@@ -40,6 +40,30 @@ const files = (dir: string): SaveRoot => ({ dir, shape: "files" });
 const folders = (dir: string): SaveRoot => ({ dir, shape: "folders" });
 
 /**
+ * Where an emulator's config lives, by how it was found: the Flatpak's own dir; on Linux the
+ * folder beside a program (portable) then the per-user one; on Windows the same, then the
+ * per-user places. A missing candidate costs nothing to list.
+ */
+export const rootCandidates = (
+	det: DetectedEmulator | undefined,
+	env: SaveEnv,
+	at: {
+		flatpak: string;
+		native: string;
+		portable: ReadonlyArray<string>;
+		user: ReadonlyArray<string>;
+	},
+): string[] => {
+	const P = env.os === "windows" ? path.win32 : path.posix;
+	const exe = exeDir(det, env.os);
+	if (det?.via === "flatpak") return [at.flatpak];
+	if (env.os === "linux") {
+		return exe ? [P.join(exe, ...at.portable), at.native] : [at.native];
+	}
+	return [...(exe ? [P.join(exe, ...at.portable)] : []), ...at.user];
+};
+
+/**
  * Save locations for `emulator` as it was detected, every candidate included: a missing folder
  * yields nothing, so listing the portable and the per-user place both is harmless. `undefined`
  * when the emulator's saves are not synced yet (a shared image, an unknown layout).
@@ -61,12 +85,7 @@ export const saveSpec = (
 		native: string,
 		portable: ReadonlyArray<string>,
 		user: ReadonlyArray<string>,
-	): string[] => {
-		if (via === "flatpak") return [flatpak];
-		if (env.os === "linux")
-			return exe ? [P.join(exe, ...portable), native] : [native];
-		return [...(exe ? [P.join(exe, ...portable)] : []), ...user];
-	};
+	): string[] => rootCandidates(det, env, { flatpak, native, portable, user });
 	switch (emulator) {
 		case "retroarch":
 			return {

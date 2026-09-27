@@ -3,7 +3,12 @@
 // start the sync engine, serve the console UI, park until interruption.
 
 import * as os from "node:os";
-import { definePluginKit, HostClient, serveUi } from "@punktfunk/plugin-kit";
+import {
+	definePluginKit,
+	HostClient,
+	requestAccess,
+	serveUi,
+} from "@punktfunk/plugin-kit";
 import { Effect } from "effect";
 import pkg from "../package.json" with { type: "json" };
 import { currentOs } from "./domain/quote.js";
@@ -60,7 +65,16 @@ const plugin = definePluginKit({
 			// A RomM title's files download while the host holds its first launch.
 			holds: {
 				"game.launching": (game) =>
-					rommHold(game.app, { config: config.load, cache, saves }),
+					rommHold(game.app, {
+						config: config.load,
+						cache,
+						saves,
+						requestWrite: (path) =>
+							requestAccess(
+								[{ path, write: true }],
+								"ROM Manager: firmware",
+							).pipe(Effect.provideService(HostClient, host), Effect.asVoid),
+					}),
 			},
 			holdTimeoutMs: 120_000,
 		}).pipe(
