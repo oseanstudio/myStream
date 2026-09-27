@@ -41,7 +41,7 @@ describe("server address", () => {
 });
 
 describe("client", () => {
-	test("pages through every ROM with the token, files included, trimmed", async () => {
+	test("pages through every ROM with the token, without its files, trimmed", async () => {
 		const calls: string[] = [];
 		const all = Array.from({ length: 501 }, (_, i) => rom(i + 1));
 		const fetchImpl = answer((url) => {
@@ -58,7 +58,7 @@ describe("client", () => {
 		expect(roms.length).toBe(501);
 		expect(calls.length).toBe(2);
 		expect(calls[0]).toContain("platform_ids=3&platform_ids=4");
-		expect(calls[0]).toContain("with_files=true");
+		expect(calls[0]).toContain("with_files=false");
 		expect(calls[0]?.endsWith(" Bearer rmm_x")).toBe(true);
 		expect("sha1_hash" in (roms[0] as object)).toBe(false);
 	});

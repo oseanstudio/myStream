@@ -78,6 +78,8 @@ export interface RomCandidate {
 	gameDir: string;
 	/** Present for a title listed by a remote library rather than found on disk. */
 	remote?: RemoteTitle;
+	/** Present for a title on disk that a RomM server lists too: whose saves it shares. */
+	linked?: { readonly externalId: string };
 }
 
 const ARCHIVE_EXT = new Set([".zip", ".7z"]);

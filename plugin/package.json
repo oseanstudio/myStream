@@ -1,6 +1,6 @@
 {
 	"name": "@punktfunk/plugin-rom-manager",
-	"version": "0.8.2",
+	"version": "0.8.3",
 	"private": false,
 	"type": "module",
 	"description": "Punktfunk plugin: scans ROM directories, maps them to emulators, and reconciles them into the host game library as a provider — with a console-hosted web UI. The reference plugin built on @punktfunk/plugin-kit.",

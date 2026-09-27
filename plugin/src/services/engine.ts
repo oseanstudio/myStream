@@ -290,22 +290,29 @@ function make(): Effect.Effect<
 				);
 		};
 
+		// What the last compute linked: the apply that follows maps the host's ids through it.
+		let links: Record<string, { remote: string; dir: string }> = {};
+
 		const compute = Effect.gen(function* () {
 			const config = yield* cfg.load;
 			yield* requestFolders(config);
 			const lines: string[] = [];
 			const scan = scanAll(config, lines);
-			const remote = yield* scanRomm(config, cache);
+			const remote = yield* scanRomm(config, cache, undefined, scan);
 			yield* flush([...lines, ...remote.lines]);
 			const detected = yield* detect(false);
 			const result = computeDesired({
 				config,
-				scan: [...scan, ...remote.candidates],
+				scan: [...remote.local, ...remote.candidates],
 				detected: [...detected],
 				os,
 				skipped: remote.skipped,
 			});
 			yield* requestEmulators(result.missing, result.missingCores);
+			links = result.links;
+			yield* cache
+				.update((c) => ({ ...c, links: result.links }))
+				.pipe(Effect.ignore);
 			return { entries: result.entries, report: result.report };
 		});
 
@@ -320,15 +327,16 @@ function make(): Effect.Effect<
 				provider.reconcile(PROVIDER_ID, entries).pipe(
 					Effect.tap((rows) =>
 						cache
-							.update((c) => ({ ...c, hostIds: hostIdsOf(rows) }))
+							.update((c) => ({ ...c, hostIds: hostIdsOf(rows, links) }))
 							.pipe(Effect.ignore),
 					),
 					Effect.asVoid,
 				),
-			// Salted, so a cache written before `hostIds` reconciles once and learns them.
+			// The links ride along: a title that became a copy changes no entry, only whose saves
+			// it shares, and the host's ids must be mapped again.
 			fingerprint: (entries) =>
 				createHash("sha256")
-					.update(`ids1:${JSON.stringify(entries)}`)
+					.update(`ids2:${JSON.stringify(entries)}${JSON.stringify(links)}`)
 					.digest("hex"),
 			lastSync: {
 				get: cache.get.pipe(Effect.map((c) => c.lastSync)),
