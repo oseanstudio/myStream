@@ -6,7 +6,7 @@ import { resolveConfig } from "@rom-manager/contract";
 import { Effect } from "effect";
 import { type Rom, trimRom } from "../src/domain/romm/client.js";
 import type { Cache } from "../src/services/cache.js";
-import { externalIdOfApp, rommHold } from "../src/services/romm.js";
+import { externalIdOfApp, hostIdsOf, rommHold } from "../src/services/romm.js";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "romm-hold-"));
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -44,9 +44,10 @@ const config = Effect.succeed(
 	}),
 );
 
-const cacheWith = (roms: Rom[]) => {
+const cacheWith = (roms: Rom[], hostIds?: Record<string, string>) => {
 	const value: Cache = {
 		romm: { "romm.lan": { at: 1, base: "https://romm.lan", roms } },
+		...(hostIds ? { hostIds } : {}),
 	};
 	return { get: Effect.succeed(value), update: () => Effect.void };
 };
@@ -78,6 +79,18 @@ describe("the launch hold", () => {
 		).toBeUndefined();
 		expect(externalIdOfApp("steam:570")).toBeUndefined();
 		expect(externalIdOfApp(null)).toBeUndefined();
+	});
+
+	test("the host's own id resolves through what the last reconcile echoed", () => {
+		const ids = hostIdsOf([
+			{ id: "8718e33f247d", external_id: "romm/romm.lan/5" },
+			{ id: "aaaa", external_id: "snes/Chrono Trigger.sfc" },
+			{ id: "bbbb" },
+		]);
+		expect(ids).toEqual({ "custom:8718e33f247d": "romm/romm.lan/5" });
+		expect(externalIdOfApp("custom:8718e33f247d", ids)).toBe("romm/romm.lan/5");
+		expect(externalIdOfApp("custom:aaaa", ids)).toBeUndefined();
+		expect(externalIdOfApp("custom:8718e33f247d")).toBeUndefined();
 	});
 
 	test("another plugin's launch is not ours: nothing happens", async () => {
@@ -131,5 +144,16 @@ describe("the launch hold", () => {
 				client: fakeClient([]),
 			}),
 		).rejects.toThrow("no longer configured");
+	});
+
+	test("a launch the host names by its own id downloads the title", async () => {
+		fs.rmSync(path.join(root, "psx", "5"), { recursive: true, force: true });
+		const asked: string[] = [];
+		await run("custom:8718e33f247d", {
+			config,
+			cache: cacheWith([game], { "custom:8718e33f247d": "romm/romm.lan/5" }),
+			client: fakeClient(asked),
+		});
+		expect(asked.length).toBeGreaterThan(0);
 	});
 });

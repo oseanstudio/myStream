@@ -15,6 +15,7 @@ import { platformIdForSlug } from "../domain/romm/platforms.js";
 import {
 	type Anchor,
 	changedUnits,
+	contentHash,
 	decidePull,
 	decidePush,
 	realWalk,
@@ -23,7 +24,6 @@ import {
 	type SaveSpec,
 	type Snapshot,
 	saveSpec,
-	sha1,
 	snapshot,
 	tarFolder,
 	untar,
@@ -43,6 +43,8 @@ export interface SaveSyncDeps {
 	readonly detect: Effect.Effect<ReadonlyArray<DetectedEmulator>>;
 	readonly env: SaveEnv;
 	readonly walk?: Walk;
+	/** Ask the host for write access to a save folder the sandbox only reads. */
+	readonly requestWrite?: (path: string) => Effect.Effect<void>;
 }
 
 /** What a launch armed: the spec and the snapshot to diff against at exit. */
@@ -109,11 +111,16 @@ const readUnit = (
 		const dest = path.join(root.dir, ...rel.split("/"));
 		if (kind === "folder" && root.shape === "folders" && fs.existsSync(dest)) {
 			const bytes = tarFolder(dest, walk);
-			return { bytes, hash: sha1(bytes), dest, kind };
+			return { bytes, hash: contentHash(bytes), dest, kind };
 		}
 		if (kind === "file" && root.shape === "files" && fs.existsSync(dest)) {
 			const bytes = fs.readFileSync(dest);
-			return { bytes: new Uint8Array(bytes), hash: sha1(bytes), dest, kind };
+			return {
+				bytes: new Uint8Array(bytes),
+				hash: contentHash(bytes),
+				dest,
+				kind,
+			};
 		}
 	}
 	return undefined;
@@ -221,13 +228,15 @@ export const pullAndArm = (
 				p.client.bytes(row.download_path ?? ""),
 			).pipe(Effect.orElseSucceed(() => undefined));
 			if (!bytes) continue;
-			const hash = sha1(bytes);
+			const hash = contentHash(bytes);
 			try {
 				writeUnit(dest, relOf(row.file_name).kind, bytes);
 			} catch (e) {
+				const dir = dest.replace(/[\\/][^\\/]*$/, "");
 				yield* Effect.logWarning(
-					`saves: couldn't place ${row.file_name} — ${String(e)}`,
+					`saves: couldn't place ${row.file_name} in ${dir} — asked the host; allow it under Library → Sources (${String(e)})`,
 				);
+				if (deps.requestWrite) yield* deps.requestWrite(dir);
 				continue;
 			}
 			yield* setAnchor(deps.cache, p.externalId, row.file_name, {

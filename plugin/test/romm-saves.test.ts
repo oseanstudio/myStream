@@ -5,6 +5,7 @@ import * as path from "node:path";
 import type { DetectedEmulator } from "../src/domain/emulators.js";
 import {
 	changedUnits,
+	contentHash,
 	decidePull,
 	decidePush,
 	fileNameOf,
@@ -12,7 +13,6 @@ import {
 	relOf,
 	type SaveSpec,
 	saveSpec,
-	sha1,
 	snapshot,
 	tarFolder,
 	untar,
@@ -174,7 +174,7 @@ describe("tar", () => {
 		expect(fs.readFileSync(path.join(dest, "sub", "PARAM.SFO"), "utf8")).toBe(
 			"sfo",
 		);
-		expect(sha1(bytes)).toBe(sha1(tarFolder(src, realWalk)));
+		expect(contentHash(bytes)).toBe(contentHash(tarFolder(src, realWalk)));
 
 		const evil = new Uint8Array(bytes);
 		new TextEncoder().encodeInto("../../x", evil.subarray(0, 100));

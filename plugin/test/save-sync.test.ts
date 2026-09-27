@@ -6,7 +6,7 @@ import { resolveConfig } from "@rom-manager/contract";
 import { Effect } from "effect";
 import type { DetectedEmulator } from "../src/domain/emulators.js";
 import { type Rom, type RommSave, trimRom } from "../src/domain/romm/client.js";
-import { sha1 } from "../src/domain/romm/saves.js";
+import { contentHash } from "../src/domain/romm/saves.js";
 import type { Cache } from "../src/services/cache.js";
 import {
 	_armedForTests,
@@ -95,7 +95,7 @@ const row = (over: Partial<RommSave>): RommSave => ({
 	rom_id: 7,
 	file_name: "SLUS-20946.ps2",
 	emulator: "pcsx2",
-	content_hash: sha1(new TextEncoder().encode("server")),
+	content_hash: contentHash(new TextEncoder().encode("server")),
 	download_path: "/api/raw/assets/1",
 	...over,
 });
@@ -129,7 +129,7 @@ describe("before a launch", () => {
 		expect(
 			cache.current().saveSync?.[externalId]?.["SLUS-20946.ps2"],
 		).toMatchObject({
-			hash: sha1(new TextEncoder().encode("server")),
+			hash: contentHash(new TextEncoder().encode("server")),
 			remoteId: 1,
 		});
 		expect(_armedForTests.has(externalId)).toBe(true);
@@ -139,7 +139,7 @@ describe("before a launch", () => {
 		const local = path.join(memcards, "SLUS-20946.ps2");
 		fs.writeFileSync(local, "old");
 		const anchor = {
-			hash: sha1(new TextEncoder().encode("old")),
+			hash: contentHash(new TextEncoder().encode("old")),
 			remoteId: 1,
 			at: "t",
 		};
@@ -165,7 +165,12 @@ describe("before a launch", () => {
 			saveSync: { [externalId]: { "SLUS-20946.ps2": anchor } },
 		});
 		const s2 = server(
-			[row({ id: 3, content_hash: sha1(new TextEncoder().encode("theirs")) })],
+			[
+				row({
+					id: 3,
+					content_hash: contentHash(new TextEncoder().encode("theirs")),
+				}),
+			],
 			{},
 		);
 		await Effect.runPromise(
@@ -207,7 +212,7 @@ describe("after a session", () => {
 		fs.writeFileSync(path.join(memcards, "SLUS-20946.ps2"), "played");
 		fs.writeFileSync(path.join(memcards, "Mcd001.ps2"), "shared2");
 		await Effect.runPromise(pushAfterExit(externalId, { cache }));
-		const hash = sha1(new TextEncoder().encode("played"));
+		const hash = contentHash(new TextEncoder().encode("played"));
 		expect(s.uploads).toEqual([`new 7 pcsx2 SLUS-20946.ps2 played ${hash}`]);
 		expect(
 			cache.current().saveSync?.[externalId]?.["SLUS-20946.ps2"],
@@ -219,7 +224,7 @@ describe("after a session", () => {
 		const local = path.join(memcards, "SLUS-20946.ps2");
 		fs.writeFileSync(local, "old");
 		const anchor = {
-			hash: sha1(new TextEncoder().encode("old")),
+			hash: contentHash(new TextEncoder().encode("old")),
 			remoteId: 1,
 			at: "t",
 		};
@@ -238,7 +243,7 @@ describe("after a session", () => {
 		fs.writeFileSync(local, "played");
 		rows[0] = row({
 			id: 1,
-			content_hash: sha1(new TextEncoder().encode("elsewhere")),
+			content_hash: contentHash(new TextEncoder().encode("elsewhere")),
 		});
 		await Effect.runPromise(pushAfterExit(externalId, { cache }));
 		expect(s.uploads).toEqual([]);

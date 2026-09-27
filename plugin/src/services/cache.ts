@@ -20,6 +20,11 @@ export const CacheSchema = Schema.Struct({
 	),
 	lastSync: Schema.optionalKey(LastSync),
 	/**
+	 * The host's id for each RomM title (`custom:<id>`) → our external id, from the last
+	 * reconcile. A game event names the host's id, and only this says whose title it is.
+	 */
+	hostIds: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+	/**
 	 * Per title (`romm/<server>/<id>`), per save file name: the hash both sides last agreed on
 	 * and the server row it lives in — the anchor of the three-way sync.
 	 */

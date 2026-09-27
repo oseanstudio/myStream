@@ -18,7 +18,7 @@ import { makeApi } from "./services/api.js";
 import { RomCache } from "./services/cache.js";
 import { RomConfig } from "./services/config.js";
 import { RomSync } from "./services/engine.js";
-import { rommHold } from "./services/romm.js";
+import { externalIdOfApp, rommHold } from "./services/romm.js";
 import { pushAfterExit } from "./services/saves.js";
 
 export const PLUGIN_NAME = "rom-manager";
@@ -49,11 +49,13 @@ const plugin = definePluginKit({
 			},
 		};
 		const off = host.facade.events.on("game.exited", (ev) => {
-			if (!ev.game.app?.startsWith("rom-manager:romm/")) return;
-			const externalId = ev.game.app.slice("rom-manager:".length);
-			void Effect.runPromise(pushAfterExit(externalId, { cache })).catch((e) =>
-				console.warn(`saves: ${String(e)}`),
-			);
+			void Effect.runPromise(
+				Effect.gen(function* () {
+					const ids = (yield* cache.get).hostIds;
+					const externalId = externalIdOfApp(ev.game.app, ids);
+					if (externalId) yield* pushAfterExit(externalId, { cache });
+				}),
+			).catch((e) => console.warn(`saves: ${String(e)}`));
 		});
 		yield* Effect.addFinalizer(() => Effect.sync(off));
 
