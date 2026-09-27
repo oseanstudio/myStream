@@ -5,6 +5,7 @@ import * as path from "node:path";
 import type { DetectedEmulator } from "../src/domain/emulators.js";
 import {
 	changedUnits,
+	contentHash,
 	decidePull,
 	decidePush,
 	fileNameOf,
@@ -12,7 +13,6 @@ import {
 	relOf,
 	type SaveSpec,
 	saveSpec,
-	contentHash,
 	snapshot,
 	tarFolder,
 	untar,

@@ -15,6 +15,7 @@ import { platformIdForSlug } from "../domain/romm/platforms.js";
 import {
 	type Anchor,
 	changedUnits,
+	contentHash,
 	decidePull,
 	decidePush,
 	realWalk,
@@ -23,7 +24,6 @@ import {
 	type SaveSpec,
 	type Snapshot,
 	saveSpec,
-	contentHash,
 	snapshot,
 	tarFolder,
 	untar,
