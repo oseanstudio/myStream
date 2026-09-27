@@ -23,7 +23,7 @@ import {
 	type SaveSpec,
 	type Snapshot,
 	saveSpec,
-	sha1,
+	contentHash,
 	snapshot,
 	tarFolder,
 	untar,
@@ -109,11 +109,16 @@ const readUnit = (
 		const dest = path.join(root.dir, ...rel.split("/"));
 		if (kind === "folder" && root.shape === "folders" && fs.existsSync(dest)) {
 			const bytes = tarFolder(dest, walk);
-			return { bytes, hash: sha1(bytes), dest, kind };
+			return { bytes, hash: contentHash(bytes), dest, kind };
 		}
 		if (kind === "file" && root.shape === "files" && fs.existsSync(dest)) {
 			const bytes = fs.readFileSync(dest);
-			return { bytes: new Uint8Array(bytes), hash: sha1(bytes), dest, kind };
+			return {
+				bytes: new Uint8Array(bytes),
+				hash: contentHash(bytes),
+				dest,
+				kind,
+			};
 		}
 	}
 	return undefined;
@@ -221,7 +226,7 @@ export const pullAndArm = (
 				p.client.bytes(row.download_path ?? ""),
 			).pipe(Effect.orElseSucceed(() => undefined));
 			if (!bytes) continue;
-			const hash = sha1(bytes);
+			const hash = contentHash(bytes);
 			try {
 				writeUnit(dest, relOf(row.file_name).kind, bytes);
 			} catch (e) {

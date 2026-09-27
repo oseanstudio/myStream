@@ -331,8 +331,12 @@ export const changedUnits = (
 	return { units: [...units.values()], sharedTouched };
 };
 
-export const sha1 = (bytes: Uint8Array): string =>
-	crypto.createHash("sha1").update(bytes).digest("hex");
+/**
+ * A save's content hash the way RomM computes it (`content_hash`): MD5 of the bytes. Not a
+ * security hash; it only has to agree with the server's so the three-way sync can compare.
+ */
+export const contentHash = (bytes: Uint8Array): string =>
+	crypto.createHash("md5").update(bytes).digest("hex");
 
 // ── A minimal ustar writer and reader: a save folder is a few files, so this stays small. ──
 
