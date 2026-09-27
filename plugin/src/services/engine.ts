@@ -199,7 +199,7 @@ function make(): Effect.Effect<
 				const fromHost = managedDetected(
 					yield* managed,
 					resolveEmulators(config.emulators),
-					os,
+					detectEnv,
 				);
 				const ids = new Set(fromHost.map((d) => d.id));
 				return [
