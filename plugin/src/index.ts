@@ -10,6 +10,7 @@ import { makeApi } from "./services/api.js";
 import { RomCache } from "./services/cache.js";
 import { RomConfig } from "./services/config.js";
 import { RomSync } from "./services/engine.js";
+import { rommHold } from "./services/romm.js";
 
 export const PLUGIN_NAME = "rom-manager";
 export const UI_TITLE = "ROM Manager";
@@ -34,6 +35,12 @@ const plugin = definePluginKit({
 			icon: UI_ICON,
 			staticDir: new URL("./ui/", import.meta.url),
 			api: makeApi({ sync, config, cache, host }),
+			// A RomM title's files download while the host holds its first launch.
+			holds: {
+				"game.launching": (game) =>
+					rommHold(game.app, { config: config.load, cache }),
+			},
+			holdTimeoutMs: 120_000,
 		}).pipe(
 			Effect.catch((e) =>
 				Effect.logWarning(

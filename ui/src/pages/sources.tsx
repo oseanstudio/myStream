@@ -1,5 +1,5 @@
 // Sources — subscribes configAtom (via the draft) + platformsAtom; mutates saveConfig
-// through the draft's save(). PathListEditor edits draft.roots in place.
+// through the draft's save(). PathListEditor edits draft.roots and draft.sources in place.
 
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import type { RawConfig } from "@rom-manager/contract";
@@ -18,7 +18,7 @@ import {
 import { Skeleton } from "@unom/ui/skeleton";
 import { Spinner } from "@unom/ui/spinner";
 import { AsyncResult } from "effect/unstable/reactivity";
-import { FolderOpen } from "lucide-react";
+import { FolderOpen, Server } from "lucide-react";
 import { useCallback, useState } from "react";
 import { Gate } from "@/components/gate";
 import { useFolderAccessRequest } from "@/data/access";
@@ -27,6 +27,7 @@ import { useConfigDraft } from "@/data/drafts";
 import type { PageProps } from "@/routes";
 
 type RomRootRaw = NonNullable<RawConfig["roots"]>[number];
+type RommSourceRaw = NonNullable<RawConfig["sources"]>[number];
 
 const PageSkeleton = () => (
 	<div className="space-y-4">
@@ -102,65 +103,125 @@ export const SourcesPage = (_: PageProps) => {
 			const added = (saved.roots ?? [])
 				.map((root) => root.dir)
 				.filter((dir) => !before.has(dir));
-			requestFolders(added);
+			// A download folder is written into, so the ask carries `write`.
+			const hadWrite = new Set(
+				(baseline.sources ?? []).map((s) => s.downloadFolder ?? ""),
+			);
+			const writes = (saved.sources ?? [])
+				.map((s) => s.downloadFolder ?? "")
+				.filter((dir) => dir !== "" && !hadWrite.has(dir))
+				.map((path) => ({ path, write: true }));
+			requestFolders([...added, ...writes]);
 		},
 		[requestFolders],
 	);
 	const draft = useConfigDraft(onSaved);
+	const saveButton = (
+		<AnimatedButton
+			disabled={!draft.dirty || draft.saving}
+			onClick={draft.save}
+			whileTap={{ scale: 0.97 }}
+		>
+			{draft.saving ? <Spinner className="size-4" /> : null}
+			Save
+		</AnimatedButton>
+	);
 	return (
 		<Gate result={config} skeleton={<PageSkeleton />} retry={retry}>
 			{() => (
-				<SettingsGroup
-					title="ROM folders"
-					description="Each folder is scanned for one platform's ROMs. Exclude globs skip files inside it."
-					footer={
-						<AnimatedButton
-							disabled={!draft.dirty || draft.saving}
-							onClick={draft.save}
-							whileTap={{ scale: 0.97 }}
-						>
-							{draft.saving ? <Spinner className="size-4" /> : null}
-							Save
-						</AnimatedButton>
-					}
-				>
-					<PathListEditor<RomRootRaw>
-						items={draft.draft.roots ?? []}
-						onChange={(roots) => draft.patch({ roots })}
-						path={{
-							get: (root) => root.dir,
-							set: (root, dir) => ({ ...root, dir }),
-							placeholder: "/path/to/roms",
-						}}
-						makeItem={(dir) => ({ dir, platform: "" })}
-						addLabel="Add ROM folder"
-						empty={
-							<EmptyState
-								icon={FolderOpen}
-								title="No ROM folders"
-								description="Add the folder your ROMs live in — one folder per platform."
-							/>
-						}
-						renderExtras={(root, _index, update) => (
-							<>
-								<PlatformSelect
-									value={root.platform}
-									onChange={(platform) => update({ ...root, platform })}
+				<div className="space-y-6">
+					<SettingsGroup
+						title="ROM folders"
+						description="Each folder is scanned for one platform's ROMs. Exclude globs skip files inside it."
+						footer={saveButton}
+					>
+						<PathListEditor<RomRootRaw>
+							items={draft.draft.roots ?? []}
+							onChange={(roots) => draft.patch({ roots })}
+							path={{
+								get: (root) => root.dir,
+								set: (root, dir) => ({ ...root, dir }),
+								placeholder: "/path/to/roms",
+							}}
+							makeItem={(dir) => ({ dir, platform: "" })}
+							addLabel="Add ROM folder"
+							empty={
+								<EmptyState
+									icon={FolderOpen}
+									title="No ROM folders"
+									description="Add the folder your ROMs live in — one folder per platform."
 								/>
-								<ExcludesInput
-									value={root.excludes ?? []}
-									onCommit={(globs) => {
-										// `excludes` is an optionalKey — omit it entirely when empty.
-										const { excludes: _drop, ...rest } = root;
-										update(
-											globs.length > 0 ? { ...rest, excludes: globs } : rest,
-										);
-									}}
+							}
+							renderExtras={(root, _index, update) => (
+								<>
+									<PlatformSelect
+										value={root.platform}
+										onChange={(platform) => update({ ...root, platform })}
+									/>
+									<ExcludesInput
+										value={root.excludes ?? []}
+										onCommit={(globs) => {
+											// `excludes` is an optionalKey — omit it entirely when empty.
+											const { excludes: _drop, ...rest } = root;
+											update(
+												globs.length > 0 ? { ...rest, excludes: globs } : rest,
+											);
+										}}
+									/>
+								</>
+							)}
+						/>
+					</SettingsGroup>
+					<SettingsGroup
+						title="RomM servers"
+						description="Every game on a RomM server whose system an emulator here plays is listed. A game's files download into its folder the first time it starts; ask the host to let ROM Manager write there."
+						footer={saveButton}
+					>
+						<PathListEditor<RommSourceRaw>
+							items={draft.draft.sources ?? []}
+							onChange={(sources) => draft.patch({ sources })}
+							path={{
+								get: (source) => source.url,
+								set: (source, url) => ({ ...source, url }),
+								placeholder: "https://romm.example.lan",
+							}}
+							makeItem={(url) => ({ kind: "romm", url, token: "" })}
+							addLabel="Add RomM server"
+							empty={
+								<EmptyState
+									icon={Server}
+									title="No RomM servers"
+									description="Add a server's address, a client API token with the roms.read and platforms.read scopes, and a folder for downloaded games."
 								/>
-							</>
-						)}
-					/>
-				</SettingsGroup>
+							}
+							renderExtras={(source, _index, update) => (
+								<>
+									<InputText
+										type="password"
+										value={source.token}
+										placeholder="client API token (rmm_…)"
+										className="w-56"
+										onChange={(event) =>
+											update({ ...source, token: event.target.value })
+										}
+									/>
+									<InputText
+										value={source.downloadFolder ?? ""}
+										placeholder="download folder"
+										className="w-56"
+										onChange={(event) => {
+											const dir = event.target.value;
+											const { downloadFolder: _drop, ...rest } = source;
+											update(
+												dir === "" ? rest : { ...rest, downloadFolder: dir },
+											);
+										}}
+									/>
+								</>
+							)}
+						/>
+					</SettingsGroup>
+				</div>
 			)}
 		</Gate>
 	);

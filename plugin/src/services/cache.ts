@@ -8,6 +8,7 @@ import {
 } from "@punktfunk/plugin-kit";
 import { DetectedEmulator, LastSync, Os } from "@rom-manager/contract";
 import { Context, Layer, Schema } from "effect";
+import { Rom } from "../domain/romm/client.js";
 
 export const CacheSchema = Schema.Struct({
 	detect: Schema.optionalKey(
@@ -18,6 +19,17 @@ export const CacheSchema = Schema.Struct({
 		}),
 	),
 	lastSync: Schema.optionalKey(LastSync),
+	/** The last list each RomM server gave, by server key: what a launch or an outage falls back to. */
+	romm: Schema.optionalKey(
+		Schema.Record(
+			Schema.String,
+			Schema.Struct({
+				at: Schema.Number,
+				base: Schema.String,
+				roms: Schema.Array(Rom),
+			}),
+		),
+	),
 });
 export type Cache = typeof CacheSchema.Type;
 

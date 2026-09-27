@@ -121,7 +121,8 @@ export const enumerateTitles = (
 	// 1) Prepare: external_id, parsed title, resolve platform, drop excluded.
 	const prepared: EnumeratedTitle[] = [];
 	for (const candidate of scan) {
-		const externalId = externalIdFor(candidate, ordinals);
+		const externalId =
+			candidate.remote?.externalId ?? externalIdFor(candidate, ordinals);
 		const parsed = parseTitle(candidate.stem);
 		const platform = platforms.get(candidate.platform);
 		if (!platform) {
@@ -198,6 +199,8 @@ export const computeDesired = (params: {
 	scan: RomCandidate[];
 	detected: DetectedEmulator[];
 	os: Os;
+	/** Titles a source dropped before the scan (a RomM system nothing here plays), for the report. */
+	skipped?: Skipped[];
 }): DesiredResult => {
 	const { config, scan, detected, os } = params;
 	const defs = resolveEmulators(config.emulators);
@@ -206,6 +209,7 @@ export const computeDesired = (params: {
 	);
 
 	const { survivors, skipped, excluded } = enumerateTitles(config, scan);
+	skipped.unshift(...(params.skipped ?? []));
 	const warnings: string[] = [];
 
 	const entries: ProviderEntry[] = [];
@@ -230,7 +234,8 @@ export const computeDesired = (params: {
 			defs,
 			os,
 		});
-		const title = p.override?.title ?? p.parsed.displayTitle;
+		const remote = p.candidate.remote;
+		const title = p.override?.title ?? remote?.title ?? p.parsed.displayTitle;
 		if (!resolution.ok) {
 			skipped.push({
 				external_id: p.externalId,
@@ -260,11 +265,20 @@ export const computeDesired = (params: {
 			// filter; region comes verbatim from the No-Intro tags ("USA, Europe").
 			platform: p.platform.shortName ?? p.platform.name,
 		};
-		if (p.parsed.regions.length > 0) {
+		if (remote?.region) {
+			entry.region = remote.region;
+		} else if (p.parsed.regions.length > 0) {
 			entry.region = p.parsed.regions.join(", ");
 		}
+		// A remote library knows what a file name cannot; the host's sources match on the ids.
+		if (remote?.description) entry.description = remote.description;
+		if (remote?.developer) entry.developer = remote.developer;
+		if (remote?.publisher) entry.publisher = remote.publisher;
+		if (remote?.releaseYear) entry.release_year = remote.releaseYear;
+		if (remote?.genres) entry.genres = [...remote.genres];
+		if (remote?.players) entry.players = remote.players;
 
-		const ids = matchIds(p);
+		const ids = { ...matchIds(p), ...remote?.ids };
 		if (Object.keys(ids).length > 0) entry.ids = ids;
 
 		// How the host recognizes the running game after our command hands off. This is not
@@ -284,8 +298,10 @@ export const computeDesired = (params: {
 		}
 		entry.detect = detect;
 
-		// A cover pasted in by hand stays this entry's own; sources fill everything else.
+		// A cover pasted in by hand stays this entry's own; a remote library's art comes next;
+		// sources fill everything else.
 		if (p.override?.art) entry.art = { portrait: p.override.art };
+		else if (remote?.art) entry.art = { ...remote.art };
 
 		entries.push(entry);
 		perPlatform[p.platform.id] = (perPlatform[p.platform.id] ?? 0) + 1;

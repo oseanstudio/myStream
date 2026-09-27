@@ -4,6 +4,7 @@
 // Art & Metadata sources, which match these entries by `ids`. Also owns the EngineStatus assembly the
 // API and the SSE feed share, and the side-effect-light preview the Library page uses.
 
+import * as fs from "node:fs";
 import * as nodePath from "node:path";
 import {
 	HostClient,
@@ -37,6 +38,7 @@ import { computeDesired } from "../domain/reconcile.js";
 import { type RomCandidate, realScanFs, scanRoot } from "../domain/scanner.js";
 import { RomCache } from "./cache.js";
 import { RomConfig } from "./config.js";
+import { scanRomm } from "./romm.js";
 
 export const PROVIDER_ID = "rom-manager";
 
@@ -122,17 +124,40 @@ function make(): Effect.Effect<
 			Effect.orElseSucceed(() => resolveConfig({})),
 		);
 
+		// A RomM download folder the runner cannot write into. Inside the sandbox an unbound
+		// folder is simply missing, which is the same ask.
+		const unwritable = (dirs: ReadonlyArray<string>): string[] =>
+			[...new Set(dirs)].filter((dir) => {
+				try {
+					fs.accessSync(dir, fs.constants.W_OK);
+					return false;
+				} catch {
+					return true;
+				}
+			});
+
 		// Ask only when the unusable set changes; the host owns granting it.
 		let askedFor: string | undefined;
 		const requestFolders = (config: Config) => {
-			const dirs = unreachable(wantedDirs(detectEnv, config)).sort();
-			const key = dirs.join("\0");
+			const writes = unwritable(
+				config.sources
+					.filter((s) => s.enabled)
+					.map((s) => s.downloadFolder?.trim() ?? "")
+					.filter((d) => d !== ""),
+			).sort();
+			const dirs = unreachable(wantedDirs(detectEnv, config))
+				.filter((d) => !writes.includes(d))
+				.sort();
+			const key = [...dirs, ...writes.map((w) => `${w}+w`)].join("\0");
 			if (key === askedFor) return Effect.void;
-			if (dirs.length === 0) {
+			if (dirs.length === 0 && writes.length === 0) {
 				askedFor = key;
 				return Effect.void;
 			}
-			return requestAccess(dirs, "ROM Manager").pipe(
+			return requestAccess(
+				[...dirs, ...writes.map((path) => ({ path, write: true }))],
+				"ROM Manager",
+			).pipe(
 				Effect.provideService(HostClient, host),
 				Effect.tap(() =>
 					Effect.sync(() => {
@@ -182,13 +207,15 @@ function make(): Effect.Effect<
 			yield* requestFolders(config);
 			const lines: string[] = [];
 			const scan = scanAll(config, lines);
-			yield* flush(lines);
+			const remote = yield* scanRomm(config, cache);
+			yield* flush([...lines, ...remote.lines]);
 			const detected = yield* detect(false);
 			const result = computeDesired({
 				config,
-				scan,
+				scan: [...scan, ...remote.candidates],
 				detected: [...detected],
 				os,
+				skipped: remote.skipped,
 			});
 			return { entries: result.entries, report: result.report };
 		});
