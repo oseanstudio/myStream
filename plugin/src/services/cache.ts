@@ -19,6 +19,23 @@ export const CacheSchema = Schema.Struct({
 		}),
 	),
 	lastSync: Schema.optionalKey(LastSync),
+	/**
+	 * Per title (`romm/<server>/<id>`), per save file name: the hash both sides last agreed on
+	 * and the server row it lives in — the anchor of the three-way sync.
+	 */
+	saveSync: Schema.optionalKey(
+		Schema.Record(
+			Schema.String,
+			Schema.Record(
+				Schema.String,
+				Schema.Struct({
+					hash: Schema.String,
+					remoteId: Schema.Number,
+					at: Schema.String,
+				}),
+			),
+		),
+	),
 	/** The last list each RomM server gave, by server key: what a launch or an outage falls back to. */
 	romm: Schema.optionalKey(
 		Schema.Record(

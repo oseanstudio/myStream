@@ -69,6 +69,22 @@ export type Rom = typeof Rom.Type;
 /** Keeps the fields above, drops the rest of RomM's answer. */
 export const trimRom = Schema.decodeUnknownSync(Rom);
 
+/** One save on the server, as `/api/saves` lists it. */
+export const RommSave = Schema.Struct({
+	id: Schema.Number,
+	rom_id: Schema.Number,
+	file_name: Schema.String,
+	file_size_bytes: maybe(Schema.Number),
+	emulator: maybe(Schema.String),
+	slot: maybe(Schema.String),
+	content_hash: maybe(Schema.String),
+	updated_at: maybe(Schema.String),
+	/** Relative to the server: `/api/raw/assets/…`. */
+	download_path: maybe(Schema.String),
+});
+export type RommSave = typeof RommSave.Type;
+const trimSave = Schema.decodeUnknownSync(RommSave);
+
 /** A failure worth one plain line in the plugin's log. */
 export class RommError extends Error {}
 
@@ -105,14 +121,18 @@ export const makeClient = (
 	const auth = { authorization: `Bearer ${token}` };
 
 	// Redirects are refused: following one would hand the token to wherever it points.
-	const get = async (
+	const send = async (
+		method: string,
 		p: string,
 		extra: Record<string, string> = {},
 		timeout = true,
+		body?: RequestInit["body"],
 	): Promise<Response> => {
 		const res = await fetchImpl(`${base}${p}`, {
+			method,
 			headers: { ...auth, ...extra },
 			redirect: "manual",
+			...(body !== undefined ? { body } : {}),
 			...(timeout ? { signal: AbortSignal.timeout(TIMEOUT_MS) } : {}),
 		});
 		if (res.status >= 300 && res.status < 400) {
@@ -122,6 +142,21 @@ export const makeClient = (
 		}
 		if (!res.ok) throw new RommError(why(res.status));
 		return res;
+	};
+	const get = (p: string, extra: Record<string, string> = {}, timeout = true) =>
+		send("GET", p, extra, timeout);
+
+	/** A save's bytes as multipart, the way RomM's upload routes take them. */
+	const upload = async (
+		method: "POST" | "PUT",
+		p: string,
+		fileName: string,
+		bytes: Uint8Array,
+	): Promise<RommSave> => {
+		const form = new FormData();
+		form.append("saveFile", new File([bytes], fileName));
+		const res = await send(method, p, {}, true, form);
+		return trimSave(await res.json());
 	};
 
 	const json = async <T>(p: string): Promise<T> => {
@@ -139,6 +174,43 @@ export const makeClient = (
 		/** One ROM with its files. */
 		romDetail: async (id: number): Promise<Rom> =>
 			trimRom(await json<unknown>(`/api/roms/${id}`)),
+
+		/** The saves the server holds for one ROM. */
+		saves: async (romId: number): Promise<RommSave[]> =>
+			(await json<unknown[]>(`/api/saves?rom_id=${romId}`)).map((s) =>
+				trimSave(s),
+			),
+
+		/** A save's bytes; saves are small, so they come whole. */
+		bytes: async (p: string): Promise<Uint8Array> =>
+			new Uint8Array(await (await get(p, {}, false)).arrayBuffer()),
+
+		uploadSave: (
+			romId: number,
+			emulator: string,
+			fileName: string,
+			bytes: Uint8Array,
+			hash: string,
+		) =>
+			upload(
+				"POST",
+				`/api/saves?${new URLSearchParams({ rom_id: String(romId), emulator, content_hash: hash })}`,
+				fileName,
+				bytes,
+			),
+
+		updateSave: (
+			id: number,
+			fileName: string,
+			bytes: Uint8Array,
+			hash: string,
+		) =>
+			upload(
+				"PUT",
+				`/api/saves/${id}?${new URLSearchParams({ content_hash: hash })}`,
+				fileName,
+				bytes,
+			),
 
 		/** Every ROM on these platforms, with its files. */
 		roms: async (platformIds: ReadonlyArray<number>): Promise<Rom[]> => {

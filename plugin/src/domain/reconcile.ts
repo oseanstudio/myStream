@@ -60,7 +60,7 @@ const baseName = (p: string): string =>
 	p.split(/[\\/]/).filter(Boolean).pop() ?? p;
 
 /** Layer the effective launch: platform default ← per-platform override ← per-game override. */
-const effectiveLaunch = (
+export const effectiveLaunch = (
 	platform: Platform,
 	config: Config,
 	override: GameOverride | undefined,

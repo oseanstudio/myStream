@@ -81,6 +81,8 @@ export const RommSource = Schema.Struct({
 	token: Schema.String,
 	downloadFolder: Schema.optionalKey(Schema.String),
 	enabled: withDefault(Schema.Boolean, true),
+	/** Keep a game's saves on the server: pulled before it starts, pushed when it exits. */
+	saves: withDefault(Schema.Boolean, true),
 });
 export type RommSource = typeof RommSource.Type;
 
