@@ -1,5 +1,11 @@
 # punktfunk-plugin-romm
 
+> **Retired 2026-09-27.** RomM is now a source inside
+> [ROM Manager](https://git.unom.io/unom/punktfunk-plugin-rom-manager) (0.8.0 and later):
+> **Sources → RomM servers**. It lists every system an emulator on the host plays, not only
+> RetroArch's, and keeps a downloaded game playable when the server is away. This plugin is no
+> longer in the plugin store; an installed copy keeps running until ROM Manager takes over.
+
 A [punktfunk](https://git.unom.io/unom/punktfunk) host plugin that adds the games on a
 [RomM](https://romm.app) server to the host's library, with RomM's covers and details, and plays
 them with [RetroArch](https://www.retroarch.com) on the host. A game downloads on its first launch
