@@ -33,6 +33,7 @@ const LISTINGS: Record<string, string[]> = {
 	],
 	"d:\\gog\\celeste": ["goggame-1234.info", "Celeste.exe"],
 	"d:\\epic\\alan wake 2": [".egstore", "AlanWake2.exe"],
+	"d:\\games\\fc 26": ["__Installer", "FC26.exe"],
 };
 const list = (dir: string) => LISTINGS[dir.toLowerCase()] ?? [];
 const GONE = new Set([STORE_BOX[6]!]);
@@ -55,6 +56,13 @@ describe("launcherOwned", () => {
 		// The marker sits in the install root, several folders above the exe.
 		expect(
 			launcherOwned("D:\\Epic\\Alan Wake 2\\bin\\x64\\AlanWake2.exe", list),
+		).toBe(true);
+		expect(launcherOwned("D:\\Games\\FC 26\\FC26.exe", list)).toBe(true);
+		expect(
+			launcherOwned(
+				"C:\\Program Files\\Rockstar Games\\Red Dead Redemption 2\\RDR2.exe",
+				list,
+			),
 		).toBe(true);
 	});
 
