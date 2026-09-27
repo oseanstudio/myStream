@@ -128,16 +128,33 @@ export const scanRomm = (
 		return out;
 	});
 
-/** Our external id inside the host's game id (`rom-manager:romm/<server>/<id>`), if it is ours. */
+/**
+ * Our external id behind the host's game id, if the title is a RomM one: the id the last
+ * reconcile mapped (`custom:<id>`), or the id itself under a store claim
+ * (`rom-manager:romm/<server>/<id>`).
+ */
 export const externalIdOfApp = (
 	app: string | null | undefined,
+	hostIds?: Readonly<Record<string, string>>,
 ): string | undefined => {
 	if (!app) return undefined;
-	const bare = app.startsWith("rom-manager:")
-		? app.slice("rom-manager:".length)
-		: app;
+	const bare =
+		hostIds?.[app] ??
+		(app.startsWith("rom-manager:") ? app.slice("rom-manager:".length) : app);
 	return romIdOf(bare) ? bare : undefined;
 };
+
+/** The host's ids (`custom:<id>`) for the RomM titles among what a reconcile echoed. */
+export const hostIdsOf = (
+	rows: ReadonlyArray<{ id: string; external_id?: string }>,
+): Record<string, string> =>
+	Object.fromEntries(
+		rows.flatMap((r) =>
+			r.external_id && romIdOf(r.external_id)
+				? [[`custom:${r.id}`, r.external_id]]
+				: [],
+		),
+	);
 
 /** One download per title at a time; a launch while it runs waits for the same one. */
 const inFlight = new Map<string, Promise<void>>();
@@ -185,7 +202,7 @@ export const rommHold = (
 	deps: HoldDeps,
 ): Effect.Effect<void, Error> =>
 	Effect.gen(function* () {
-		const externalId = externalIdOfApp(app);
+		const externalId = externalIdOfApp(app, (yield* deps.cache.get).hostIds);
 		const ref = externalId ? romIdOf(externalId) : undefined;
 		if (!externalId || !ref) return;
 		const config = yield* deps.config.pipe(

@@ -4,6 +4,7 @@
 // Art & Metadata sources, which match these entries by `ids`. Also owns the EngineStatus assembly the
 // API and the SSE feed share, and the side-effect-light preview the Library page uses.
 
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as nodePath from "node:path";
 import {
@@ -40,7 +41,7 @@ import { computeDesired } from "../domain/reconcile.js";
 import { type RomCandidate, realScanFs, scanRoot } from "../domain/scanner.js";
 import { RomCache } from "./cache.js";
 import { RomConfig } from "./config.js";
-import { scanRomm } from "./romm.js";
+import { hostIdsOf, scanRomm } from "./romm.js";
 
 export const PROVIDER_ID = "rom-manager";
 
@@ -314,7 +315,21 @@ function make(): Effect.Effect<
 			HostClient
 		>({
 			compute: () => compute,
-			apply: (entries) => provider.reconcile(PROVIDER_ID, entries),
+			// The echo is the only place the host's id meets ours; a launch needs it later.
+			apply: (entries) =>
+				provider.reconcile(PROVIDER_ID, entries).pipe(
+					Effect.tap((rows) =>
+						cache
+							.update((c) => ({ ...c, hostIds: hostIdsOf(rows) }))
+							.pipe(Effect.ignore),
+					),
+					Effect.asVoid,
+				),
+			// Salted, so a cache written before `hostIds` reconciles once and learns them.
+			fingerprint: (entries) =>
+				createHash("sha256")
+					.update(`ids1:${JSON.stringify(entries)}`)
+					.digest("hex"),
 			lastSync: {
 				get: cache.get.pipe(Effect.map((c) => c.lastSync)),
 				set: (last: LastSync) =>
