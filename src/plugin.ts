@@ -134,7 +134,10 @@ export const validExe = (exe: string): boolean =>
 /** Runtimes Game Bar flags when a game runs inside one; started bare, they show nothing. */
 const RUNTIMES = new Set(["java.exe", "javaw.exe"]);
 
-/** Folders only a launcher's library uses: Steam, Microsoft Store, Epic, GOG, Ubisoft, Amazon, itch. */
+/**
+ * Folders only a launcher's library uses: Steam, Microsoft Store, Epic, GOG, Ubisoft, Amazon, itch,
+ * EA and Rockstar.
+ */
 const LAUNCHER_DIRS = new Set([
 	"steamapps",
 	"windowsapps",
@@ -146,11 +149,13 @@ const LAUNCHER_DIRS = new Set([
 	"ubisoft",
 	"amazon games",
 	"itch",
+	"ea games",
+	"rockstar games",
 ]);
 
-/** What a launcher leaves in an install root: Epic, Battle.net, itch, Amazon Games, GOG. */
+/** What a launcher leaves in an install root: Epic, Battle.net, itch, Amazon Games, GOG, EA. */
 const LAUNCHER_MARKER =
-	/^(?:\.egstore|\.build\.info|\.itch|fuel\.json|goggame-\d+\.info)$/i;
+	/^(?:\.egstore|\.build\.info|\.itch|fuel\.json|goggame-\d+\.info|__installer)$/i;
 
 /**
  * Is `exe` in a launcher's install? That title reaches the library through the launcher's own
