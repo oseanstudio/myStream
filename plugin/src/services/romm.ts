@@ -269,7 +269,14 @@ export const rommHold = (
 					deps.saves && source?.saves && "saves" in client
 						? pullAndArm(
 								{ externalId, rom, layoutDir, client: client as RommClient },
-								{ config: deps.config, cache: deps.cache, ...deps.saves },
+								{
+									config: deps.config,
+									cache: deps.cache,
+									...deps.saves,
+									...(deps.requestWrite
+										? { requestWrite: deps.requestWrite }
+										: {}),
+								},
 							)
 						: Effect.void,
 				),

@@ -43,6 +43,8 @@ export interface SaveSyncDeps {
 	readonly detect: Effect.Effect<ReadonlyArray<DetectedEmulator>>;
 	readonly env: SaveEnv;
 	readonly walk?: Walk;
+	/** Ask the host for write access to a save folder the sandbox only reads. */
+	readonly requestWrite?: (path: string) => Effect.Effect<void>;
 }
 
 /** What a launch armed: the spec and the snapshot to diff against at exit. */
@@ -230,9 +232,11 @@ export const pullAndArm = (
 			try {
 				writeUnit(dest, relOf(row.file_name).kind, bytes);
 			} catch (e) {
+				const dir = dest.replace(/[\\/][^\\/]*$/, "");
 				yield* Effect.logWarning(
-					`saves: couldn't place ${row.file_name} — ${String(e)}`,
+					`saves: couldn't place ${row.file_name} in ${dir} — asked the host; allow it under Library → Sources (${String(e)})`,
 				);
+				if (deps.requestWrite) yield* deps.requestWrite(dir);
 				continue;
 			}
 			yield* setAnchor(deps.cache, p.externalId, row.file_name, {
