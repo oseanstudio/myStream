@@ -1,9 +1,12 @@
 // The plugin entry — the default export the runner discovers. Everything is Effect
 // inside definePluginKit's async-main boundary (see @punktfunk/plugin-kit): migrate,
 // start the sync engine, serve the console UI, park until interruption.
+
+import * as os from "node:os";
 import { definePluginKit, HostClient, serveUi } from "@punktfunk/plugin-kit";
 import { Effect } from "effect";
 import pkg from "../package.json" with { type: "json" };
+import { currentOs } from "./domain/quote.js";
 import { romLayer } from "./layer.js";
 import { migrateLegacyState } from "./migrate.js";
 import { makeApi } from "./services/api.js";
@@ -11,6 +14,7 @@ import { RomCache } from "./services/cache.js";
 import { RomConfig } from "./services/config.js";
 import { RomSync } from "./services/engine.js";
 import { rommHold } from "./services/romm.js";
+import { pushAfterExit } from "./services/saves.js";
 
 export const PLUGIN_NAME = "rom-manager";
 export const UI_TITLE = "ROM Manager";
@@ -30,6 +34,24 @@ const plugin = definePluginKit({
 		// Headless sync first — the library reconciles even if the UI can't come up.
 		yield* sync.engine.start;
 
+		// Save sync around a RomM title's session: pulled in the launch hold, pushed at exit.
+		const saves = {
+			detect: sync.detect(false),
+			env: {
+				os: currentOs(),
+				home: os.homedir(),
+				...(process.env.APPDATA ? { appData: process.env.APPDATA } : {}),
+			},
+		};
+		const off = host.facade.events.on("game.exited", (ev) => {
+			if (!ev.game.app?.startsWith("rom-manager:romm/")) return;
+			const externalId = ev.game.app.slice("rom-manager:".length);
+			void Effect.runPromise(pushAfterExit(externalId, { cache })).catch((e) =>
+				console.warn(`saves: ${String(e)}`),
+			);
+		});
+		yield* Effect.addFinalizer(() => Effect.sync(off));
+
 		yield* serveUi({
 			title: UI_TITLE,
 			icon: UI_ICON,
@@ -38,7 +60,7 @@ const plugin = definePluginKit({
 			// A RomM title's files download while the host holds its first launch.
 			holds: {
 				"game.launching": (game) =>
-					rommHold(game.app, { config: config.load, cache }),
+					rommHold(game.app, { config: config.load, cache, saves }),
 			},
 			holdTimeoutMs: 120_000,
 		}).pipe(

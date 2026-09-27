@@ -82,6 +82,15 @@ Manager to write to that folder when the host asks. In the config file:
 ]
 ```
 
+**Saves** follow the game (`"saves": true` per server, the default). Before a launch, a save the
+server has newer replaces the local one (the local copy is kept beside it as `.bak`); when the
+game exits, what the session changed goes up. Both directions are a three-way call against the
+copy the last sync agreed on: a save changed here *and* on the server stays as it is here and is
+named in the host log, never overwritten. Synced today: RetroArch, PCSX2, DuckStation, PPSSPP,
+Dolphin, mGBA, melonDS, RPCS3, Cemu, Vita3K; a shared memory card (PCSX2 `Mcd00N.ps2`,
+DuckStation `shared_card_N.mcd`, Dolphin `Card A.raw`) holds every game's data and stays on the
+host. Save states are not synced.
+
 Titles are keyed `romm/<server>/<id>`, so a per-game override applies to them like to any
 other. A system no emulator here plays, or a game RomM has lost from its disk, shows up in the
 sync report rather than in the library.

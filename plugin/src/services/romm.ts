@@ -30,6 +30,7 @@ import {
 import { platformIdForSlug } from "../domain/romm/platforms.js";
 import type { RomCandidate } from "../domain/scanner.js";
 import type { Cache } from "./cache.js";
+import { pullAndArm, type SaveSyncDeps } from "./saves.js";
 
 /** The slice of the cache store the RomM side touches. */
 export interface CacheLike {
@@ -167,6 +168,8 @@ export interface HoldDeps {
 		base: string,
 		token: string,
 	) => Pick<RommClient, "download" | "romDetail">;
+	/** Save sync around the session; absent in tests that only download. */
+	readonly saves?: Pick<SaveSyncDeps, "detect" | "env" | "walk">;
 }
 
 /**
@@ -202,12 +205,23 @@ export const rommHold = (
 		const cached = (yield* deps.cache.get).romm?.[r.key]?.roms.find(
 			(rom) => rom.id === ref.romId,
 		);
+		const client = (deps.client ?? makeClient)(r.base, r.token, deps.fetchImpl);
+		// Saves first, so a restored save is there when the game starts; never blocks the launch.
+		const syncSaves = (rom: Rom, layoutDir: string) =>
+			deps.saves && source?.saves && "saves" in client
+				? pullAndArm(
+						{ externalId, rom, layoutDir, client: client as RommClient },
+						{ config: deps.config, cache: deps.cache, ...deps.saves },
+					)
+				: Effect.void;
 		// Complete on disk: no server needed, so a title plays through an outage.
 		if (cached) {
 			const l = layoutOf(cached, r.root);
-			if (l && isComplete(l)) return;
+			if (l && isComplete(l)) {
+				yield* syncSaves(cached, l.dir);
+				return;
+			}
 		}
-		const client = (deps.client ?? makeClient)(r.base, r.token, deps.fetchImpl);
 		const rom = cached?.files?.length
 			? cached
 			: yield* Effect.tryPromise({
@@ -221,7 +235,10 @@ export const rommHold = (
 				new Error(`${title(rom)}: its file names aren't safe to write`),
 			);
 		}
-		if (isComplete(layout)) return;
+		if (isComplete(layout)) {
+			yield* syncSaves(rom, layout.dir);
+			return;
+		}
 		try {
 			fs.mkdirSync(layout.dir, { recursive: true });
 		} catch (e) {
@@ -248,4 +265,5 @@ export const rommHold = (
 			try: () => job,
 			catch: (e) => new Error(`${title(rom)} didn't download — ${String(e)}`),
 		});
+		yield* syncSaves(rom, layout.dir);
 	});
