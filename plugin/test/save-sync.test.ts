@@ -6,7 +6,7 @@ import { resolveConfig } from "@rom-manager/contract";
 import { Effect } from "effect";
 import type { DetectedEmulator } from "../src/domain/emulators.js";
 import { type Rom, type RommSave, trimRom } from "../src/domain/romm/client.js";
-import { contentHash } from "../src/domain/romm/saves.js";
+import { contentHash, tarFolder } from "../src/domain/romm/saves.js";
 import type { Cache } from "../src/services/cache.js";
 import {
 	_armedForTests,
@@ -211,6 +211,54 @@ describe("before a launch", () => {
 		expect(fs.readFileSync(path.join(memcards, "SLUS-20946.ps2"), "utf8")).toBe(
 			"server",
 		);
+	});
+
+	test("a Wii save of a channel game lands in its own title class", async () => {
+		const src = path.join(root, "mkw");
+		fs.mkdirSync(path.join(src, "data"), { recursive: true });
+		fs.writeFileSync(path.join(src, "data", "rksys.dat"), "ghosts");
+		const tar = tarFolder(src);
+		const wii = trimRom({
+			...rom,
+			id: 9,
+			platform_slug: "wii",
+			platform_fs_slug: "wii",
+		});
+		const saved = row({
+			id: 5,
+			rom_id: 9,
+			file_name: "00010004__524d4350.tar",
+			emulator: "dolphin",
+			content_hash: contentHash(tar),
+		});
+		const dolphin: DetectedEmulator = {
+			...pcsx2,
+			id: "dolphin",
+			via: "flatpak",
+			exePath: undefined,
+		};
+		await Effect.runPromise(
+			pullAndArm(
+				{
+					externalId: "romm/romm.lan/9",
+					rom: wii,
+					layoutDir: "/dl",
+					client: { ...server([saved], {}).client, bytes: async () => tar },
+				},
+				{ ...deps(memCache()), detect: Effect.succeed([dolphin]) },
+			),
+		);
+		const title = path.join(
+			home,
+			".var/app/org.DolphinEmu.dolphin-emu/data/dolphin-emu/Wii/title",
+		);
+		expect(
+			fs.readFileSync(
+				path.join(title, "00010004", "524d4350", "data", "rksys.dat"),
+				"utf8",
+			),
+		).toBe("ghosts");
+		expect(fs.existsSync(path.join(title, "00010000"))).toBe(false);
 	});
 
 	test("an emulator without save sync arms nothing", async () => {
