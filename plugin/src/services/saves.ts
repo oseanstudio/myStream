@@ -18,6 +18,7 @@ import {
 	contentHash,
 	decidePull,
 	decidePush,
+	homesOf,
 	realWalk,
 	relOf,
 	type SaveEnv,
@@ -109,35 +110,24 @@ const readUnit = (
 ):
 	| { bytes: Uint8Array; hash: string; dest: string; kind: "file" | "folder" }
 	| undefined => {
-	const { rel, kind } = relOf(fileName);
-	for (const root of spec.roots) {
+	for (const { root, rel, kind } of homesOf(spec, fileName)) {
 		const dest = path.join(root.dir, ...rel.split("/"));
-		if (kind === "folder" && root.shape === "folders" && fs.existsSync(dest)) {
-			const bytes = tarFolder(dest, walk);
-			return { bytes, hash: contentHash(bytes), dest, kind };
-		}
-		if (kind === "file" && root.shape === "files" && fs.existsSync(dest)) {
-			const bytes = fs.readFileSync(dest);
-			return {
-				bytes: new Uint8Array(bytes),
-				hash: contentHash(bytes),
-				dest,
-				kind,
-			};
-		}
+		if (!fs.existsSync(dest)) continue;
+		const bytes =
+			kind === "folder"
+				? tarFolder(dest, walk)
+				: new Uint8Array(fs.readFileSync(dest));
+		return { bytes, hash: contentHash(bytes), dest, kind };
 	}
 	return undefined;
 };
 
 /** Where a unit the server holds and we have never seen would go. */
 const placeFor = (spec: SaveSpec, fileName: string): string | undefined => {
-	const { rel, kind } = relOf(fileName);
-	const roots = spec.roots.filter(
-		(r) => r.shape === (kind === "folder" ? "folders" : "files"),
-	);
+	const homes = homesOf(spec, fileName);
 	// A root that exists is the emulator's real one; otherwise its default per-user place.
-	const root = roots.find((r) => fs.existsSync(r.dir)) ?? roots.at(-1);
-	return root ? path.join(root.dir, ...rel.split("/")) : undefined;
+	const home = homes.find((h) => fs.existsSync(h.root.dir)) ?? homes.at(-1);
+	return home ? path.join(home.root.dir, ...home.rel.split("/")) : undefined;
 };
 
 const backup = (dest: string): void => {

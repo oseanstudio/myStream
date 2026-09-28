@@ -12,6 +12,8 @@ import type { Os } from "../quote.js";
 export interface SaveRoot {
 	readonly dir: string;
 	readonly shape: "files" | "folders";
+	/** Leads this root's save names, so a second root of one shape can tell its saves apart. */
+	readonly under?: string;
 }
 
 export interface SaveSpec {
@@ -146,8 +148,18 @@ export const saveSpec = (
 				["User", "Wii", "title", "00010000"],
 				[P.join(docs, "Dolphin Emulator", "Wii", "title", "00010000")],
 			).map(folders);
+			// A disc game that installs a channel (Mario Kart Wii, Wii Fit) saves in this class.
+			const channel = pick(
+				P.join(
+					h,
+					".var/app/org.DolphinEmu.dolphin-emu/data/dolphin-emu/Wii/title/00010004",
+				),
+				P.join(h, ".local/share/dolphin-emu/Wii/title/00010004"),
+				["User", "Wii", "title", "00010004"],
+				[P.join(docs, "Dolphin Emulator", "Wii", "title", "00010004")],
+			).map((dir): SaveRoot => ({ ...folders(dir), under: "00010004" }));
 			return {
-				roots: [...gc, ...wii],
+				roots: [...gc, ...wii, ...channel],
 				shared: [
 					/^[^/]+\/Card [AB]\.raw$/i,
 					/^[^/]+\/MemoryCard[AB]\.[^/]*\.raw$/i,
@@ -288,6 +300,27 @@ export const relOf = (
 		: { rel: fileName.replaceAll("__", "/"), kind: "file" };
 
 /**
+ * The roots a server file may live under, with its path inside each. A name that starts with
+ * a root's `under` belongs to those roots alone; any other belongs to the roots without one.
+ */
+export const homesOf = (
+	spec: SaveSpec,
+	fileName: string,
+): { root: SaveRoot; rel: string; kind: "file" | "folder" }[] => {
+	const { rel, kind } = relOf(fileName);
+	const shaped = spec.roots.filter(
+		(r) => r.shape === (kind === "folder" ? "folders" : "files"),
+	);
+	const led = shaped.filter((r) => r.under && rel.startsWith(`${r.under}/`));
+	const roots = led.length > 0 ? led : shaped.filter((r) => !r.under);
+	return roots.map((root) => ({
+		root,
+		rel: root.under ? rel.slice(root.under.length + 1) : rel,
+		kind,
+	}));
+};
+
+/**
  * The units that differ between two snapshots (new or changed; a deletion is not synced), shared
  * files left out. A folder root reports each changed top-level folder once.
  */
@@ -317,7 +350,10 @@ export const changedUnits = (
 				root,
 				rel: top,
 				kind: "folder",
-				fileName: fileNameOf(top, "folder"),
+				fileName: fileNameOf(
+					root.under ? `${root.under}/${top}` : top,
+					"folder",
+				),
 			});
 		} else {
 			units.set(`${root.dir}:${rel}`, {

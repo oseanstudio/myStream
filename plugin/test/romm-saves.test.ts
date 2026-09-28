@@ -9,6 +9,7 @@ import {
 	decidePull,
 	decidePush,
 	fileNameOf,
+	homesOf,
 	realWalk,
 	relOf,
 	type SaveSpec,
@@ -150,6 +151,45 @@ describe("what a session changed", () => {
 		expect(
 			changedUnits(spec, snapshot(spec, w), snapshot(spec, w)).units,
 		).toEqual([]);
+	});
+});
+
+describe("a second root of one shape", () => {
+	const at = "/home/u/.var/app/org.DolphinEmu.dolphin-emu/data/dolphin-emu";
+	const spec = saveSpec(
+		"dolphin",
+		det({ id: "dolphin", via: "flatpak" }),
+		{ os: "linux", home: "/home/u" },
+		"/dl",
+	) as SaveSpec;
+
+	test("Dolphin watches both Wii title classes, the channel one under a lead", () => {
+		expect(spec.roots.map((r) => [r.dir.slice(at.length), r.under])).toEqual([
+			["/GC", undefined],
+			["/Wii/title/00010000", undefined],
+			["/Wii/title/00010004", "00010004"],
+		]);
+	});
+
+	test("a name with the lead belongs to that root, any other to the rest", () => {
+		const homes = (name: string) =>
+			homesOf(spec, name).map((h) => `${h.root.dir.slice(at.length)}/${h.rel}`);
+		expect(homes("00010004__524d4350.tar")).toEqual([
+			"/Wii/title/00010004/524d4350",
+		]);
+		expect(homes("52535050.tar")).toEqual(["/Wii/title/00010000/52535050"]);
+		expect(homes("EUR__Card A__x.gci")).toEqual(["/GC/EUR/Card A/x.gci"]);
+	});
+
+	test("a save changed there goes up under the lead", () => {
+		const stamp = { size: 1, mtimeMs: 1 };
+		const after = new Map([
+			["1:52535050/data/save.bin", stamp],
+			["2:524d4350/data/rksys.dat", stamp],
+		]);
+		expect(
+			changedUnits(spec, new Map(), after).units.map((u) => u.fileName),
+		).toEqual(["52535050.tar", "00010004__524d4350.tar"]);
 	});
 });
 
