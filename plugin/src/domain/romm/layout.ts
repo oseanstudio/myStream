@@ -3,6 +3,7 @@
 // with no playlist gets one written, so RetroArch can swap discs.
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { type DirEnt, resolveMarker, type ScanFs } from "../scanner.js";
 import type { Rom } from "./client.js";
 
 export interface LocalFile {
@@ -19,6 +20,8 @@ export interface Layout {
 	readonly files: ReadonlyArray<LocalFile>;
 	/** What the emulator opens, relative to `dir`. */
 	readonly target: string;
+	/** The target is the file a platform folder marker names. */
+	readonly byMarker?: boolean;
 	/** Disc images a playlist written at `target` lists, when RomM has none. */
 	readonly playlist?: ReadonlyArray<string>;
 }
@@ -27,12 +30,44 @@ export interface Layout {
 const TARGET_EXTS = [".m3u", ".cue", ".gdi", ".ccd", ".chd", ".pbp", ".iso"];
 /** One of these per disc: more than one without a playlist means a multi-disc game. */
 const DISC_EXTS = new Set([".cue", ".gdi", ".chd", ".iso"]);
-/** A folder-shaped game's launch file, when the files carry one. */
-const MARKERS = [
-	"PS3_GAME/USRDIR/EBOOT.BIN",
-	"USRDIR/EBOOT.BIN",
-	"default.xex",
-];
+
+/**
+ * The listed files as a directory tree, so a platform's folder markers match them exactly as the
+ * scanner matches a game folder on disk (`code/*.rpx`, `PS3_GAME/USRDIR/EBOOT.BIN`).
+ */
+const treeOf = (rels: ReadonlyArray<string>): ScanFs => ({
+	readDir: (dir) => {
+		const at = dir.replace(/\\/g, "/").replace(/^\.?\/?/, "");
+		const prefix = at === "" ? "" : `${at}/`;
+		const seen = new Map<string, DirEnt>();
+		for (const rel of rels) {
+			if (!rel.startsWith(prefix)) continue;
+			const [name, ...below] = rel.slice(prefix.length).split("/");
+			if (name) {
+				seen.set(name, {
+					name,
+					isDir: below.length > 0,
+					isFile: below.length === 0,
+				});
+			}
+		}
+		return [...seen.values()];
+	},
+	readText: () => "",
+});
+
+/** The first file a folder marker names, `/`-separated, or `undefined`. */
+const markerFile = (
+	rels: ReadonlyArray<string>,
+	markers: ReadonlyArray<string>,
+): string | undefined => {
+	const tree = treeOf(rels);
+	for (const m of markers) {
+		const hit = resolveMarker(tree, "", m);
+		if (hit !== undefined) return hit.replace(/\\/g, "/");
+	}
+	return undefined;
+};
 
 /** A relative path that stays inside its folder, or `undefined`. */
 export const safeRel = (rel: string): string | undefined => {
@@ -46,8 +81,15 @@ export const safeRel = (rel: string): string | undefined => {
 const folderName = (s: string): string =>
 	s.replace(/[^A-Za-z0-9._-]+/g, "_") || "roms";
 
-/** The game's files, or `undefined` when none would be safe to write. */
-export const layoutOf = (rom: Rom, root: string): Layout | undefined => {
+/**
+ * The game's files, or `undefined` when none would be safe to write. `markers` are the platform's
+ * folder markers: on a folder-shaped system the file one names is what the emulator opens.
+ */
+export const layoutOf = (
+	rom: Rom,
+	root: string,
+	markers: ReadonlyArray<string> = [],
+): Layout | undefined => {
 	const dir = path.join(root, folderName(rom.platform_fs_slug), String(rom.id));
 	const base = rom.full_path ?? "";
 	const listed = (rom.files ?? [])
@@ -74,10 +116,8 @@ export const layoutOf = (rom: Rom, root: string): Layout | undefined => {
 	if (files.some((f) => f.rel === "")) return undefined;
 	const ext = (f: string) => path.extname(f).toLowerCase();
 	const sorted = [...files].map((f) => f.rel).sort();
-	const marker = sorted.find((f) =>
-		MARKERS.some((m) => f.toLowerCase().endsWith(m.toLowerCase())),
-	);
-	if (marker) return { dir, files, target: marker };
+	const marker = markerFile(sorted, markers);
+	if (marker) return { dir, files, target: marker, byMarker: true };
 	const discs = sorted.filter((f) => DISC_EXTS.has(ext(f)));
 	if (discs.length > 1 && !sorted.some((f) => ext(f) === ".m3u")) {
 		const name = `${folderName(rom.fs_name_no_ext ?? String(rom.id))}.m3u`;

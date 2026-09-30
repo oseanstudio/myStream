@@ -387,6 +387,7 @@
 			"melonds": {
 				"exe": "{exe}",
 				"args": [
+					"-f",
 					"{rom}",
 					"{extra}"
 				],
@@ -399,6 +400,7 @@
 			"melonds-bin-melonDS": {
 				"exe": "melonDS",
 				"args": [
+					"-f",
 					"{rom}",
 					"{extra}"
 				],
@@ -410,6 +412,7 @@
 			"melonds-bin-melonds": {
 				"exe": "melonds",
 				"args": [
+					"-f",
 					"{rom}",
 					"{extra}"
 				],
@@ -423,6 +426,7 @@
 				"args": [
 					"run",
 					"net.kuribo64.melonDS",
+					"-f",
 					"{rom}",
 					"{extra}"
 				],
@@ -592,6 +596,114 @@
 					"extra": "args"
 				}
 			},
+			"eden": {
+				"exe": "{exe}",
+				"args": [
+					"-f",
+					"-g",
+					"{rom}",
+					"{extra}"
+				],
+				"params": {
+					"exe": "path",
+					"rom": "path",
+					"extra": "args"
+				}
+			},
+			"eden-bin-eden": {
+				"exe": "eden",
+				"args": [
+					"-f",
+					"-g",
+					"{rom}",
+					"{extra}"
+				],
+				"params": {
+					"rom": "path",
+					"extra": "args"
+				}
+			},
+			"eden-flatpak": {
+				"exe": "flatpak",
+				"args": [
+					"run",
+					"dev.eden_emu.eden",
+					"-f",
+					"-g",
+					"{rom}",
+					"{extra}"
+				],
+				"params": {
+					"rom": "path",
+					"extra": "args"
+				}
+			},
+			"supermodel": {
+				"exe": "{exe}",
+				"args": [
+					"{rom}",
+					"-fullscreen",
+					"{extra}"
+				],
+				"params": {
+					"exe": "path",
+					"rom": "path",
+					"extra": "args"
+				}
+			},
+			"supermodel-bin-supermodel": {
+				"exe": "supermodel",
+				"args": [
+					"{rom}",
+					"-fullscreen",
+					"{extra}"
+				],
+				"params": {
+					"rom": "path",
+					"extra": "args"
+				}
+			},
+			"supermodel-flatpak": {
+				"exe": "flatpak",
+				"args": [
+					"run",
+					"com.supermodel3.Supermodel",
+					"{rom}",
+					"-fullscreen",
+					"{extra}"
+				],
+				"params": {
+					"rom": "path",
+					"extra": "args"
+				}
+			},
+			"shadps4": {
+				"exe": "{exe}",
+				"args": [
+					"--fullscreen=true",
+					"-g",
+					"{rom}",
+					"{extra}"
+				],
+				"params": {
+					"exe": "path",
+					"rom": "path",
+					"extra": "args"
+				}
+			},
+			"shadps4-bin-shadps4": {
+				"exe": "shadps4",
+				"args": [
+					"--fullscreen=true",
+					"-g",
+					"{rom}",
+					"{extra}"
+				],
+				"params": {
+					"rom": "path",
+					"extra": "args"
+				}
+			},
 			"rpcs3": {
 				"exe": "{exe}",
 				"args": [
@@ -737,7 +849,7 @@
 					"extra": "args"
 				}
 			},
-			"xenia": {
+			"xenia-canary": {
 				"exe": "{exe}",
 				"args": [
 					"--fullscreen",

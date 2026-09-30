@@ -189,6 +189,29 @@ describe("RomM titles in the library", () => {
 					fs_name: "Game",
 					full_path: "ps3/Game",
 				}),
+				rom({ id: 4, fs_size_bytes: 0 }),
+				rom({
+					id: 6,
+					platform_slug: "ps4",
+					platform_fs_slug: "ps4",
+					fs_name: "Game.pkg",
+					fs_name_no_ext: "Game",
+					full_path: "ps4/Game.pkg",
+				}),
+				rom({
+					id: 5,
+					platform_slug: "wiiu",
+					platform_fs_slug: "wiiu",
+					fs_name: "Sports (DLC)",
+					full_path: "wiiu/Sports (DLC)",
+					files: ["code/app.xml", "meta/meta.xml"].map((rel, i) => ({
+						id: 50 + i,
+						file_name: rel.split("/")[1] ?? rel,
+						file_size_bytes: 3,
+						full_path: `wiiu/Sports (DLC)/${rel}`,
+						category: null,
+					})),
+				}),
 			],
 			[RA],
 		);
@@ -196,6 +219,9 @@ describe("RomM titles in the library", () => {
 		expect(report.skipped.map((s) => [s.external_id, s.reason])).toEqual([
 			["romm/romm.lan/1", 'RomM platform "pokemon-mini" has no emulator here'],
 			["romm/romm.lan/2", "RomM lists it but no longer has its files"],
+			["romm/romm.lan/4", "RomM has only an empty file or folder for it"],
+			["romm/romm.lan/6", ".pkg is not a file this platform's emulator opens"],
+			["romm/romm.lan/5", "no game file in this folder — a DLC or an update"],
 			["romm/romm.lan/3", 'emulator "rpcs3" not detected'],
 		]);
 	});

@@ -167,7 +167,7 @@ const MARKER_WILDCARD_DEPTH = 6;
  * thousands of files, and every candidate directory would pay for a full enumeration just to learn
  * whether `PS3_GAME/USRDIR/EBOOT.BIN` exists. This reads only the directories the marker names.
  */
-const resolveMarker = (
+export const resolveMarker = (
 	fsx: ScanFs,
 	dir: string,
 	marker: string,

@@ -92,7 +92,15 @@ export const rommCandidates = (params: {
 			});
 			continue;
 		}
-		const layout = layoutOf(rom, root);
+		if (rom.fs_size_bytes === 0) {
+			skipped.push({
+				external_id: externalId,
+				title: name,
+				reason: "RomM has only an empty file or folder for it",
+			});
+			continue;
+		}
+		const layout = layoutOf(rom, root, platform.folder?.markers);
 		if (!layout) {
 			skipped.push({
 				external_id: externalId,
@@ -103,6 +111,25 @@ export const rommCandidates = (params: {
 		}
 		const target = path.join(layout.dir, layout.target);
 		const ext = path.extname(layout.target).toLowerCase();
+		// On a folder-shaped system, what the marker does not find and no extension accepts
+		// is nothing an emulator boots: a folder of DLC or an update, or a lone installer
+		// (`.pkg`). A folder listed without its files keeps its chance until the launch.
+		if (
+			platform.folder &&
+			!layout.byMarker &&
+			!platform.extensions.includes(ext) &&
+			((rom.files?.length ?? 0) > 0 || ext !== "")
+		) {
+			skipped.push({
+				external_id: externalId,
+				title: name,
+				reason:
+					(rom.files?.length ?? 0) > 0
+						? "no game file in this folder — a DLC or an update"
+						: `${ext} is not a file this platform's emulator opens`,
+			});
+			continue;
+		}
 		const meta = rom.metadatum ?? undefined;
 		const year = meta?.first_release_date
 			? new Date(meta.first_release_date).getUTCFullYear()

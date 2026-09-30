@@ -60,7 +60,9 @@ export const PLATFORMS: Platform[] = [
 		shortName: "Switch",
 		extensions: [".nsp", ".xci", ".nca"],
 		// libretro has no thumbnail set for Switch — no cover in v1.
-		defaultLaunch: { emulator: "ryujinx" },
+		defaultLaunch: { emulator: "eden" },
+		// A game folder holds `base/`, `update/` and `dlc/`: one title, booted from its base.
+		folder: { markers: ["base/*.nsp", "base/*.xci"], launch: "marker" },
 	},
 	{
 		id: "gb",
@@ -91,7 +93,9 @@ export const PLATFORMS: Platform[] = [
 		shortName: "DS",
 		extensions: [".nds", ".dsi"],
 		libretroSystem: "Nintendo - Nintendo DS",
-		defaultLaunch: { emulator: "retroarch", core: "melonds" },
+		// The standalone emulator: RetroArch's melonDS core is built with an executable stack,
+		// which the glibc in current Flatpak runtimes refuses to load.
+		defaultLaunch: { emulator: "melonds" },
 	},
 	{
 		id: "3ds",
@@ -255,6 +259,24 @@ export const PLATFORMS: Platform[] = [
 		},
 	},
 	{
+		id: "ps4",
+		name: "PlayStation 4",
+		shortName: "PS4",
+		// An extracted title is a CUSAxxxxx folder with its eboot.bin; a `.pkg` is an installer
+		// shadPS4 no longer opens.
+		extensions: [],
+		defaultLaunch: { emulator: "shadps4" },
+		folder: { markers: ["eboot.bin"], launch: "marker" },
+	},
+	{
+		id: "model3",
+		name: "Sega Model 3",
+		shortName: "Model 3",
+		// MAME-style ROM sets; a clone's parent set sits beside it.
+		extensions: [".zip"],
+		defaultLaunch: { emulator: "supermodel" },
+	},
+	{
 		id: "wiiu",
 		name: "Wii U",
 		shortName: "Wii U",
@@ -275,7 +297,7 @@ export const PLATFORMS: Platform[] = [
 		name: "Xbox 360",
 		shortName: "Xbox 360",
 		extensions: [".iso"],
-		defaultLaunch: { emulator: "xenia" },
+		defaultLaunch: { emulator: "xenia-canary" },
 		folder: { markers: ["default.xex", "*/default.xex"], launch: "marker" },
 	},
 	{

@@ -63,6 +63,10 @@ const EMULATOR_LABELS: Record<string, string> = {
 	xemu: "xemu",
 	azahar: "Azahar",
 	ryujinx: "Ryujinx",
+	eden: "Eden",
+	"xenia-canary": "Xenia Canary",
+	shadps4: "shadPS4",
+	supermodel: "Supermodel",
 };
 
 const emulatorLabel = (id: string, detected?: DetectedEmulator): string =>

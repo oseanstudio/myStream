@@ -20,7 +20,7 @@ import {
 	type RommClient,
 	serverKey,
 } from "../domain/romm/client.js";
-import { ensureFirmware, firmwareDirs } from "../domain/romm/firmware.js";
+import { stageFirmware } from "../domain/romm/firmware.js";
 import {
 	isComplete,
 	type Layout,
@@ -32,6 +32,7 @@ import { localCopies } from "../domain/romm/link.js";
 import { platformIdForSlug } from "../domain/romm/platforms.js";
 import type { RomCandidate } from "../domain/scanner.js";
 import type { Cache } from "./cache.js";
+import { type PrepareHost, prepareEmulator } from "./prepare.js";
 import { emulatorFor, pullAndArm, type SaveSyncDeps } from "./saves.js";
 
 /** The slice of the cache store the RomM side touches. */
@@ -245,11 +246,20 @@ export interface HoldDeps {
 	readonly client?: (
 		base: string,
 		token: string,
-	) => Pick<RommClient, "download" | "romDetail">;
+	) => Pick<RommClient, "download" | "romDetail"> &
+		Partial<Pick<RommClient, "firmware">>;
 	/** Save sync around the session; absent in tests that only download. */
 	readonly saves?: Pick<SaveSyncDeps, "detect" | "env" | "walk">;
 	/** Ask the host to let this plugin write into a folder; true when it may already. */
 	readonly requestWrite?: (path: string) => Effect.Effect<boolean>;
+	/** Ask the host to make the emulator ready; absent in tests that only download. */
+	readonly prepare?: PrepareHost;
+	/**
+	 * This plugin's state directory as it sees it. RomM's firmware is staged under
+	 * `firmware/<platform>` there, and named to the host by that relative path: the sandbox
+	 * mounts the directory somewhere the host does not.
+	 */
+	readonly stateDir?: string;
 }
 
 /**
@@ -286,45 +296,45 @@ export const rommHold = (
 			(rom) => rom.id === ref.romId,
 		);
 		const client = (deps.client ?? makeClient)(r.base, r.token, deps.fetchImpl);
-		// Firmware, then saves, so both are there when the game starts; neither blocks the launch.
-		const machine = deps.saves;
-		const placeFirmware = (rom: Rom) =>
-			machine && "firmware" in client
+		// A folder game's launch file is the one its platform's marker names (`code/*.rpx`).
+		const markersOf = (rom: Rom) =>
+			resolvePlatforms(config.platforms).get(
+				platformIdForSlug(rom.platform_slug, rom.platform_fs_slug) ?? "",
+			)?.folder?.markers;
+		// The emulator made ready, then saves, so both are there when the game starts; neither
+		// blocks the launch. The server's firmware is staged first, for the host to put in place.
+		const prepare = deps.prepare;
+		const readyEmulator = (rom: Rom) =>
+			prepare
 				? Effect.gen(function* () {
 						const emulator = emulatorFor(config, rom, externalId);
 						if (!emulator) return;
-						const det = (yield* machine.detect).find((d) => d.id === emulator);
-						const dirs = firmwareDirs(emulator, det, machine.env);
-						if (!dirs) return;
-						const out = yield* Effect.tryPromise(() =>
-							ensureFirmware(client as RommClient, rom.platform_id, dirs),
-						);
-						switch (out.kind) {
-							case "placed":
-								yield* Effect.logInfo(
-									`firmware: placed ${out.files.join(", ")} in ${out.dir}`,
-								);
-								return;
-							case "needs_write":
-								yield* Effect.logWarning(
-									`firmware: ${out.dir} isn't writable — asked the host; allow it under Library → Sources`,
-								);
-								if (deps.requestWrite) yield* deps.requestWrite(out.dir);
-								return;
-							case "no_folder":
-								yield* Effect.logInfo(
-									`firmware: ${emulator} has no firmware folder yet (${out.dirs[0]}); start it once, or place the files by hand`,
-								);
-								return;
-							default:
-								return;
-						}
-					}).pipe(
-						Effect.catch((e) => Effect.logWarning(`firmware: ${String(e)}`)),
-					)
+						const rel = `firmware/${rom.platform_fs_slug || rom.platform_slug}`;
+						const stateDir = deps.stateDir;
+						const staged =
+							stateDir && "firmware" in client
+								? yield* Effect.tryPromise(() =>
+										stageFirmware(
+											client as RommClient,
+											rom.platform_id,
+											`${stateDir}/${rel}`,
+										),
+									).pipe(
+										Effect.catch((e) =>
+											Effect.logWarning(
+												`firmware: RomM's firmware didn't download — ${String(e)}`,
+											).pipe(Effect.as(false)),
+										),
+									)
+								: false;
+						yield* prepareEmulator(prepare, emulator, {
+							platform: rom.platform_slug,
+							...(staged ? { firmware_dir: rel } : {}),
+						});
+					})
 				: Effect.void;
 		const syncSaves = (rom: Rom, layoutDir: string) =>
-			placeFirmware(rom).pipe(
+			readyEmulator(rom).pipe(
 				Effect.andThen(
 					deps.saves && source?.saves && "saves" in client
 						? pullAndArm(
@@ -358,7 +368,7 @@ export const rommHold = (
 		}
 		// Complete on disk: no server needed, so a title plays through an outage.
 		if (cached) {
-			const l = layoutOf(cached, r.root);
+			const l = layoutOf(cached, r.root, markersOf(cached));
 			if (l && isComplete(l)) {
 				yield* syncSaves(cached, l.dir);
 				return;
@@ -371,7 +381,7 @@ export const rommHold = (
 					catch: (e) =>
 						new Error(`RomM didn't answer for this title — ${String(e)}`),
 				});
-		const layout = layoutOf(rom, r.root);
+		const layout = layoutOf(rom, r.root, markersOf(rom));
 		if (!layout) {
 			return yield* Effect.fail(
 				new Error(`${title(rom)}: its file names aren't safe to write`),
