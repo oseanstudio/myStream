@@ -47,6 +47,26 @@ describe("a RomM title the host has on disk", () => {
 		expect(copies.get(1)).toBe(gt);
 	});
 
+	test("a game one folder down links by its own name; the top name still wins", () => {
+		const dkc: RomCandidate = {
+			...local("wiiu", "roms/Base Games/DKC [ARKP01]"),
+			isFolder: true,
+		};
+		const forza = local("xbox360", "roms/Forza Horizon (Europe).iso");
+		const top = local("xbox360", "Forza Horizon (Europe).iso");
+		const copies = localCopies(
+			[
+				rom(1, "wiiu", "DKC [ARKP01]"),
+				rom(2, "xbox360", "Forza Horizon (Europe).iso"),
+				rom(3, "xbox360", "roms"),
+			],
+			[dkc, forza, top],
+		);
+		expect(copies.get(1)).toBe(dkc);
+		expect(copies.get(2)).toBe(top);
+		expect(copies.get(3)).toBe(forza);
+	});
+
 	test("maps the host's id of the local entry to the RomM title", () => {
 		expect(
 			hostIdsOf(

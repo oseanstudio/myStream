@@ -11,6 +11,7 @@ const SLUGS: Readonly<Record<string, string>> = {
 	sfam: "snes",
 	n64: "n64",
 	ngc: "gamecube",
+	gc: "gamecube",
 	gamecube: "gamecube",
 	wii: "wii",
 	wiiu: "wiiu",

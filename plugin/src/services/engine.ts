@@ -22,6 +22,7 @@ import {
 	type Config,
 	type DetectedEmulator,
 	type EngineStatus,
+	type RomRoot,
 	resolveConfig,
 	type SyncReport,
 } from "@rom-manager/contract";
@@ -38,8 +39,14 @@ import {
 import { resolvePlatforms } from "../domain/platforms.js";
 import { currentOs } from "../domain/quote.js";
 import { computeDesired } from "../domain/reconcile.js";
+import {
+	libraryFolders,
+	libraryRoots,
+	listedOnly,
+	platformOfFolder,
+} from "../domain/romm/library.js";
 import { type RomCandidate, realScanFs, scanRoot } from "../domain/scanner.js";
-import { RomCache } from "./cache.js";
+import { type Cache, RomCache } from "./cache.js";
 import { RomConfig } from "./config.js";
 import { localIdsOf } from "./prepare.js";
 import { hostIdsOf, scanRomm } from "./romm.js";
@@ -102,10 +109,36 @@ function make(): Effect.Effect<
 		const flush = (lines: ReadonlyArray<string>) =>
 			Effect.forEach(lines, (l) => Effect.log(l), { discard: true });
 
-		const scanAll = (config: Config, lines: string[]): RomCandidate[] => {
+		// Each RomM library folder's platform folders, beside the configured roots. The platform
+		// of a folder comes from the server's last list (`gc` is RomM's `ngc`), else its name.
+		const libraryRootsOf = (config: Config, c: Cache): RomRoot[] => {
+			const known = Object.values(c.romm ?? {}).flatMap((s) =>
+				s.roms.map((r) => ({
+					slug: r.platform_slug,
+					folder: r.platform_fs_slug,
+				})),
+			);
+			const subfolders = (dir: string): string[] => {
+				try {
+					return fs
+						.readdirSync(dir, { withFileTypes: true })
+						.filter((e) => e.isDirectory() && !e.name.startsWith("."))
+						.map((e) => e.name);
+				} catch {
+					return [];
+				}
+			};
+			return libraryRoots(config, subfolders, platformOfFolder(known));
+		};
+
+		const scanAll = (
+			config: Config,
+			extra: ReadonlyArray<RomRoot>,
+			lines: string[],
+		): RomCandidate[] => {
 			const platforms = resolvePlatforms(config.platforms);
 			const out: RomCandidate[] = [];
-			for (const root of config.roots) {
+			for (const root of [...config.roots, ...extra]) {
 				const platform = platforms.get(root.platform);
 				if (!platform) {
 					lines.push(
@@ -152,7 +185,11 @@ function make(): Effect.Effect<
 					.map((s) => s.downloadFolder?.trim() ?? "")
 					.filter((d) => d !== ""),
 			).sort();
-			const dirs = unreachable([...wantedDirs(detectEnv, config), ...homes])
+			const dirs = unreachable([
+				...wantedDirs(detectEnv, config),
+				...libraryFolders(config),
+				...homes,
+			])
 				.filter((d) => !writes.includes(d))
 				.sort();
 			const key = [...dirs, ...writes.map((w) => `${w}+w`)].join("\0");
@@ -310,13 +347,14 @@ function make(): Effect.Effect<
 			);
 			yield* requestFolders(config, homes);
 			const lines: string[] = [];
-			const scan = scanAll(config, lines);
+			const library = libraryRootsOf(config, yield* cache.get);
+			const scan = scanAll(config, library, lines);
 			const remote = yield* scanRomm(config, cache, undefined, scan);
 			yield* flush([...lines, ...remote.lines]);
 			const detected = yield* detect(false);
 			const result = computeDesired({
 				config,
-				scan: [...remote.local, ...remote.candidates],
+				scan: [...listedOnly(remote.local, library), ...remote.candidates],
 				detected: [...detected],
 				os,
 				skipped: remote.skipped,
