@@ -177,6 +177,24 @@ describe("scanRoot — folder-shaped platforms", () => {
 		expect(got.map((c) => c.relPath)).toEqual(["BLUS30443"]);
 	});
 
+	test("a PS3 disc image boots as itself; an installer beside it is no game", () => {
+		const got = scan(
+			"/roms/ps3",
+			{
+				"/roms/ps3/ModNation Racers/ModNation Racers (Europe).iso": "",
+				"/roms/ps3/ModNation Racers/README.TXT": "",
+				"/roms/ps3/God of War II HD/EP9000-NPEA00256.rap": "",
+				"/roms/ps3/God of War II HD/PLt5gI0T1k3.pkg": "",
+				"/roms/ps3/Demon's Souls/PS3_GAME/USRDIR/EBOOT.BIN": "",
+			},
+			ps3,
+		);
+		expect(got.map((c) => c.relPath).sort()).toEqual([
+			"Demon's Souls",
+			"ModNation Racers/ModNation Racers (Europe).iso",
+		]);
+	});
+
 	test("nothing inside a claimed game folder becomes its own entry", () => {
 		// The point of pruning: one PS3 game is thousands of files, and a nested EBOOT would
 		// otherwise be published as a second, unlaunchable copy of the same game.
