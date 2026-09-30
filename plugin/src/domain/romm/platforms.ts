@@ -28,6 +28,8 @@ const SLUGS: Readonly<Record<string, string>> = {
 	ps1: "ps1",
 	ps2: "ps2",
 	ps3: "ps3",
+	ps4: "ps4",
+	model3: "model3",
 	psp: "psp",
 	psvita: "vita",
 	vita: "vita",

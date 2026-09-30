@@ -116,7 +116,7 @@ export const EMULATORS: EmulatorDef[] = [
 			linux: ["melonDS", "melonds", "flatpak:net.kuribo64.melonDS"],
 			windows: ["C:\\Program Files\\melonDS\\melonDS.exe"],
 		},
-		template: "{exe} {rom}",
+		template: "{exe} -f {rom}",
 		supportsArchives: false,
 	},
 	{
@@ -168,6 +168,43 @@ export const EMULATORS: EmulatorDef[] = [
 		supportsArchives: false,
 		contested: true,
 	},
+	{
+		id: "eden",
+		name: "Eden (Switch)",
+		detect: {
+			linux: ["eden", "flatpak:dev.eden_emu.eden"],
+			// A portable archive with no install convention yet; a copy needs a `custom-*` entry.
+			windows: [],
+		},
+		template: "{exe} -f -g {rom}",
+		supportsArchives: false,
+		contested: true,
+	},
+	{
+		id: "supermodel",
+		name: "Supermodel (Model 3)",
+		detect: {
+			linux: ["supermodel", "flatpak:com.supermodel3.Supermodel"],
+			windows: ["C:\\Supermodel\\Supermodel.exe"],
+		},
+		// The ROM set is the zip itself.
+		template: "{exe} {rom} -fullscreen",
+		supportsArchives: true,
+	},
+	{
+		id: "shadps4",
+		name: "shadPS4 (PS4)",
+		detect: {
+			// The SDL core; the Flathub app starts its Qt launcher instead.
+			linux: ["shadps4"],
+			windows: [
+				"C:\\shadPS4\\shadPS4.exe",
+				"%LOCALAPPDATA%\\shadPS4\\shadPS4.exe",
+			],
+		},
+		template: "{exe} --fullscreen=true -g {rom}",
+		supportsArchives: false,
+	},
 	// ── Folder-shaped systems (the ROM is a directory; see `Platform.folder`) ─────────────────
 	{
 		id: "rpcs3",
@@ -208,10 +245,10 @@ export const EMULATORS: EmulatorDef[] = [
 		supportsArchives: false,
 	},
 	{
-		id: "xenia",
-		name: "Xenia (Xbox 360)",
+		id: "xenia-canary",
+		name: "Xenia Canary (Xbox 360)",
 		detect: {
-			// Windows-only in practice; a Linux install is Wine-wrapped and not detectable as a binary.
+			// Linux: the AppImage the host installs, listed by the host rather than found on disk.
 			linux: [],
 			windows: ["C:\\xenia\\xenia.exe", "%LOCALAPPDATA%\\xenia\\xenia.exe"],
 		},
@@ -417,6 +454,8 @@ export interface ManagedCopy {
 	readonly id: string;
 	/** The program, or `flatpak run <app id>`. */
 	readonly exe: string;
+	/** The folder the host grants for it, where a program copy lives. */
+	readonly home?: string;
 }
 
 /**

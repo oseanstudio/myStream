@@ -6,6 +6,7 @@ import * as os from "node:os";
 import {
 	definePluginKit,
 	HostClient,
+	pluginStateDir,
 	requestAccess,
 	serveUi,
 } from "@punktfunk/plugin-kit";
@@ -18,6 +19,11 @@ import { makeApi } from "./services/api.js";
 import { RomCache } from "./services/cache.js";
 import { RomConfig } from "./services/config.js";
 import { RomSync } from "./services/engine.js";
+import {
+	type PreparedCopy,
+	type PrepareHost,
+	prepareLocal,
+} from "./services/prepare.js";
 import { externalIdOfApp, rommHold } from "./services/romm.js";
 import { pushAfterExit } from "./services/saves.js";
 
@@ -59,27 +65,48 @@ const plugin = definePluginKit({
 		});
 		yield* Effect.addFinalizer(() => Effect.sync(off));
 
+		// The host makes the emulator ready: first-run answers, and firmware we staged.
+		const prepare: PrepareHost = (emulator, body) =>
+			host
+				.request(
+					"POST",
+					`/emulators/${encodeURIComponent(emulator)}/prepare`,
+					body,
+				)
+				.pipe(
+					Effect.map((v) => (Array.isArray(v) ? (v as PreparedCopy[]) : [])),
+				);
+
 		yield* serveUi({
 			title: UI_TITLE,
 			icon: UI_ICON,
 			staticDir: new URL("./ui/", import.meta.url),
 			api: makeApi({ sync, config, cache, host }),
-			// A RomM title's files download while the host holds its first launch.
+			// Every launch gets its emulator ready; a RomM title's files download while the host
+			// holds its first launch.
 			holds: {
 				"game.launching": (game) =>
-					rommHold(game.app, {
-						config: config.load,
-						cache,
-						saves,
-						requestWrite: (path) =>
-							requestAccess(
-								[{ path, write: true }],
-								"ROM Manager: saves and firmware",
-							).pipe(
-								Effect.provideService(HostClient, host),
-								Effect.map((rows) => rows.some((r) => r.outcome === "granted")),
-							),
-					}),
+					prepareLocal(game.app, { config: config.load, cache, prepare }).pipe(
+						Effect.andThen(
+							rommHold(game.app, {
+								config: config.load,
+								cache,
+								saves,
+								prepare,
+								stateDir: pluginStateDir(PLUGIN_NAME),
+								requestWrite: (p) =>
+									requestAccess(
+										[{ path: p, write: true }],
+										"ROM Manager: saves",
+									).pipe(
+										Effect.provideService(HostClient, host),
+										Effect.map((rows) =>
+											rows.some((r) => r.outcome === "granted"),
+										),
+									),
+							}),
+						),
+					),
 			},
 			holdTimeoutMs: 120_000,
 		}).pipe(

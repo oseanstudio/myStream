@@ -24,6 +24,8 @@ export const CacheSchema = Schema.Struct({
 	 * reconcile. A game event names the host's id, and only this says whose title it is.
 	 */
 	hostIds: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+	/** The same for local titles no server lists: host id → `<platform>/<path>`. */
+	localIds: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
 	/**
 	 * Local titles a RomM server lists too, by our external id: the RomM title whose saves they
 	 * share, and the folder they play from. Nothing is downloaded for these.

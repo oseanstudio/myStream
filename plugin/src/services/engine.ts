@@ -41,6 +41,7 @@ import { computeDesired } from "../domain/reconcile.js";
 import { type RomCandidate, realScanFs, scanRoot } from "../domain/scanner.js";
 import { RomCache } from "./cache.js";
 import { RomConfig } from "./config.js";
+import { localIdsOf } from "./prepare.js";
 import { hostIdsOf, scanRomm } from "./romm.js";
 
 export const PROVIDER_ID = "rom-manager";
@@ -141,16 +142,17 @@ function make(): Effect.Effect<
 				}
 			});
 
-		// Ask only when the unusable set changes; the host owns granting it.
+		// Ask only when the unusable set changes; the host owns granting it. `homes` are the
+		// folders of the programs the host installed for us, which a launch runs from.
 		let askedFor: string | undefined;
-		const requestFolders = (config: Config) => {
+		const requestFolders = (config: Config, homes: ReadonlyArray<string>) => {
 			const writes = unwritable(
 				config.sources
 					.filter((s) => s.enabled)
 					.map((s) => s.downloadFolder?.trim() ?? "")
 					.filter((d) => d !== ""),
 			).sort();
-			const dirs = unreachable(wantedDirs(detectEnv, config))
+			const dirs = unreachable([...wantedDirs(detectEnv, config), ...homes])
 				.filter((d) => !writes.includes(d))
 				.sort();
 			const key = [...dirs, ...writes.map((w) => `${w}+w`)].join("\0");
@@ -182,11 +184,18 @@ function make(): Effect.Effect<
 					(Array.isArray(value) ? value : []).flatMap((row) => {
 						const r = row as {
 							id?: unknown;
+							home?: unknown;
 							managed?: { exe?: unknown } | null;
 						};
 						return typeof r.id === "string" &&
 							typeof r.managed?.exe === "string"
-							? [{ id: r.id, exe: r.managed.exe }]
+							? [
+									{
+										id: r.id,
+										exe: r.managed.exe,
+										...(typeof r.home === "string" ? { home: r.home } : {}),
+									},
+								]
 							: [];
 					}),
 				),
@@ -295,7 +304,11 @@ function make(): Effect.Effect<
 
 		const compute = Effect.gen(function* () {
 			const config = yield* cfg.load;
-			yield* requestFolders(config);
+			// A Flatpak runs by name; a program the host placed runs from its home, granted.
+			const homes = (yield* managed).flatMap((m) =>
+				m.home && !m.exe.startsWith("flatpak run ") ? [m.home] : [],
+			);
+			yield* requestFolders(config, homes);
 			const lines: string[] = [];
 			const scan = scanAll(config, lines);
 			const remote = yield* scanRomm(config, cache, undefined, scan);
@@ -327,16 +340,21 @@ function make(): Effect.Effect<
 				provider.reconcile(PROVIDER_ID, entries).pipe(
 					Effect.tap((rows) =>
 						cache
-							.update((c) => ({ ...c, hostIds: hostIdsOf(rows, links) }))
+							.update((c) => ({
+								...c,
+								hostIds: hostIdsOf(rows, links),
+								localIds: localIdsOf(rows, links),
+							}))
 							.pipe(Effect.ignore),
 					),
 					Effect.asVoid,
 				),
 			// The links ride along: a title that became a copy changes no entry, only whose saves
-			// it shares, and the host's ids must be mapped again.
+			// it shares, and the host's ids must be mapped again. The prefix names the id maps'
+			// shape; a new one maps every title once more.
 			fingerprint: (entries) =>
 				createHash("sha256")
-					.update(`ids2:${JSON.stringify(entries)}${JSON.stringify(links)}`)
+					.update(`ids3:${JSON.stringify(entries)}${JSON.stringify(links)}`)
 					.digest("hex"),
 			lastSync: {
 				get: cache.get.pipe(Effect.map((c) => c.lastSync)),

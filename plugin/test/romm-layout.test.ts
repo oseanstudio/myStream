@@ -2,6 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { platformById } from "../src/domain/platforms.js";
 import type { Rom, RomFile } from "../src/domain/romm/client.js";
 import {
 	isComplete,
@@ -67,6 +68,8 @@ describe("layout", () => {
 		expect(l?.playlist).toEqual(["Disc 1.chd", "Disc 2.chd"]);
 	});
 
+	const markers = (id: string) => platformById(id)?.folder?.markers ?? [];
+
 	test("a folder-shaped game opens its marker", () => {
 		const base = "ps3/Demon's Souls";
 		const l = layoutOf(
@@ -82,12 +85,73 @@ describe("layout", () => {
 				],
 			}),
 			"/dl",
+			markers("ps3"),
 		);
 		expect(l?.target).toBe("PS3_GAME/USRDIR/EBOOT.BIN");
 		expect(l?.files.map((f) => f.rel)).toEqual([
 			"PS3_GAME/PARAM.SFO",
 			"PS3_GAME/USRDIR/EBOOT.BIN",
 		]);
+	});
+
+	test("a Wii U folder opens its code/*.rpx, not the first file", () => {
+		const base = "wiiu/DKC [ARKP01]";
+		const at = (rel: string) => ({ full_path: `${base}/${rel}` });
+		const l = layoutOf(
+			rom({
+				full_path: base,
+				platform_slug: "wiiu",
+				platform_fs_slug: "wiiu",
+				files: [
+					file(1, "app.xml", at("code/app.xml")),
+					file(2, "rs10_production.rpx", at("code/rs10_production.rpx")),
+					file(3, "meta.xml", at("meta/meta.xml")),
+				],
+			}),
+			"/dl",
+			markers("wiiu"),
+		);
+		expect(l?.target).toBe("code/rs10_production.rpx");
+	});
+
+	test("a PS4 folder opens its eboot.bin", () => {
+		const base = "ps4/CUSA00003";
+		const at = (rel: string) => ({ full_path: `${base}/${rel}` });
+		const l = layoutOf(
+			rom({
+				full_path: base,
+				platform_slug: "ps4",
+				platform_fs_slug: "ps4",
+				files: [
+					file(1, "param.sfo", at("sce_sys/param.sfo")),
+					file(2, "game000.dat", at("game000.dat")),
+					file(3, "eboot.bin", at("eboot.bin")),
+				],
+			}),
+			"/dl",
+			markers("ps4"),
+		);
+		expect(l?.target).toBe("eboot.bin");
+	});
+
+	test("a Switch folder boots its base, not an update or a DLC", () => {
+		const base = "switch/Pokemon Scarlet";
+		const at = (rel: string) => ({ full_path: `${base}/${rel}` });
+		const l = layoutOf(
+			rom({
+				full_path: base,
+				platform_slug: "switch",
+				platform_fs_slug: "switch",
+				files: [
+					file(1, "Scarlet.DLC.nsp", at("dlc/Scarlet.DLC.nsp")),
+					file(2, "Scarlet [v720896].nsp", at("update/Scarlet [v720896].nsp")),
+					file(3, "Scarlet [v0].NSP", at("base/Scarlet [v0].NSP")),
+				],
+			}),
+			"/dl",
+			markers("switch"),
+		);
+		expect(l?.target).toBe("base/Scarlet [v0].NSP");
 	});
 
 	test("a single-file ROM, listed with or without its files", () => {

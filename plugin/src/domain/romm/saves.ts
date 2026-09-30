@@ -167,9 +167,23 @@ export const saveSpec = (
 			};
 		}
 		case "mgba":
-		case "melonds":
 			// Saves land beside the ROM; the ROM itself never changes, so the diff finds only saves.
 			return { roots: [files(layoutDir)], shared: [] };
+		case "melonds":
+			// The host points melonDS's saves into its config (a library may be read-only); one
+			// that saves beside the ROM still does so there.
+			return {
+				roots: [
+					files(layoutDir),
+					...pick(
+						P.join(h, ".var/app/net.kuribo64.melonDS/config/melonDS/saves"),
+						P.join(h, ".config/melonDS/saves"),
+						["portable", "saves"],
+						[P.join(appData, "melonDS", "saves")],
+					).map(files),
+				],
+				shared: [],
+			};
 		case "rpcs3":
 			return {
 				roots: pick(
