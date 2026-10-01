@@ -74,16 +74,24 @@ a complete game plays without the server.
 
 A game this host already has on disk, the same file or folder under one of its own ROM folders,
 is listed once and plays from there: nothing is downloaded, and its saves and BIOS still follow
-the server's copy. A host with the library share mounted and a RomM server on the same share
-therefore shows each game once.
+the server's copy.
+
+When the host can reach the server's library itself, on a local drive or a mounted share, name
+that folder (the one holding RomM's platform folders, `…/roms`) as the server's **library on this
+host**. Every game RomM lists there then plays in place, with no ROM folder per platform; a game
+one folder deeper (`wiiu/roms/Base Games/<game>`) is found by its own name. The folder adds no
+games RomM doesn't list: an update or a DLC folder beside the games stays out. Allow ROM Manager
+to read it when the host asks. A ROM folder you add yourself wins where the two overlap.
 
 In **Sources → RomM servers** add the address, a client API token (RomM: Settings → Client API
-Tokens, with the `roms.read` and `platforms.read` scopes) and a download folder, then allow ROM
-Manager to write to that folder when the host asks. In the config file:
+Tokens, with the `roms.read` and `platforms.read` scopes), the library folder if this host has
+one, and a download folder, then allow ROM Manager to write to that folder when the host asks. In
+the config file:
 
 ```jsonc
 "sources": [
-  { "kind": "romm", "url": "https://romm.example.lan", "token": "rmm_…", "downloadFolder": "/mnt/games/romm" }
+  { "kind": "romm", "url": "https://romm.example.lan", "token": "rmm_…",
+    "libraryFolder": "/mnt/games/roms", "downloadFolder": "/mnt/games/romm" }
 ]
 ```
 

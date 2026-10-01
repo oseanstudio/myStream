@@ -1,0 +1,79 @@
+import { describe, expect, test } from "bun:test";
+import { resolveConfig } from "@rom-manager/contract";
+import {
+	libraryFolders,
+	libraryRoots,
+	listedOnly,
+	platformOfFolder,
+} from "../src/domain/romm/library.js";
+
+const config = resolveConfig({
+	roots: [
+		{ dir: "/mnt/games/roms/ps2", platform: "ps2" },
+		{ dir: "/mnt/games/roms/wiiu/roms/Base Games", platform: "wiiu" },
+	],
+	sources: [
+		{
+			kind: "romm",
+			url: "http://romm.lan",
+			token: "t",
+			libraryFolder: " /mnt/games/roms ",
+		},
+		{
+			kind: "romm",
+			url: "http://off.lan",
+			token: "t",
+			enabled: false,
+			libraryFolder: "/off",
+		},
+	],
+});
+
+describe("a RomM library folder on this host", () => {
+	test("each platform folder in it is a root, unless a configured root covers it", () => {
+		const roots = libraryRoots(
+			config,
+			(dir) =>
+				dir === "/mnt/games/roms"
+					? ["gc", "ps2", "wiiu", "xbox360", "model3", "screenshots"]
+					: [],
+			platformOfFolder([{ slug: "ngc", folder: "gc" }]),
+		);
+		expect(roots).toEqual([
+			{ dir: "/mnt/games/roms/gc", platform: "gamecube" },
+			{ dir: "/mnt/games/roms/xbox360", platform: "xbox360" },
+			{ dir: "/mnt/games/roms/model3", platform: "model3" },
+		]);
+	});
+
+	test("keeps what RomM lists there, drops the rest; configured roots keep everything", () => {
+		const at = (rootDir: string, relPath: string, linked?: string) => ({
+			platform: "wiiu",
+			rootDir,
+			absPath: `${rootDir}/${relPath}/code/game.rpx`,
+			relPath,
+			ext: ".rpx",
+			stem: relPath,
+			isArchive: false,
+			isFolder: true,
+			gameDir: `${rootDir}/${relPath}`,
+			...(linked ? { linked: { externalId: linked } } : {}),
+		});
+		const base = at("/mnt/games/roms/wiiu", "roms/Base Games/DKC", "romm/r/1");
+		const update = at(
+			"/mnt/games/roms/wiiu",
+			"roms/Updates and DLC/DKC (UPDATE DATA)",
+		);
+		const mine = at("/home/me/wiiu", "Homebrew");
+		expect(
+			listedOnly(
+				[base, update, mine],
+				[{ dir: "/mnt/games/roms/wiiu", platform: "wiiu" }],
+			),
+		).toEqual([base, mine]);
+	});
+
+	test("only enabled servers name one, trimmed", () => {
+		expect(libraryFolders(config)).toEqual(["/mnt/games/roms"]);
+	});
+});

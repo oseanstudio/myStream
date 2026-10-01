@@ -245,8 +245,8 @@ export const PLATFORMS: Platform[] = [
 		id: "ps3",
 		name: "PlayStation 3",
 		shortName: "PS3",
-		// Nothing single-file is launchable: a `.pkg` is an installer, and RPCS3 does not boot ISOs.
-		extensions: [],
+		// RPCS3 boots a disc image as it is; a `.pkg` is an installer.
+		extensions: [".iso"],
 		defaultLaunch: { emulator: "rpcs3" },
 		folder: {
 			// A disc rip nests under PS3_GAME; an installed/HDD title has USRDIR at its own root.

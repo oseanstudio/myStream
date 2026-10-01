@@ -111,7 +111,14 @@ export const SourcesPage = (_: PageProps) => {
 				.map((s) => s.downloadFolder ?? "")
 				.filter((dir) => dir !== "" && !hadWrite.has(dir))
 				.map((path) => ({ path, write: true }));
-			requestFolders([...added, ...writes]);
+			// A library folder is only read, where its games already are.
+			const hadLibrary = new Set(
+				(baseline.sources ?? []).map((s) => s.libraryFolder ?? ""),
+			);
+			const libraries = (saved.sources ?? [])
+				.map((s) => s.libraryFolder ?? "")
+				.filter((dir) => dir !== "" && !hadLibrary.has(dir));
+			requestFolders([...added, ...libraries, ...writes]);
 		},
 		[requestFolders],
 	);
@@ -174,7 +181,7 @@ export const SourcesPage = (_: PageProps) => {
 					</SettingsGroup>
 					<SettingsGroup
 						title="RomM servers"
-						description="Every game on a RomM server whose system an emulator here plays is listed. A game's files download into its folder the first time it starts; ask the host to let ROM Manager write there."
+						description="Every game on a RomM server whose system an emulator here plays is listed. When this host can reach the server's library (a local drive or a mounted share, the folder with its platform folders), name it and games play from there. Anything not found there downloads into the download folder the first time it starts."
 						footer={saveButton}
 					>
 						<PathListEditor<RommSourceRaw>
@@ -204,6 +211,18 @@ export const SourcesPage = (_: PageProps) => {
 										onChange={(event) =>
 											update({ ...source, token: event.target.value })
 										}
+									/>
+									<InputText
+										value={source.libraryFolder ?? ""}
+										placeholder="library on this host (optional)"
+										className="w-56"
+										onChange={(event) => {
+											const dir = event.target.value;
+											const { libraryFolder: _drop, ...rest } = source;
+											update(
+												dir === "" ? rest : { ...rest, libraryFolder: dir },
+											);
+										}}
 									/>
 									<InputText
 										value={source.downloadFolder ?? ""}

@@ -80,6 +80,11 @@ export const RommSource = Schema.Struct({
 	/** A RomM client API token (`rmm_…`) with the roms.read, platforms.read and firmware.read scopes. */
 	token: Schema.String,
 	downloadFolder: Schema.optionalKey(Schema.String),
+	/**
+	 * The server's library on this host, local or a mounted share: the folder holding its
+	 * platform folders. A title found there plays in place; the rest download.
+	 */
+	libraryFolder: Schema.optionalKey(Schema.String),
 	enabled: withDefault(Schema.Boolean, true),
 	/** Keep a game's saves on the server: pulled before it starts, pushed when it exits. */
 	saves: withDefault(Schema.Boolean, true),
