@@ -2,6 +2,7 @@
 // library. `scan` reads each bottle's `bottle.yml` and publishes an `exec` entry naming one of the
 // two `bottles-cli` templates in our package manifest — the host builds the command line itself.
 // Everything else — store claim, sync engine, `__config`, the CLI verbs — is the kit's.
+import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import {
@@ -48,9 +49,25 @@ export const bottleRootCandidates = (cfg: {
 	];
 };
 
-/** Bottle roots that exist: the override, `$XDG_DATA_HOME`, the classic path, Flatpak. */
-export const bottleRoots = (cfg: { bottlesDir?: string }): string[] =>
-	bottleRootCandidates(cfg).filter(isDir);
+/**
+ * Bottle roots that exist: the override, `$XDG_DATA_HOME`, the classic path, Flatpak. One folder
+ * under two spellings scans once (Fedora Atomic links `/home` to `var/home`).
+ */
+export const bottleRoots = (cfg: { bottlesDir?: string }): string[] => {
+	const out = new Map<string, string>();
+	for (const root of bottleRootCandidates(cfg))
+		if (isDir(root) && !out.has(real(root))) out.set(real(root), root);
+	return [...out.values()];
+};
+
+/** `p` resolved, or as written when it does not resolve. Paths compare resolved. */
+const real = (p: string): string => {
+	try {
+		return fs.realpathSync(p);
+	} catch {
+		return p;
+	}
+};
 
 /** One stored program: what `bottles-cli run -b <bottle> -p <name>` needs, plus detect hints. */
 export interface BottleProgram {
@@ -190,7 +207,7 @@ export const libraryCovers = (root: string): Map<string, string> => {
 				: scheme === "umu-grid"
 					? path.join(base, "umu", "covers", file)
 					: undefined;
-		if (cover && isFile(cover)) out.set(`${bottleDir}/${e.id}`, cover);
+		if (cover && isFile(cover)) out.set(`${real(bottleDir)}/${e.id}`, cover);
 	}
 	return out;
 };
@@ -223,7 +240,7 @@ export const toEntry = (p: BottleProgram, cover?: string): ProviderEntry => ({
 
 /** Which of the manifest's two templates reaches this bottle. */
 export const usesFlatpak = (bottleDir: string): boolean =>
-	bottleDir.startsWith(`${flatpakData()}/`) ||
+	real(bottleDir).startsWith(`${real(flatpakData())}/`) ||
 	Bun.which("bottles-cli") === null;
 
 const linux = process.platform === "linux";
@@ -242,7 +259,7 @@ export const plugin = defineLibraryPlugin({
 				? bottleRoots(cfg).flatMap((root) => {
 						const covers = libraryCovers(root);
 						return scanRoot(root).map((p) =>
-							toEntry(p, covers.get(`${p.bottleDir}/${p.id}`)),
+							toEntry(p, covers.get(`${real(p.bottleDir)}/${p.id}`)),
 						);
 					})
 				: [],
