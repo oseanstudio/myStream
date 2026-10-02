@@ -4,7 +4,13 @@ import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { scanRoot, toEntry, usesFlatpak, wantedDirs } from "../src/plugin.js";
+import {
+	bottleRoots,
+	scanRoot,
+	toEntry,
+	usesFlatpak,
+	wantedDirs,
+} from "../src/plugin.js";
 
 const HADES = "0f3e1e2a-1111-4c2b-9b1e-000000000001";
 const ROCK = "0f3e1e2a-1111-4c2b-9b1e-000000000002";
@@ -170,5 +176,26 @@ describe("launching", () => {
 		expect(
 			usesFlatpak("/home/u/.var/app/com.usebottles.bottles/data/bottles/Games"),
 		).toBe(true);
+	});
+});
+
+describe("bottle roots", () => {
+	test("one folder under two spellings scans once, as on Fedora Atomic", () => {
+		const base = fs.realpathSync(
+			fs.mkdtempSync(path.join(os.tmpdir(), "pf-linkhome-")),
+		);
+		const real = path.join(base, "var/home/u/.local/share/bottles/bottles");
+		fs.mkdirSync(real, { recursive: true });
+		fs.symlinkSync(path.join(base, "var/home"), path.join(base, "home"));
+		// The override under `/var/home`, `$XDG_DATA_HOME` under the `/home` link.
+		const saved = process.env.XDG_DATA_HOME;
+		process.env.XDG_DATA_HOME = path.join(base, "home/u/.local/share");
+		try {
+			expect(bottleRoots({ bottlesDir: real })).toEqual([real]);
+		} finally {
+			if (saved === undefined) delete process.env.XDG_DATA_HOME;
+			else process.env.XDG_DATA_HOME = saved;
+			fs.rmSync(base, { recursive: true, force: true });
+		}
 	});
 });
