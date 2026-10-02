@@ -16,31 +16,71 @@ for the length of a stream — and puts your own limit back when it ends. 60 Hz 
   restores; the survivor keeps its cap.
 - **It never leaves a cap behind.** The journal is written *before* the cap, the previous limit is
   restored on startup if a prior run died mid-stream, and again on clean shutdown.
-- **`doctor`** tells you what is wrong, with the command that fixes it.
+- **It tells you what's missing.** At startup the plugin log names each setup step that isn't
+  done, with the command that does it; `doctor` prints the same list on demand.
 
 Windows only. On any other host it starts, says so once, and idles.
 
-## Install
+## Set up
+
+1. **Install RTSS** and turn on **Start with Windows** in its main window. RTSS enforces the cap
+   from inside the game, so it has to be running when the game starts.
+2. **Install the plugin.** In the console: **Plugins** → **Browse** → **RTSS Frame Cap** →
+   **Install**. Or from an elevated PowerShell:
+
+   ```powershell
+   punktfunk-host plugins add rtss
+   punktfunk-host plugins enable      # only if the runner is off
+   ```
+
+3. **Let the plugin write RTSS's profiles.** Once, from an elevated PowerShell:
+
+   ```powershell
+   icacls "C:\Program Files (x86)\RivaTuner Statistics Server\Profiles" /grant "*S-1-5-19:(OI)(CI)M"
+   ```
+
+   `*S-1-5-19` is `NT AUTHORITY\LocalService`, the account every plugin runs as; the SID form
+   works on any Windows language. The console can't do this step: it never gives a plugin write
+   access inside Program Files.
+4. **Start the stream, then the game.** A game that was already running keeps the limit it
+   started with.
+
+## Check it works
+
+Run `doctor` from an elevated PowerShell. Nothing puts the plugin's commands on `PATH`, so call
+them through the bun that ships with Punktfunk:
 
 ```powershell
-punktfunk-host plugins add rtss
-punktfunk-host plugins enable      # once, if the runner isn't on yet
+& "$env:ProgramFiles\punktfunk\bun\bun.exe" "$env:ProgramData\punktfunk\plugins\node_modules\@punktfunk\plugin-rtss\dist\cli.js" doctor
 ```
 
-Then, from an elevated PowerShell, let the runner's account write the profiles:
+```text
+ok    Windows host
+ok    RTSS in C:\Program Files (x86)\RivaTuner Statistics Server
+ok    Global profile or its template present
+FAIL  Profiles folder writable by the plugin runner
+        → from an elevated PowerShell: icacls "C:\Program Files (x86)\RivaTuner Statistics Server\Profiles" /grant "*S-1-5-19:(OI)(CI)M"
+ok    RTSS running
+```
+
+`??` means the check itself couldn't run. Then start a stream and read the plugin's log: the
+console's **Troubleshooting** page, source `plugin:rtss`, or
 
 ```powershell
-icacls "C:\Program Files (x86)\RivaTuner Statistics Server\Profiles" /grant "NT AUTHORITY\LocalService:(OI)(CI)M"
+Select-String -Path "$env:ProgramData\punktfunk\plugin-state\runner.log" -Pattern "rtss" | Select-Object -Last 20
 ```
 
-The plugin runner runs as `LocalService`, and RTSS's install directory is admin-owned. A fresh
-RTSS has no `Profiles\Global` yet — RTSS creates it from `ProfileTemplates\Global` on its first
-edit, and so does the first stream. RTSS itself must be running for the cap to bite: it is the
-RTSS hook inside the game that enforces it. Check with:
+Each stream start logs `rtss: 120 fps for native:<device>`, and each stop puts your own limit back.
 
-```powershell
-punktfunk-plugin-rtss doctor
-```
+## Troubleshooting
+
+| You see | Do this |
+|---|---|
+| `punktfunk-plugin-rtss` isn't recognized | Use the full `bun.exe … cli.js` command above. |
+| `FAIL Profiles folder writable by the plugin runner`, or `can't write …\Global` in the log | Run the `icacls` command from step 3. The next stream picks it up; no restart. |
+| `RTSS isn't running, so the cap does nothing` | Start RTSS and turn on **Start with Windows**. |
+| The log shows `120 fps for …`, the game runs uncapped | Restart the game: it started before the stream. A per-game profile in RTSS overrides Global; remove its limit. |
+| No `rtss:` lines at all | The runner is off. Check with `punktfunk-host plugins status`. |
 
 ## Configure
 
@@ -59,9 +99,11 @@ A saved change applies to the next stream; no restart.
 
 ## CLI
 
+Run each through the full command in [Check it works](#check-it-works), with the verb at the end.
+
 | Command | What it does |
 |---|---|
-| `doctor` | The precondition ladder, the current limit, and any restore still pending. |
+| `doctor` | Every setup step, the current limit, and any restore still pending. |
 | `cap <hz>` | Cap now, as a stream at that refresh would. |
 | `restore` | Put the journaled limit back now. |
 

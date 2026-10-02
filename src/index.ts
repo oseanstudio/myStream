@@ -1,10 +1,11 @@
 // The plugin entry the runner discovers. Startup order: restore first (a previous life may have
-// died mid-stream with its cap in place), then subscribe, then park.
+// died mid-stream with its cap in place), subscribe, log any setup step still missing, then park.
 import { definePluginKit, HostClient } from "@punktfunk/plugin-kit";
 import { Effect, Layer, Queue } from "effect";
 import pkg from "../package.json" with { type: "json" };
+import { rtssRunning, setupChecks, writable } from "./checks.js";
 import { RtssConfig } from "./config.js";
-import { RtssLimiter } from "./limiter.js";
+import { globalTemplate, RtssLimiter } from "./limiter.js";
 import { capFor, describe, parseRefresh } from "./profile.js";
 
 export const PLUGIN_NAME = "rtss";
@@ -81,7 +82,22 @@ const plugin = definePluginKit({
 				for (const off of offs) off();
 			}),
 		);
-		yield* Effect.logInfo(`rtss: ready — ${yield* limiter.profile}`);
+		// The runner IS LocalService, so a real write probe answers the ACL question here.
+		const profile = yield* limiter.profile;
+		const { installDir } = yield* config.load;
+		const failed = setupChecks(
+			installDir,
+			profile,
+			globalTemplate(installDir),
+			writable(profile),
+		).filter(({ ok }) => ok === false);
+		for (const { label, remedy } of failed)
+			yield* Effect.logError(`rtss: FAIL ${label} → ${remedy}`);
+		yield* Effect.logInfo(
+			failed.length === 0
+				? `rtss: ready — ${profile}`
+				: "rtss: streams won't be capped until the FAIL lines above are fixed",
+		);
 
 		while (true) {
 			const ev = yield* Queue.take(queue);
@@ -94,7 +110,12 @@ const plugin = definePluginKit({
 						const hz = parseRefresh(ev.mode);
 						if (hz === undefined)
 							return `no refresh in mode "${ev.mode}" — leaving RTSS alone`;
-						return yield* limiter.apply(ev.key, capFor(hz, offset));
+						const capped = yield* limiter.apply(ev.key, capFor(hz, offset));
+						if ((yield* Effect.promise(rtssRunning)) === false)
+							yield* Effect.logWarning(
+								"rtss: RTSS isn't running, so the cap does nothing until it starts",
+							);
+						return capped;
 					}
 					case "stopped":
 						return yield* limiter.release(ev.key);

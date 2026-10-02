@@ -10,6 +10,7 @@ import {
 	statePath,
 } from "@punktfunk/plugin-kit";
 import { Context, Data, Effect, Layer, Ref } from "effect";
+import { grantCommand } from "./checks.js";
 import { RtssConfig } from "./config.js";
 import {
 	describe,
@@ -81,7 +82,7 @@ export class RtssLimiter extends Context.Service<RtssLimiter, LimiterService>()(
 					try: () => fs.readFileSync(file, "latin1"),
 					catch: (cause) =>
 						new RtssError({
-							detail: `cannot read ${file} — run: doctor`,
+							detail: `can't read ${file} → ${grantCommand(path.dirname(file))}`,
 							cause,
 						}),
 				});
@@ -91,7 +92,7 @@ export class RtssLimiter extends Context.Service<RtssLimiter, LimiterService>()(
 					try: () => fs.writeFileSync(file, text, "latin1"),
 					catch: (cause) =>
 						new RtssError({
-							detail: `cannot write ${file} — run: doctor`,
+							detail: `can't write ${file} → ${grantCommand(path.dirname(file))}`,
 							cause,
 						}),
 				});
@@ -109,7 +110,7 @@ export class RtssLimiter extends Context.Service<RtssLimiter, LimiterService>()(
 					},
 					catch: (cause) =>
 						new RtssError({
-							detail: `cannot create ${file} — run: doctor`,
+							detail: `can't create ${file} → ${grantCommand(path.dirname(file))}`,
 							cause,
 						}),
 				});
@@ -146,7 +147,7 @@ export class RtssLimiter extends Context.Service<RtssLimiter, LimiterService>()(
 					Effect.mapError(
 						(e) =>
 							new RtssError({
-								detail: `cannot write ${journal}`,
+								detail: `can't write ${journal}`,
 								cause: e.cause,
 							}),
 					),
