@@ -2,6 +2,7 @@
 // drive or a mounted share. Each platform folder there is scanned, so a title RomM lists plays
 // from where it already is instead of downloading. The folder adds no titles of its own: what
 // RomM does not list there (an update, a DLC folder) is left out.
+import * as fs from "node:fs";
 import * as path from "node:path";
 import type { Config, RomRoot } from "@rom-manager/contract";
 import type { RomCandidate } from "../scanner.js";
@@ -26,9 +27,18 @@ export const libraryFolders = (config: Pick<Config, "sources">): string[] => [
 	),
 ];
 
+/** Compared resolved: a root typed under `/home` and a library under `/var/home` can be one folder. */
 const inside = (child: string, parent: string): boolean => {
-	const rel = path.relative(parent, child);
+	const rel = path.relative(real(parent), real(child));
 	return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+};
+
+const real = (p: string): string => {
+	try {
+		return fs.realpathSync(p);
+	} catch {
+		return p;
+	}
 };
 
 /**

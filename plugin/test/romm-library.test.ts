@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import { resolveConfig } from "@rom-manager/contract";
 import {
 	libraryFolders,
@@ -30,6 +33,34 @@ const config = resolveConfig({
 });
 
 describe("a RomM library folder on this host", () => {
+	test("a configured root under a linked home covers the same folder", () => {
+		// Fedora Atomic: the root typed under `/var/home`, the library under `/home`.
+		const base = fs.realpathSync(
+			fs.mkdtempSync(path.join(os.tmpdir(), "pf-linkhome-")),
+		);
+		fs.mkdirSync(path.join(base, "var/home/u/roms/ps2"), { recursive: true });
+		fs.symlinkSync(path.join(base, "var/home"), path.join(base, "home"));
+		try {
+			const linked = resolveConfig({
+				roots: [
+					{ dir: path.join(base, "var/home/u/roms/ps2"), platform: "ps2" },
+				],
+				sources: [
+					{
+						kind: "romm",
+						url: "http://romm.lan",
+						token: "t",
+						libraryFolder: path.join(base, "home/u/roms"),
+					},
+				],
+			});
+			const roots = libraryRoots(linked, () => ["ps2"], platformOfFolder([]));
+			expect(roots).toEqual([]);
+		} finally {
+			fs.rmSync(base, { recursive: true, force: true });
+		}
+	});
+
 	test("each platform folder in it is a root, unless a configured root covers it", () => {
 		const roots = libraryRoots(
 			config,
