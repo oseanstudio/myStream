@@ -6,6 +6,12 @@ import * as path from "node:path";
 import { type CliCommand, runPluginCli } from "@punktfunk/plugin-kit";
 import { Effect } from "effect";
 import pkg from "../package.json" with { type: "json" };
+import {
+	type Check,
+	rtssRunning,
+	runnerMayWrite,
+	setupChecks,
+} from "./checks.js";
 import { RtssConfig } from "./config.js";
 import { PLUGIN_NAME, type RtssServices, rtssLayer } from "./index.js";
 import { globalTemplate, RtssLimiter } from "./limiter.js";
@@ -13,59 +19,36 @@ import { capFor, describe } from "./profile.js";
 
 const print = (line: string) => Effect.sync(() => console.log(line));
 
-/** A real ACL check: open the profile for write, or create in its folder while it is not there yet. */
-const writable = (file: string): boolean => {
-	const probe = fs.existsSync(file)
-		? file
-		: path.join(path.dirname(file), `.pf-rtss-${process.pid}`);
-	try {
-		fs.closeSync(fs.openSync(probe, probe === file ? "r+" : "w"));
-		if (probe !== file) fs.unlinkSync(probe);
-		return true;
-	} catch {
-		return false;
-	}
-};
-
 const commands: Record<string, CliCommand<RtssServices>> = {
 	doctor: {
 		summary:
-			"Check RTSS is installed and its Global profile is writable — exits non-zero if not",
+			"Check RTSS is installed, running, and writable by the runner — exits non-zero if not",
 		offline: true,
 		run: () =>
 			Effect.gen(function* () {
 				const { installDir, enabled, offset } = yield* (yield* RtssConfig).load;
 				const limiter = yield* RtssLimiter;
 				const profile = yield* limiter.profile;
-				const checks: ReadonlyArray<readonly [boolean, string, string]> = [
-					[
-						process.platform === "win32",
-						"Windows host",
-						"RTSS is Windows-only; this plugin idles elsewhere",
-					],
-					[
-						fs.existsSync(path.join(installDir, "RTSS.exe")),
-						`RTSS in ${installDir}`,
-						"install RTSS, or set installDir in config.json",
-					],
-					[
-						fs.existsSync(profile) || fs.existsSync(globalTemplate(installDir)),
-						"Global profile or its template present",
-						"reinstall RTSS — ProfileTemplates\\Global is missing",
-					],
-					[
-						writable(profile),
-						"Profiles folder writable by this account",
-						`icacls "${path.dirname(profile)}" /grant "NT AUTHORITY\\LocalService:(OI)(CI)M"`,
-					],
+				const checks: ReadonlyArray<Check> = [
+					...setupChecks(
+						installDir,
+						profile,
+						globalTemplate(installDir),
+						yield* Effect.promise(() => runnerMayWrite(path.dirname(profile))),
+					),
+					{
+						ok: yield* Effect.promise(rtssRunning),
+						label: "RTSS running",
+						remedy:
+							"start RTSS and turn on its Start with Windows; it enforces the cap inside the game",
+					},
 				];
-				for (const [ok, label, remedy] of checks) {
-					yield* print(`${ok ? "ok  " : "FAIL"}  ${label}`);
-					if (!ok) yield* print(`        → ${remedy}`);
+				for (const { ok, label, remedy } of checks) {
+					yield* print(
+						`${ok === undefined ? "??  " : ok ? "ok  " : "FAIL"}  ${label}`,
+					);
+					if (ok === false) yield* print(`        → ${remedy}`);
 				}
-				yield* print(
-					"        the runner writes as NT AUTHORITY\\LocalService — grant that account, not yourself",
-				);
 				const pending = yield* limiter.pending;
 				yield* print(
 					fs.existsSync(profile)
@@ -77,7 +60,7 @@ const commands: Record<string, CliCommand<RtssServices>> = {
 				);
 				if (pending !== undefined)
 					yield* print(`restore pending: ${describe(pending)} — run: restore`);
-				const failed = checks.filter(([ok]) => !ok).length;
+				const failed = checks.filter(({ ok }) => ok === false).length;
 				if (failed > 0)
 					return yield* Effect.fail(new Error(`${failed} check(s) failed`));
 			}),

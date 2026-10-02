@@ -108,7 +108,7 @@ describe("limiter", () => {
 	test("a Profiles folder we cannot write fails apply and writes no journal", async () => {
 		fs.rmSync(path.dirname(profile), { recursive: true });
 		await expect(run((l) => l.apply("native:tv", HZ60))).rejects.toThrow(
-			/cannot create/,
+			/can't create .*S-1-5-19/,
 		);
 		expect(fs.existsSync(journal)).toBe(false);
 	});
