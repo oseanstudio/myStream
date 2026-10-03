@@ -4,9 +4,9 @@
 import * as path from "node:path";
 import type { Skipped } from "@rom-manager/contract";
 import type { Platform } from "../platforms.js";
-import type { RomCandidate } from "../scanner.js";
+import type { RemoteTitle, RomCandidate } from "../scanner.js";
 import type { Rom } from "./client.js";
-import { layoutOf } from "./layout.js";
+import { isComplete, type Layout, layoutOf } from "./layout.js";
 import { platformIdForSlug } from "./platforms.js";
 
 const ARCHIVE_EXTS = new Set([".zip", ".7z"]);
@@ -174,8 +174,25 @@ export const rommCandidates = (params: {
 							},
 						}
 					: {}),
+				install: installOf(layout, rom, root),
 			},
 		});
 	}
 	return { candidates, skipped };
+};
+
+/** Installed once every file is in the download folder at its full size. */
+const installOf = (
+	layout: Layout,
+	rom: Rom,
+	root: string,
+): NonNullable<RemoteTitle["install"]> => {
+	const size =
+		layout.files.reduce((n, f) => n + Math.max(0, f.size), 0) ||
+		(rom.fs_size_bytes ?? 0);
+	return {
+		state: isComplete(layout) ? "installed" : "missing",
+		...(size > 0 ? { size_bytes: size } : {}),
+		target: root,
+	};
 };

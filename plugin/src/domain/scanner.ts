@@ -38,6 +38,12 @@ export interface RemoteTitle {
 	players?: number;
 	region?: string;
 	art?: { portrait?: string; hero?: string };
+	/** Whether its files are in the download folder yet, for the host's install and remove. */
+	install?: {
+		state: "installed" | "missing";
+		size_bytes?: number;
+		target?: string;
+	};
 }
 
 /** One launchable candidate produced by the scan. */

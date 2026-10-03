@@ -290,6 +290,7 @@ export const computeDesired = (params: {
 		} else if (p.parsed.regions.length > 0) {
 			entry.region = p.parsed.regions.join(", ");
 		}
+		if (remote?.install) entry.install = remote.install;
 		// A remote library knows what a file name cannot; the host's sources match on the ids.
 		if (remote?.description) entry.description = remote.description;
 		if (remote?.developer) entry.developer = remote.developer;
