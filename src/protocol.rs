@@ -51,32 +51,11 @@ pub struct TokenError;
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Command {
     List,
-    Create {
-        name: String,
-        account: String,
-        #[serde(default)]
-        autostart: bool,
-    },
-    Start {
-        id: SeatId,
-    },
-    Stop {
-        id: SeatId,
-    },
-    Delete {
-        id: SeatId,
-    },
+    Create(CreateSeat),
+    Start { id: SeatId },
+    Stop { id: SeatId },
+    Delete { id: SeatId },
     Doctor,
-}
-
-impl Command {
-    pub fn create(request: CreateSeat) -> Self {
-        Self::Create {
-            name: request.name,
-            account: request.account,
-            autostart: request.autostart,
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -140,8 +119,6 @@ impl Response {
 pub struct ApiError {
     pub code: ErrorCode,
     pub message: String,
-    #[serde(default)]
-    pub retryable: bool,
 }
 
 impl ApiError {
@@ -149,13 +126,7 @@ impl ApiError {
         Self {
             code,
             message: message.into(),
-            retryable: false,
         }
-    }
-
-    pub fn retryable(mut self) -> Self {
-        self.retryable = true;
-        self
     }
 }
 

@@ -127,7 +127,10 @@ impl<B: PlatformBackend> ControlServer<B> {
                     let service = self.service.clone();
                     workers.push(std::thread::spawn(move || {
                         let _permit = permit;
-                        let _ = handle_connection(stream, peer, config, token, service);
+                        if let Err(error) = handle_connection(stream, peer, config, token, service)
+                        {
+                            tracing::warn!(%peer, %error, "control connection failed");
+                        }
                     }));
                 }
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
@@ -274,6 +277,7 @@ fn handle_connection<B: PlatformBackend>(
         }
     };
     let response = if !token_matches(&expected_token, &request.bearer) {
+        tracing::warn!(%peer, "control request rejected: bearer mismatch");
         Response::error(ApiError::new(
             ErrorCode::Unauthorized,
             "missing or invalid control bearer",
@@ -525,7 +529,7 @@ pub enum ClientError {
 mod tests {
     use super::*;
     use crate::backend::{BackendError, PlatformBackend};
-    use crate::model::{Ledger, PortPool, RuntimeStatus, Seat};
+    use crate::model::{Ledger, RuntimeStatus, Seat};
     use crate::protocol::{CommandResult, Diagnostic};
     use std::io::Read as _;
 
@@ -559,7 +563,7 @@ mod tests {
     }
 
     fn service(path: &Path) -> Arc<SeatService<FakeBackend>> {
-        Arc::new(SeatService::open(path, FakeBackend, PortPool::default()).unwrap())
+        Arc::new(SeatService::open(path, FakeBackend).unwrap())
     }
 
     #[test]

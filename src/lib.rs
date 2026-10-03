@@ -14,6 +14,7 @@ pub mod backend;
 mod bootstrap;
 pub mod cli;
 pub mod control;
+pub mod logging;
 pub mod model;
 pub mod paths;
 pub mod persistence;
@@ -25,7 +26,7 @@ pub mod windows;
 
 pub use backend::{BackendError, PlatformBackend, UnsupportedBackend};
 pub use control::{ClientError, ControlClient, ControlError, ControlServer};
-pub use model::{CreateSeat, Ledger, PortPool, RuntimeState, RuntimeStatus, Seat, SeatId};
+pub use model::{CreateSeat, Ledger, RuntimeState, RuntimeStatus, Seat, SeatId};
 pub use persistence::{LedgerStore, SecretRoot, StoreError};
 pub use protocol::{Command, CommandResult, Request, Response};
 pub use service::SeatService;

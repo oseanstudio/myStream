@@ -8,7 +8,7 @@
 //! serializes backend calls because four seats do not need rollback races.
 
 use crate::backend::{BackendError, PlatformBackend};
-use crate::model::{CreateSeat, Ledger, PortPool, RuntimeState, RuntimeStatus, SeatId};
+use crate::model::{CreateSeat, Ledger, RuntimeState, RuntimeStatus, SeatId};
 use crate::persistence::{LedgerStore, StoreError};
 use crate::protocol::{
     ApiError, Command, CommandResult, Diagnostic, DiagnosticLevel, DoctorReport, ErrorCode,
@@ -18,18 +18,16 @@ use std::sync::{Mutex, MutexGuard};
 
 pub struct SeatService<B> {
     backend: B,
-    pool: PortPool,
     store: LedgerStore,
     ledger: Mutex<Ledger>,
 }
 
 impl<B: PlatformBackend> SeatService<B> {
-    pub fn open(root: impl AsRef<Path>, backend: B, pool: PortPool) -> Result<Self, StoreError> {
+    pub fn open(root: impl AsRef<Path>, backend: B) -> Result<Self, StoreError> {
         let store = LedgerStore::open(root)?;
         let ledger = store.load()?;
         Ok(Self {
             backend,
-            pool,
             store,
             ledger: Mutex::new(ledger),
         })
@@ -46,15 +44,7 @@ impl<B: PlatformBackend> SeatService<B> {
     pub fn dispatch(&self, command: Command) -> Result<CommandResult, ApiError> {
         match command {
             Command::List => self.list(),
-            Command::Create {
-                name,
-                account,
-                autostart,
-            } => self.create(CreateSeat {
-                name,
-                account,
-                autostart,
-            }),
+            Command::Create(request) => self.create(request),
             Command::Start { id } => self.start(&id),
             Command::Stop { id } => self.stop(&id),
             Command::Delete { id } => self.delete(&id),
@@ -99,7 +89,7 @@ impl<B: PlatformBackend> SeatService<B> {
     fn create(&self, request: CreateSeat) -> Result<CommandResult, ApiError> {
         let mut current = self.lock();
         let mut next = current.clone();
-        let seat = next.allocate(request, &self.pool).map_err(ApiError::from)?;
+        let seat = next.allocate(request).map_err(ApiError::from)?;
         self.backend.provision(&seat).map_err(ApiError::from)?;
         if let Err(error) = self.commit(&mut current, next) {
             // The account exists but no ledger row does, so delete could never reach it.

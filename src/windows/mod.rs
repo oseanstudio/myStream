@@ -25,10 +25,9 @@ use crate::persistence::SecretRoot;
 use crate::protocol::{Diagnostic, DiagnosticLevel};
 use accounts::AccountManager;
 use credentials::CredentialStore;
-use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream};
 use std::path::Path;
-use std::time::Duration;
 use supervisor::Supervisor;
+use util::port_open;
 use util::{WinResult, backend_error, io_error, require_local_system};
 use windows::Wdk::System::SystemServices::RtlGetVersion;
 use windows::Win32::System::SystemInformation::{
@@ -358,12 +357,4 @@ fn seat_diagnostic(level: DiagnosticLevel, code: &str, message: String, seat: &S
         message,
         seat_id: Some(seat.id.clone()),
     }
-}
-
-fn port_open(port: u16) -> bool {
-    TcpStream::connect_timeout(
-        &SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port),
-        Duration::from_millis(100),
-    )
-    .is_ok()
 }

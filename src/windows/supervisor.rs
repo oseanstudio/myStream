@@ -14,12 +14,11 @@ use crate::persistence::SecretRoot;
 use crate::windows::accounts::AccountManager;
 use crate::windows::process::{self, ChildProcess, Job};
 use crate::windows::rdp;
-use crate::windows::util::{WinResult, backend_error, io_error};
+use crate::windows::util::{WinResult, backend_error, io_error, port_open};
 use crate::windows::wts;
 use rand::RngCore as _;
 use std::collections::HashMap;
 use std::ffi::OsString;
-use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -659,14 +658,6 @@ fn ensure_ports_free(seat: &Seat) -> WinResult<()> {
         }
     }
     Ok(())
-}
-
-fn port_open(port: u16) -> bool {
-    TcpStream::connect_timeout(
-        &SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port),
-        Duration::from_millis(100),
-    )
-    .is_ok()
 }
 
 fn sleep_stoppable(stop: &AtomicBool, duration: Duration) -> bool {

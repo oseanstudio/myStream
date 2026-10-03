@@ -3,7 +3,6 @@ use punktfunk_seats::backend::PlatformBackend;
 use punktfunk_seats::backend::UnsupportedBackend;
 use punktfunk_seats::cli::{self, Cli};
 use punktfunk_seats::control::{ClientError, ControlClient, ControlServer};
-use punktfunk_seats::model::PortPool;
 use punktfunk_seats::protocol::{ApiError, ErrorCode, Response};
 use punktfunk_seats::service::SeatService;
 use std::net::SocketAddr;
@@ -11,6 +10,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 fn main() {
+    punktfunk_seats::logging::to_stderr();
     punktfunk_seats::tls::install_default_provider();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let json = args.iter().any(|argument| argument == "--json");
@@ -112,7 +112,7 @@ fn serve(root: PathBuf, bind: SocketAddr) -> i32 {
 }
 
 fn serve_with_backend<B: PlatformBackend>(root: PathBuf, bind: SocketAddr, backend: B) -> i32 {
-    let service = match SeatService::open(&root, backend, PortPool::default()) {
+    let service = match SeatService::open(&root, backend) {
         Ok(service) => Arc::new(service),
         Err(error) => {
             return report_error(1, ErrorCode::Persistence, error.to_string(), false);

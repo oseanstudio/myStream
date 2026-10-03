@@ -1,5 +1,5 @@
 use punktfunk_seats::backend::{BackendError, PlatformBackend};
-use punktfunk_seats::model::{CreateSeat, Ledger, PortPool, RuntimeState, RuntimeStatus, Seat};
+use punktfunk_seats::model::{CreateSeat, Ledger, RuntimeState, RuntimeStatus, Seat};
 use punktfunk_seats::persistence::{LEDGER_FILE, LedgerStore};
 use punktfunk_seats::protocol::{Command, CommandResult, Diagnostic, ErrorCode};
 use punktfunk_seats::service::SeatService;
@@ -92,7 +92,7 @@ impl PlatformBackend for FakeBackend {
 }
 
 fn create(name: &str, account: &str, autostart: bool) -> Command {
-    Command::create(CreateSeat {
+    Command::Create(CreateSeat {
         name: name.into(),
         account: account.into(),
         autostart,
@@ -103,7 +103,7 @@ fn create(name: &str, account: &str, autostart: bool) -> Command {
 fn command_dispatch_persists_runtime_and_calls_only_the_backend_seam() {
     let temp = tempfile::tempdir().unwrap();
     let backend = FakeBackend::default();
-    let service = SeatService::open(temp.path(), backend.clone(), PortPool::default()).unwrap();
+    let service = SeatService::open(temp.path(), backend.clone()).unwrap();
 
     let created = service.dispatch(create("Desk", "pf-desk", true)).unwrap();
     let seat = match created {
@@ -157,7 +157,7 @@ fn command_dispatch_persists_runtime_and_calls_only_the_backend_seam() {
 fn startup_starts_autostart_only_and_refreshes_other_seats() {
     let temp = tempfile::tempdir().unwrap();
     let backend = FakeBackend::default();
-    let service = SeatService::open(temp.path(), backend.clone(), PortPool::default()).unwrap();
+    let service = SeatService::open(temp.path(), backend.clone()).unwrap();
     let auto = match service.dispatch(create("Auto", "pf-auto", true)).unwrap() {
         CommandResult::Created { seat } => seat,
         other => panic!("unexpected result: {other:?}"),
@@ -185,8 +185,7 @@ fn startup_starts_autostart_only_and_refreshes_other_seats() {
 #[test]
 fn duplicate_create_is_a_structured_conflict() {
     let temp = tempfile::tempdir().unwrap();
-    let service =
-        SeatService::open(temp.path(), FakeBackend::default(), PortPool::default()).unwrap();
+    let service = SeatService::open(temp.path(), FakeBackend::default()).unwrap();
     service.dispatch(create("Desk", "pf-desk", false)).unwrap();
     let error = service
         .dispatch(create("desk", "PF-DESK-2", false))
@@ -201,14 +200,11 @@ fn ledger_recovers_the_last_valid_backup_and_newer_temporary() {
     let mut first = Ledger::new();
     first.generation = 1;
     first
-        .allocate(
-            CreateSeat {
-                name: "First".into(),
-                account: "pf-first".into(),
-                autostart: false,
-            },
-            &PortPool::default(),
-        )
+        .allocate(CreateSeat {
+            name: "First".into(),
+            account: "pf-first".into(),
+            autostart: false,
+        })
         .unwrap();
     store.save(&first).unwrap();
 

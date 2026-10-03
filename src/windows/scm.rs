@@ -11,7 +11,6 @@
 
 use crate::cli::{self, ServiceCommand};
 use crate::control::ControlServer;
-use crate::model::PortPool;
 use crate::persistence::LedgerStore;
 use crate::service::SeatService;
 use crate::windows::accounts;
@@ -459,9 +458,11 @@ fn run_service() -> WinResult<()> {
         .map_err(|error| io_error("service_run", "set START_PENDING", error))?;
 
     let root = cli::default_root();
+    crate::logging::to_file(&root);
+    tracing::info!(root = %root.display(), "seat supervisor starting");
     let backend = WindowsBackend::open(&root)?;
     let service = Arc::new(
-        SeatService::open(&root, backend.clone(), PortPool::default())
+        SeatService::open(&root, backend.clone())
             .map_err(|error| io_error("service_run", "open seat ledger", error))?,
     );
     let reconcile_service = service.clone();

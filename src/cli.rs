@@ -178,7 +178,7 @@ fn parse_ctl(args: &[String]) -> Result<Cli, CliError> {
             no_args(&rest[1..], "list")?;
             Command::List
         }
-        "create" => Command::create(parse_create(&rest[1..])?),
+        "create" => Command::Create(parse_create(&rest[1..])?),
         "start" => Command::Start {
             id: one_id(&rest[1..], "start")?,
         },
@@ -264,12 +264,9 @@ pub fn render_response(response: &Response, json: bool) -> Result<String, serde_
 
 fn render_human(response: &Response) -> String {
     match response {
-        Response::Error { error, .. } => format!(
-            "error[{}]: {}{}\n",
-            error_code(error.code),
-            error.message,
-            if error.retryable { " (retryable)" } else { "" }
-        ),
+        Response::Error { error, .. } => {
+            format!("error[{}]: {}\n", error_code(error.code), error.message)
+        }
         Response::Success { result, .. } => match result {
             CommandResult::List { seats } => {
                 if seats.is_empty() {
@@ -423,11 +420,11 @@ mod tests {
             Cli::Ctl {
                 root: "/tmp/seats".into(),
                 json: true,
-                command: Command::Create {
+                command: Command::Create(CreateSeat {
                     name: "Desk".into(),
                     account: "pf-desk".into(),
                     autostart: true,
-                },
+                }),
             }
         );
     }

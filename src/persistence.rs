@@ -146,9 +146,13 @@ impl SecretRoot {
         Ok(())
     }
 
+    /// Re-checks the root is still a real directory reached through no link.
+    ///
+    /// The DACL is applied once in [`SecretRoot::open`]. Re-applying it per
+    /// access costs two `icacls` processes each time and would only defend
+    /// against someone who can already write inside a SYSTEM-only directory,
+    /// while the link check is cheap and is the guard that matters.
     fn harden(&self) -> io::Result<()> {
-        reject_links_in_path(&self.root)?;
-        crate::paths::create_secret_dir(&self.root)?;
         reject_links_in_path(&self.root)
     }
 

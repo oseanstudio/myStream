@@ -56,8 +56,6 @@ impl SeatId {
     pub fn random() -> Self {
         let mut bytes = [0_u8; 16];
         rand::rng().fill_bytes(&mut bytes);
-        bytes[6] = (bytes[6] & 0x0f) | 0x40;
-        bytes[8] = (bytes[8] & 0x3f) | 0x80;
         Self(hex::encode(bytes))
     }
 
@@ -221,28 +219,22 @@ impl Ledger {
         Ok(())
     }
 
-    pub fn allocate(
-        &mut self,
-        request: CreateSeat,
-        pool: &PortPool,
-    ) -> Result<Seat, ValidationError> {
+    pub fn allocate(&mut self, request: CreateSeat) -> Result<Seat, ValidationError> {
         let id = loop {
             let id = SeatId::random();
             if !self.seats.iter().any(|seat| seat.id == id) {
                 break id;
             }
         };
-        self.allocate_with_id(request, pool, id)
+        self.allocate_with_id(request, id)
     }
 
-    pub fn allocate_with_id(
+    fn allocate_with_id(
         &mut self,
         request: CreateSeat,
-        pool: &PortPool,
         id: SeatId,
     ) -> Result<Seat, ValidationError> {
         self.validate()?;
-        pool.validate()?;
         if self.seats.len() == MAX_SEATS {
             return Err(ValidationError::TooManySeats(MAX_SEATS + 1));
         }
@@ -257,10 +249,10 @@ impl Ledger {
             .flat_map(|seat| [seat.native_port, seat.mgmt_port])
             .collect();
         let display_slot = first_free(&DISPLAY_SLOTS, &used_slots, "display slot")?;
-        let native_port = first_free(&pool.native, &used_ports, "native port")?;
+        let native_port = first_free(&DEFAULT_NATIVE_PORTS, &used_ports, "native port")?;
         let mut ports_with_native = used_ports;
         ports_with_native.insert(native_port);
-        let mgmt_port = first_free(&pool.mgmt, &ports_with_native, "mgmt port")?;
+        let mgmt_port = first_free(&DEFAULT_MGMT_PORTS, &ports_with_native, "mgmt port")?;
         let seat = Seat {
             id,
             name: request.name,
@@ -305,33 +297,6 @@ impl CreateSeat {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PortPool {
-    pub native: [u16; MAX_SEATS],
-    pub mgmt: [u16; MAX_SEATS],
-}
-
-impl Default for PortPool {
-    fn default() -> Self {
-        Self {
-            native: DEFAULT_NATIVE_PORTS,
-            mgmt: DEFAULT_MGMT_PORTS,
-        }
-    }
-}
-
-impl PortPool {
-    pub fn validate(&self) -> Result<(), ValidationError> {
-        let mut ports = HashSet::new();
-        for port in self.native.into_iter().chain(self.mgmt) {
-            if port == 0 || RESERVED_PORTS.contains(&port) || !ports.insert(port) {
-                return Err(ValidationError::InvalidPortPool);
-            }
-        }
-        Ok(())
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ValidationError {
     #[error("ledger schema {0} is unsupported")]
@@ -352,8 +317,6 @@ pub enum ValidationError {
     Duplicate { kind: &'static str, value: String },
     #[error("runtime status detail exceeds 512 bytes")]
     RuntimeDetailTooLong,
-    #[error("the port pool contains zero or duplicate ports")]
-    InvalidPortPool,
     #[error("no free {0} remains")]
     NoAllocation(&'static str),
 }
@@ -422,12 +385,11 @@ mod tests {
     #[test]
     fn allocation_uses_the_reserved_resources_and_reuses_only_freed_ones() {
         let mut ledger = Ledger::new();
-        let pool = PortPool::default();
         let first_id = SeatId::parse("01".repeat(16)).unwrap();
         let first = ledger
-            .allocate_with_id(request(1), &pool, first_id.clone())
+            .allocate_with_id(request(1), first_id.clone())
             .unwrap();
-        let second = ledger.allocate(request(2), &pool).unwrap();
+        let second = ledger.allocate(request(2)).unwrap();
         assert_eq!(
             (first.display_slot, first.native_port, first.mgmt_port),
             (12, 9778, 47995)
@@ -438,7 +400,7 @@ mod tests {
         );
         assert_eq!(ledger.seat(&first_id).unwrap().id, first_id);
         ledger.remove(&first_id).unwrap();
-        let replacement = ledger.allocate(request(3), &pool).unwrap();
+        let replacement = ledger.allocate(request(3)).unwrap();
         assert_eq!(replacement.display_slot, 12);
         assert_ne!(replacement.id, first_id);
     }
@@ -448,7 +410,7 @@ mod tests {
         let status = RuntimeStatus::failed("€".repeat(300));
         assert!(status.detail.as_ref().unwrap().len() <= MAX_RUNTIME_DETAIL);
         let mut ledger = Ledger::new();
-        let mut seat = ledger.allocate(request(1), &PortPool::default()).unwrap();
+        let mut seat = ledger.allocate(request(1)).unwrap();
         seat.runtime = status;
         ledger.seats = vec![seat];
         assert!(ledger.validate().is_ok());
@@ -457,7 +419,7 @@ mod tests {
     #[test]
     fn console_host_and_control_ports_are_never_seat_ports() {
         let mut ledger = Ledger::new();
-        let mut seat = ledger.allocate(request(1), &PortPool::default()).unwrap();
+        let mut seat = ledger.allocate(request(1)).unwrap();
         for port in RESERVED_PORTS {
             seat.native_port = port;
             ledger.seats = vec![seat.clone()];
@@ -466,16 +428,21 @@ mod tests {
                 Err(ValidationError::InvalidPort("native", found)) if found == port
             ));
         }
-        let mut pool = PortPool::default();
-        pool.mgmt[0] = CONSOLE_MGMT_PORT;
-        assert_eq!(pool.validate(), Err(ValidationError::InvalidPortPool));
+        for port in RESERVED_PORTS {
+            seat.native_port = DEFAULT_NATIVE_PORTS[0];
+            seat.mgmt_port = port;
+            ledger.seats = vec![seat.clone()];
+            assert!(matches!(
+                ledger.validate(),
+                Err(ValidationError::InvalidPort("mgmt", found)) if found == port
+            ));
+        }
     }
 
     #[test]
     fn validation_rejects_every_cross_seat_collision() {
         let mut ledger = Ledger::new();
-        let pool = PortPool::default();
-        let mut second = ledger.allocate(request(1), &pool).unwrap();
+        let mut second = ledger.allocate(request(1)).unwrap();
         let first = second.clone();
         second.id = SeatId::parse("ab".repeat(16)).unwrap();
         second.name = "Other".into();
@@ -514,10 +481,10 @@ mod tests {
     fn allocation_stops_at_four_seats() {
         let mut ledger = Ledger::new();
         for n in 0..MAX_SEATS {
-            ledger.allocate(request(n), &PortPool::default()).unwrap();
+            ledger.allocate(request(n)).unwrap();
         }
         assert!(matches!(
-            ledger.allocate(request(MAX_SEATS), &PortPool::default()),
+            ledger.allocate(request(MAX_SEATS)),
             Err(ValidationError::TooManySeats(5))
         ));
     }
@@ -531,7 +498,7 @@ mod tests {
             Err(ValidationError::UnsupportedSchema(2))
         ));
         ledger.schema_version = LEDGER_SCHEMA_VERSION;
-        ledger.allocate(request(0), &PortPool::default()).unwrap();
+        ledger.allocate(request(0)).unwrap();
         ledger.seats[0].display_slot = 11;
         assert!(matches!(
             ledger.validate(),
