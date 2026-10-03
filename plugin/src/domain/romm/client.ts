@@ -3,7 +3,7 @@
 // file names and a `.cue` still finds its tracks. A cut download resumes from its `.part`.
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { Readable } from "node:stream";
+import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { Schema } from "effect";
 
@@ -139,13 +139,16 @@ export const makeClient = (
 		extra: Record<string, string> = {},
 		timeout = true,
 		body?: RequestInit["body"],
+		signal?: AbortSignal,
 	): Promise<Response> => {
+		const stop =
+			signal ?? (timeout ? AbortSignal.timeout(TIMEOUT_MS) : undefined);
 		const res = await fetchImpl(`${base}${p}`, {
 			method,
 			headers: { ...auth, ...extra },
 			redirect: "manual",
 			...(body !== undefined ? { body } : {}),
-			...(timeout ? { signal: AbortSignal.timeout(TIMEOUT_MS) } : {}),
+			...(stop ? { signal: stop } : {}),
 		});
 		if (res.status >= 300 && res.status < 400) {
 			throw new RommError(
@@ -155,8 +158,12 @@ export const makeClient = (
 		if (!res.ok) throw new RommError(why(res.status));
 		return res;
 	};
-	const get = (p: string, extra: Record<string, string> = {}, timeout = true) =>
-		send("GET", p, extra, timeout);
+	const get = (
+		p: string,
+		extra: Record<string, string> = {},
+		timeout = true,
+		signal?: AbortSignal,
+	) => send("GET", p, extra, timeout, undefined, signal);
 
 	/** A save's bytes as multipart, the way RomM's upload routes take them. */
 	const upload = async (
@@ -263,9 +270,14 @@ export const makeClient = (
 		/**
 		 * Save one file to `dest` through a `.part` file, so a cut download never looks complete,
 		 * and resume from that `.part` when one is there. No timeout: a disc image over a slow link
-		 * takes as long as it takes.
+		 * takes as long as it takes. `signal` stops it with the `.part` kept; `onBytes` hears the
+		 * file's bytes on disk so far, resumed ones included.
 		 */
-		download: async (p: string, dest: string): Promise<void> => {
+		download: async (
+			p: string,
+			dest: string,
+			opts: { signal?: AbortSignal; onBytes?: (bytes: number) => void } = {},
+		): Promise<void> => {
 			fs.mkdirSync(path.dirname(dest), { recursive: true });
 			const part = `${dest}.part`;
 			let have = 0;
@@ -278,16 +290,29 @@ export const makeClient = (
 				p,
 				have > 0 ? { range: `bytes=${have}-` } : {},
 				false,
+				opts.signal,
 			);
 			// 206 continues the part; anything else is the whole file again.
 			const append = res.status === 206 && have > 0;
+			let written = append ? have : 0;
+			opts.onBytes?.(written);
 			if (res.body) {
-				await pipeline(
-					Readable.fromWeb(
-						res.body as import("node:stream/web").ReadableStream,
-					),
-					fs.createWriteStream(part, { flags: append ? "a" : "w" }),
+				const counted = new Transform({
+					transform(chunk: Buffer, _enc, done) {
+						written += chunk.length;
+						opts.onBytes?.(written);
+						done(null, chunk);
+					},
+				});
+				const from = Readable.fromWeb(
+					res.body as import("node:stream/web").ReadableStream,
 				);
+				const to = fs.createWriteStream(part, { flags: append ? "a" : "w" });
+				if (opts.signal) {
+					await pipeline(from, counted, to, { signal: opts.signal });
+				} else {
+					await pipeline(from, counted, to);
+				}
 			} else {
 				fs.writeFileSync(part, "");
 			}

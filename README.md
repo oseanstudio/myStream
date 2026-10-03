@@ -68,9 +68,11 @@ bunx punktfunk-plugin-rom-manager sync       # reconcile into the live library
 
 A [RomM](https://github.com/rommapp/romm) library is a source beside the local folders: every
 game on the server whose system an emulator here plays is listed, with RomM's name, details and
-cover. A game's files download into the source's folder the first time it starts (the host holds
-the launch for up to two minutes; a bigger game keeps downloading and is ready the next time), and
-a complete game plays without the server.
+cover, and marked "Not installed" with its size until its files are in the source's download
+folder. Start it from a client and its cover shows the download, with speed and time left, until
+the game starts; or install, pause, cancel and remove it from the game's page in the console. A
+download that stops resumes where it left off, and a complete game plays without the server.
+Removing a game deletes only what ROM Manager downloaded for it; its saves stay.
 
 A game this host already has on disk, the same file or folder under one of its own ROM folders,
 is listed once and plays from there: nothing is downloaded, and its saves and BIOS still follow
@@ -84,7 +86,8 @@ games RomM doesn't list: an update or a DLC folder beside the games stays out. A
 to read it when the host asks. A ROM folder you add yourself wins where the two overlap.
 
 In **Sources → RomM servers** add the address, a client API token (RomM: Settings → Client API
-Tokens, with the `roms.read` and `platforms.read` scopes), the library folder if this host has
+Tokens, with the `roms.read` and `platforms.read` scopes; add `assets.read`, `assets.write` and
+`firmware.read` for saves and BIOS), the library folder if this host has
 one, and a download folder, then allow ROM Manager to write to that folder when the host asks. In
 the config file:
 

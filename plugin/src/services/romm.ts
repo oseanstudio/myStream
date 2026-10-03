@@ -217,25 +217,107 @@ export const hostIdsOf = (
 		}),
 	);
 
-/** One download per title at a time; a launch while it runs waits for the same one. */
-const inFlight = new Map<string, Promise<void>>();
+/** A title's download under way. A launch, an install click, a pause and a cancel reach the same one. */
+export interface Job {
+	done: Promise<void>;
+	readonly abort: AbortController;
+	/** Why it was stopped: a pause keeps the partial files, a cancel discards them. */
+	stop?: "pause" | "cancel";
+	/** Bytes on disk and the title's total (0 when unknown), as the last chunk left them. */
+	bytes: { done: number; total: number };
+	phase?: string;
+}
 
-/** Fetch whatever of `layout` is missing, then write its playlist. */
+/** One download per title at a time. */
+export const inFlight = new Map<string, Job>();
+
+/** What a download tells its caller as it goes. */
+export interface DownloadHooks {
+	readonly progress?: (job: Job) => void;
+	/** Once it ends: `error` absent when every file arrived. */
+	readonly end?: (job: Job, error?: unknown) => void;
+}
+
+/** Sum of a layout's known file sizes. */
+export const sizeOf = (layout: Layout): number =>
+	layout.files.reduce((n, f) => n + Math.max(0, f.size), 0);
+
+/**
+ * Fetch whatever of `layout` is missing, then write its playlist. `onProgress` hears the title's
+ * bytes on disk (files already there count in full) and which file it is on, when there are
+ * several.
+ */
 export const fetchFiles = async (
 	client: Pick<RommClient, "download">,
 	romId: number,
 	layout: Layout,
+	opts: {
+		signal?: AbortSignal;
+		onProgress?: (done: number, total: number, phase?: string) => void;
+	} = {},
 ): Promise<void> => {
-	for (const f of missing(layout)) {
+	const total = sizeOf(layout);
+	const todo = missing(layout);
+	let base = total - todo.reduce((n, f) => n + Math.max(0, f.size), 0);
+	const count = layout.files.length;
+	for (const [i, f] of todo.entries()) {
 		const name = encodeURIComponent(f.rel.split("/").pop() ?? f.rel);
+		const phase =
+			count > 1 ? `File ${count - todo.length + i + 1} of ${count}` : undefined;
 		await client.download(
 			f.id !== undefined
 				? `/api/roms/${f.id}/files/content/${name}`
 				: `/api/roms/${romId}/content/${name}`,
 			`${layout.dir}/${f.rel}`,
+			{
+				...(opts.signal ? { signal: opts.signal } : {}),
+				onBytes: (n) => opts.onProgress?.(base + n, total, phase),
+			},
 		);
+		base += Math.max(0, f.size);
 	}
 	writePlaylist(layout);
+};
+
+/** `rom`'s download, started unless one already runs for `id`. */
+export const startDownload = (
+	id: string,
+	client: Pick<RommClient, "download">,
+	rom: Rom,
+	layout: Layout,
+	hooks: DownloadHooks = {},
+): Job => {
+	const running = inFlight.get(id);
+	if (running) return running;
+	const job: Job = {
+		done: Promise.resolve(),
+		abort: new AbortController(),
+		bytes: { done: 0, total: sizeOf(layout) },
+	};
+	job.done = fetchFiles(client, rom.id, layout, {
+		signal: job.abort.signal,
+		onProgress: (done, total, phase) => {
+			job.bytes = { done, total };
+			job.phase = phase;
+			hooks.progress?.(job);
+		},
+	})
+		.then(
+			() => hooks.end?.(job),
+			(e) => {
+				hooks.end?.(job, e);
+				throw e;
+			},
+		)
+		.finally(() => inFlight.delete(id));
+	// Past the hold nobody awaits it; an unhandled rejection would end the plugin.
+	job.done.catch((e) => {
+		if (!job.stop) {
+			console.warn(`romm: ${title(rom)} did not download — ${String(e)}`);
+		}
+	});
+	inFlight.set(id, job);
+	return job;
 };
 
 export interface HoldDeps {
@@ -262,19 +344,23 @@ export interface HoldDeps {
 	readonly stateDir?: string;
 }
 
+/** A folder game's launch file is the one its platform's marker names (`code/*.rpx`). */
+export const markersFor = (config: Config, rom: Rom) =>
+	resolvePlatforms(config.platforms).get(
+		platformIdForSlug(rom.platform_slug, rom.platform_fs_slug) ?? "",
+	)?.folder?.markers;
+
 /**
- * The `game.launching` hold. Not ours, or already complete on disk: returns at once. Otherwise the
- * files download while the host waits; past the hold they keep going, so the next launch finds
- * the game ready.
+ * What one of our RomM titles needs: its server's settings, its cached record and a client.
+ * `undefined` for an id that isn't a RomM one; fails when its server is off or gone.
  */
-export const rommHold = (
-	app: string | null | undefined,
-	deps: HoldDeps,
-): Effect.Effect<void, Error> =>
+export const resolveRomm = (
+	externalId: string,
+	deps: Pick<HoldDeps, "config" | "cache" | "client" | "fetchImpl">,
+) =>
 	Effect.gen(function* () {
-		const externalId = externalIdOfApp(app, (yield* deps.cache.get).hostIds);
-		const ref = externalId ? romIdOf(externalId) : undefined;
-		if (!externalId || !ref) return;
+		const ref = romIdOf(externalId);
+		if (!ref) return undefined;
 		const config = yield* deps.config.pipe(
 			Effect.mapError(
 				(e) => new Error(`ROM Manager's settings didn't load — ${String(e)}`),
@@ -296,11 +382,25 @@ export const rommHold = (
 			(rom) => rom.id === ref.romId,
 		);
 		const client = (deps.client ?? makeClient)(r.base, r.token, deps.fetchImpl);
-		// A folder game's launch file is the one its platform's marker names (`code/*.rpx`).
-		const markersOf = (rom: Rom) =>
-			resolvePlatforms(config.platforms).get(
-				platformIdForSlug(rom.platform_slug, rom.platform_fs_slug) ?? "",
-			)?.folder?.markers;
+		return { ref, config, source, r, cached, client };
+	});
+
+/**
+ * The `game.launching` hold. Not ours, or already complete on disk: returns at once. Otherwise the
+ * files download while the host waits; past the hold they keep going, so the next launch finds
+ * the game ready.
+ */
+export const rommHold = (
+	app: string | null | undefined,
+	deps: HoldDeps,
+): Effect.Effect<void, Error> =>
+	Effect.gen(function* () {
+		const externalId = externalIdOfApp(app, (yield* deps.cache.get).hostIds);
+		if (!externalId) return;
+		const t = yield* resolveRomm(externalId, deps);
+		if (!t) return;
+		const { ref, config, source, r, cached, client } = t;
+		const markersOf = (rom: Rom) => markersFor(config, rom);
 		// The emulator made ready, then saves, so both are there when the game starts; neither
 		// blocks the launch. The server's firmware is staged first, for the host to put in place.
 		const prepare = deps.prepare;
@@ -401,20 +501,12 @@ export const rommHold = (
 			);
 		}
 		const id = externalIdFor(r.key, rom.id);
-		let job = inFlight.get(id);
-		if (!job) {
+		if (!inFlight.has(id)) {
 			yield* Effect.logInfo(`romm: downloading ${title(rom)}`);
-			job = fetchFiles(client, rom.id, layout).finally(() =>
-				inFlight.delete(id),
-			);
-			// Past the hold nobody awaits it; an unhandled rejection would end the plugin.
-			job.catch((e) =>
-				console.warn(`romm: ${title(rom)} did not download — ${String(e)}`),
-			);
-			inFlight.set(id, job);
 		}
+		const job = startDownload(id, client, rom, layout);
 		yield* Effect.tryPromise({
-			try: () => job,
+			try: () => job.done,
 			catch: (e) => new Error(`${title(rom)} didn't download — ${String(e)}`),
 		});
 		yield* syncSaves(rom, layout.dir);

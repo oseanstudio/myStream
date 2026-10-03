@@ -5,6 +5,7 @@
 import * as os from "node:os";
 import {
 	definePluginKit,
+	downloadReporter,
 	HostClient,
 	pluginStateDir,
 	requestAccess,
@@ -19,6 +20,7 @@ import { makeApi } from "./services/api.js";
 import { RomCache } from "./services/cache.js";
 import { RomConfig } from "./services/config.js";
 import { RomSync } from "./services/engine.js";
+import { makeInstall } from "./services/install.js";
 import {
 	type PreparedCopy,
 	type PrepareHost,
@@ -77,11 +79,28 @@ const plugin = definePluginKit({
 					Effect.map((v) => (Array.isArray(v) ? (v as PreparedCopy[]) : [])),
 				);
 
+		const requestWrite = (p: string) =>
+			requestAccess([{ path: p, write: true }], "ROM Manager: downloads").pipe(
+				Effect.provideService(HostClient, host),
+			);
+		// A RomM title installs on the host's ask; on a host that predates installs the reporter
+		// goes quiet and the launch hold downloads, as before.
+		const install = makeInstall({
+			config: config.load,
+			cache,
+			reporter: yield* downloadReporter(PLUGIN_NAME),
+			resync: () => {
+				void Effect.runPromise(sync.engine.sync("manual").pipe(Effect.ignore));
+			},
+			requestWrite,
+		});
+
 		yield* serveUi({
 			title: UI_TITLE,
 			icon: UI_ICON,
 			staticDir: new URL("./ui/", import.meta.url),
 			api: makeApi({ sync, config, cache, host }),
+			install,
 			// Every launch gets its emulator ready; a RomM title's files download while the host
 			// holds its first launch.
 			holds: {
