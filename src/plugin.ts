@@ -93,6 +93,19 @@ const SteamConfig = Schema.Struct({
 			encodingStrategy: "omit",
 		}),
 	),
+	/**
+	 * Skip titles the store lists as VR Only (feature category 54). Off by default. A title the
+	 * store lookup has not reached yet stays listed.
+	 */
+	hideVrOnly: Schema.Boolean.annotate({
+		title: "Hide VR-only games",
+		description:
+			"Skip games Steam lists as VR Only. Games that also play on a screen stay.",
+	}).pipe(
+		Schema.withDecodingDefaultKey(Effect.succeed(false), {
+			encodingStrategy: "omit",
+		}),
+	),
 });
 
 type Config = {
@@ -100,6 +113,7 @@ type Config = {
 	desktopClient?: boolean;
 	installedGames?: boolean;
 	shortcuts?: boolean;
+	hideVrOnly?: boolean;
 };
 
 /** Steam install roots before `steamapps` existence filtering, including HKLM's custom path. */
@@ -255,8 +269,12 @@ const StoreItem = Schema.Struct({
 	developer: Schema.optionalKey(Schema.String),
 	publisher: Schema.optionalKey(Schema.String),
 	release_year: Schema.optionalKey(Schema.Number),
+	vr_only: Schema.optionalKey(Schema.Boolean),
 });
 export type StoreItem = typeof StoreItem.Type;
+
+/** Steam's "VR Only" feature category. 53 is "VR Supported", which also plays on a screen. */
+const VR_ONLY_CATEGORY = 54;
 
 const ASSETS = "https://shared.fastly.steamstatic.com/store_item_assets/";
 
@@ -308,6 +326,8 @@ export const storeItemOf = (
 		Number(at(it, "release", "steam_release_date")) ||
 		0;
 	const year = released > 0 ? new Date(released * 1000).getUTCFullYear() : 0;
+	const features = at(it, "categories", "feature_categoryids");
+	const vrOnly = Array.isArray(features) && features.includes(VR_ONLY_CATEGORY);
 	return [
 		appid,
 		{
@@ -318,20 +338,22 @@ export const storeItemOf = (
 			...(developer ? { developer } : {}),
 			...(publisher ? { publisher } : {}),
 			...(year > 1970 ? { release_year: year } : {}),
+			...(vrOnly ? { vr_only: true } : {}),
 		},
 	];
 };
 
 /**
  * Lay a store item over an entry. A local file (the user's grid override, Steam's own cache)
- * still wins; the store's hashed URL replaces only the flat CDN guess.
+ * still wins; the store's hashed URL replaces only the flat CDN guess. `vr_only` is a filter
+ * input, not entry metadata.
  */
 export const withStoreItem = (
 	e: ProviderEntry,
 	item: StoreItem | undefined,
 ): ProviderEntry => {
 	if (!item) return e;
-	const { portrait, hero, header, ...meta } = item;
+	const { portrait, hero, header, vr_only: _vrOnly, ...meta } = item;
 	const art: Record<string, string | null | undefined> = { ...e.art };
 	for (const [k, v] of Object.entries({ portrait, hero, header })) {
 		if (v && !String(art[k] ?? "").startsWith("file:")) art[k] = v;
@@ -429,7 +451,8 @@ export const plugin = defineLibraryPlugin({
 			const cache = yield* makeCacheStore({
 				schema: Schema.Record(Schema.String, StoreItem),
 				empty: {},
-				fileName: "store.json",
+				// Versioned: entries cached before `vr_only` existed would never be fetched again.
+				fileName: "store-v2.json",
 			}).pipe(Effect.provide(pluginInfoLayer({ name: "steam" })));
 			const known = yield* cache.get;
 			// A shortcut's appid has the high bit set and is never a store app.
@@ -450,7 +473,9 @@ export const plugin = defineLibraryPlugin({
 				yield* cache.update((c) => ({ ...c, ...found })).pipe(Effect.ignore);
 			}
 			const all = { ...known, ...found };
-			return entries.map((e) => withStoreItem(e, all[e.external_id]));
+			return entries
+				.filter((e) => !(cfg.hideVrOnly && all[e.external_id]?.vr_only))
+				.map((e) => withStoreItem(e, all[e.external_id]));
 		}),
 
 	launchers: launcherEntries,

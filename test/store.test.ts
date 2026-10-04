@@ -43,6 +43,13 @@ describe("a store item", () => {
 		expect(storeItemOf({})).toBeUndefined();
 		expect(storeItemOf({ appid: 1 })).toEqual([1, {}]);
 	});
+
+	test("category 54 marks VR Only; 53 (VR Supported) does not", () => {
+		const vr = (ids: number[]) =>
+			storeItemOf({ appid: 1, categories: { feature_categoryids: ids } });
+		expect(vr([22, 52, 54])).toEqual([1, { vr_only: true }]);
+		expect(vr([22, 52, 53])).toEqual([1, {}]);
+	});
 });
 
 describe("laying a store item over an entry", () => {
@@ -65,6 +72,10 @@ describe("laying a store item over an entry", () => {
 		);
 		expect(e.art?.header).toBe(`${ASSETS}steam/apps/2344520/cc/header.jpg?t=1`);
 		expect(e.publisher).toBe("Blizzard Entertainment, Inc.");
+	});
+
+	test("vr_only stays off the entry", () => {
+		expect(withStoreItem(entry, { vr_only: true })).toEqual(entry);
 	});
 
 	test("no item changes nothing", () => {
