@@ -3,7 +3,9 @@ import {
 	blockedPaths,
 	type DetectEnv,
 	detectEmulator,
+	type EmulatorDef,
 	emulatorById,
+	resolveEmulators,
 	wantedDirs,
 } from "../src/domain/emulators.js";
 import type { Os } from "../src/domain/quote.js";
@@ -160,5 +162,64 @@ describe("folder requests", () => {
 				"C:\\Users\\e\\AppData\\Roaming\\RetroArch\\cores",
 			]),
 		);
+	});
+});
+
+describe("an entry that reuses a built-in id", () => {
+	const entry = (linux: string[], windows: string[] = []): EmulatorDef => ({
+		id: "eden",
+		name: "My Eden",
+		detect: { linux, windows },
+		template: "{exe} -f {rom}",
+		supportsArchives: false,
+	});
+	const eden = (e: EmulatorDef) =>
+		resolveEmulators([e]).get("eden") as EmulatorDef;
+
+	test("with no paths of its own, the installed copy is still found", () => {
+		const found = detectEmulator(
+			eden(entry([])),
+			env({ flatpaks: ["dev.eden_emu.eden"] }),
+		);
+		expect(found?.via).toBe("flatpak");
+		// The command is the entry's, the paths are the built-in's too.
+		expect(found?.template).toBe("{exe} -f {rom}");
+		expect(found?.name).toBe("My Eden");
+	});
+
+	test("its own path is tried first, and the built-in's follow when it is not there", () => {
+		const def = eden(entry(["/opt/eden/eden"]));
+		expect(def.detect.linux).toEqual([
+			"/opt/eden/eden",
+			"eden",
+			"flatpak:dev.eden_emu.eden",
+		]);
+		const both = env({
+			files: ["/opt/eden/eden"],
+			flatpaks: ["dev.eden_emu.eden"],
+		});
+		expect(detectEmulator(def, both)?.exePath).toBe("/opt/eden/eden");
+		const gone = env({ flatpaks: ["dev.eden_emu.eden"] });
+		expect(detectEmulator(def, gone)?.via).toBe("flatpak");
+	});
+
+	test("a portable Windows copy is found where Eden usually lands, or at the entry's path", () => {
+		const usual = "C:\\Users\\u\\AppData\\Roaming\\eden\\eden.exe";
+		const builtin = emulatorById("eden") as EmulatorDef;
+		expect(
+			detectEmulator(builtin, env({ os: "windows", files: [usual] }))?.exePath,
+		).toBe(usual);
+		const own = "D:\\Games\\Eden\\eden.exe";
+		expect(
+			detectEmulator(
+				eden(entry([], [own])),
+				env({ os: "windows", files: [own] }),
+			)?.exePath,
+		).toBe(own);
+	});
+
+	test("an entry for an id that is not built in is taken as written", () => {
+		const custom = { ...entry([]), id: "custom-eden" };
+		expect(resolveEmulators([custom]).get("custom-eden")).toEqual(custom);
 	});
 });

@@ -173,8 +173,15 @@ export const EMULATORS: EmulatorDef[] = [
 		name: "Eden (Switch)",
 		detect: {
 			linux: ["eden", "flatpak:dev.eden_emu.eden"],
-			// A portable archive with no install convention yet; a copy needs a `custom-*` entry.
-			windows: [],
+			// The Windows build is a zip that is extracted anywhere; these are where it usually
+			// lands. `%APPDATA%\eden` is also where its DATA lives, as for Ryujinx. A copy
+			// elsewhere takes an Add emulator entry with its path.
+			windows: [
+				"%APPDATA%\\eden\\eden.exe",
+				"%LOCALAPPDATA%\\eden\\eden.exe",
+				"%USERPROFILE%\\eden\\eden.exe",
+				"C:\\eden\\eden.exe",
+			],
 		},
 		template: "{exe} -f -g {rom}",
 		supportsArchives: false,
@@ -294,12 +301,36 @@ const BY_ID = new Map(EMULATORS.map((e) => [e.id, e]));
 export const emulatorById = (id: string): EmulatorDef | undefined =>
 	BY_ID.get(id);
 
-/** Merge built-in emulators with operator-defined ones (config `emulators[]`, `custom-*` templates). */
+const withBuiltinPaths = (a: ReadonlyArray<string>, b: ReadonlyArray<string>) =>
+	[...a, ...b].filter((p, i, all) => all.indexOf(p) === i);
+
+/**
+ * Merge built-in emulators with operator-defined ones (config `emulators[]`, `custom-*`
+ * templates). An entry reusing a built-in's id replaces its name and command, but its detection
+ * paths come first and the built-in's follow: an entry that only adds the path of a portable copy
+ * must not make an installed one vanish.
+ */
 export const resolveEmulators = (
 	overrides?: ReadonlyArray<EmulatorDef>,
 ): Map<string, EmulatorDef> => {
 	const merged = new Map(BY_ID);
-	for (const e of overrides ?? []) merged.set(e.id, e);
+	for (const e of overrides ?? []) {
+		const own = BY_ID.get(e.id);
+		const coresDir = e.coresDir ?? own?.coresDir;
+		merged.set(
+			e.id,
+			own
+				? {
+						...e,
+						detect: {
+							linux: withBuiltinPaths(e.detect.linux, own.detect.linux),
+							windows: withBuiltinPaths(e.detect.windows, own.detect.windows),
+						},
+						...(coresDir ? { coresDir } : {}),
+					}
+				: e,
+		);
+	}
 	return merged;
 };
 
