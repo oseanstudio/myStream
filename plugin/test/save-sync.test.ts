@@ -329,3 +329,149 @@ describe("after a session", () => {
 		expect(fs.readFileSync(local, "utf8")).toBe("played");
 	});
 });
+
+describe("Xenia: a profile and its saves on a host that has neither", () => {
+	const content = path.join(home, ".local", "share", "Xenia", "content");
+	const xuid = "B13EBABEBABEBABE";
+	const xbox = trimRom({
+		id: 346,
+		name: "Forza Horizon",
+		fs_name: "Forza Horizon (Europe).iso",
+		platform_id: 9,
+		platform_slug: "xbox360",
+		platform_fs_slug: "xbox360",
+	});
+	const xeniaId = "romm/romm.lan/346";
+	const xenia: DetectedEmulator = {
+		...pcsx2,
+		id: "xenia-canary",
+		name: "Xenia Canary",
+		exePath: path.join(root, "opt", "xenia"),
+	};
+	const xdeps = (cache: ReturnType<typeof memCache>) => ({
+		...deps(cache),
+		detect: Effect.succeed([xenia]),
+	});
+	const put = (rel: string, text: string) => {
+		const at = path.join(content, ...rel.split("/"));
+		fs.mkdirSync(path.dirname(at), { recursive: true });
+		fs.writeFileSync(at, text);
+	};
+
+	test("restored from the server, DLC beside it kept; the session's changes go back up", async () => {
+		fs.rmSync(content, { recursive: true, force: true });
+		// What the server holds: the title's save and the profile, packed on another host.
+		const pack = (rel: string, files: Record<string, string>) => {
+			const dir = fs.mkdtempSync(path.join(root, "pack-"));
+			for (const [f, text] of Object.entries(files)) {
+				fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
+				fs.writeFileSync(path.join(dir, f), text);
+			}
+			return [rel, tarFolder(dir)] as const;
+		};
+		const [saveName, saveTar] = pack(`${xuid}__4D5309C9.tar`, {
+			"00000001/ForzaProfile/ForzaProfile": "level 40",
+			"Headers/00000001/ForzaProfile.header": "hdr",
+		});
+		const [profName, profTar] = pack(`${xuid}__FFFE07D1.tar`, {
+			[`00010000/${xuid}/Account`]: "gamertag",
+		});
+		const rows = [
+			row({
+				id: 11,
+				rom_id: 346,
+				file_name: saveName,
+				emulator: "xenia-canary",
+				download_path: "/save",
+				content_hash: contentHash(saveTar),
+			}),
+			row({
+				id: 12,
+				rom_id: 346,
+				file_name: profName,
+				emulator: "xenia-canary",
+				download_path: "/profile",
+				content_hash: contentHash(profTar),
+			}),
+		];
+		// A DLC pack already sits in the title folder, and the old save is about to be replaced.
+		put(`${xuid}/4D5309C9/00000002/dlc/pack.bin`, "dlc");
+		put(`${xuid}/4D5309C9/00000001/ForzaProfile/ForzaProfile`, "level 1");
+		const titleDir = path.join(content, xuid, "4D5309C9");
+		const keep = /^(00000001|Headers\/00000001|00010000)\//;
+		// The last sync agreed on the local copy, so the server's newer one replaces it.
+		const cache = memCache({
+			saveSync: {
+				[xeniaId]: {
+					[saveName]: {
+						hash: contentHash(tarFolder(titleDir, undefined, keep)),
+						remoteId: 10,
+						at: "t",
+					},
+				},
+			},
+		});
+		const s = server(rows, {});
+		const client = {
+			...s.client,
+			bytes: async (p: string) => (p === "/save" ? saveTar : profTar),
+		};
+		await Effect.runPromise(
+			pullAndArm(
+				{ externalId: xeniaId, rom: xbox, layoutDir: "/dl", client },
+				xdeps(cache),
+			),
+		);
+		const title = path.join(content, xuid, "4D5309C9");
+		expect(
+			fs.readFileSync(
+				path.join(title, "00000001/ForzaProfile/ForzaProfile"),
+				"utf8",
+			),
+		).toBe("level 40");
+		expect(
+			fs.readFileSync(
+				path.join(title, "Headers/00000001/ForzaProfile.header"),
+				"utf8",
+			),
+		).toBe("hdr");
+		expect(
+			fs.readFileSync(
+				path.join(content, xuid, "FFFE07D1", "00010000", xuid, "Account"),
+				"utf8",
+			),
+		).toBe("gamertag");
+		expect(
+			fs.readFileSync(path.join(title, "00000002/dlc/pack.bin"), "utf8"),
+		).toBe("dlc");
+		// The backup of the replaced save carries the save, not the DLC.
+		const bak = fs
+			.readdirSync(path.join(content, xuid))
+			.find((n) => n.endsWith(".bak"));
+		expect(bak).toBeDefined();
+		const kept = path.join(content, xuid, bak ?? "");
+		expect(
+			fs.readFileSync(
+				path.join(kept, "00000001/ForzaProfile/ForzaProfile"),
+				"utf8",
+			),
+		).toBe("level 1");
+		expect(fs.existsSync(path.join(kept, "00000002"))).toBe(false);
+
+		// The session plays: the save and the profile's gamer-card file change.
+		await new Promise((r) => setTimeout(r, 5));
+		put(
+			`${xuid}/4D5309C9/00000001/ForzaProfile/ForzaProfile`,
+			"level 41, new car",
+		);
+		put(`${xuid}/FFFE07D1/00010000/${xuid}/4D5309C9.gpd`, "achievement");
+		put(`${xuid}/4D5309C9/00000002/dlc/pack.bin`, "dlc, touched");
+		await Effect.runPromise(pushAfterExit(xeniaId, { cache }));
+		expect(
+			s.uploads.map((u) => u.split(" ").slice(0, 3).join(" ")).sort(),
+		).toEqual([`put 11 ${saveName}`, `put 12 ${profName}`]);
+		const sent = s.uploads.join("\n");
+		expect(sent).toContain("level 41, new car");
+		expect(sent).not.toContain("dlc, touched");
+	});
+});

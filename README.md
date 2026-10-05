@@ -110,9 +110,13 @@ server has newer replaces the local one (the local copy is kept beside it as `.b
 game exits, what the session changed goes up. Both directions are a three-way call against the
 copy the last sync agreed on: a save changed here *and* on the server stays as it is here and is
 named in the host log, never overwritten. Synced today: RetroArch, PCSX2, DuckStation, PPSSPP,
-Dolphin, mGBA, melonDS, RPCS3, Cemu, Vita3K; a shared memory card (PCSX2 `Mcd00N.ps2`,
-DuckStation `shared_card_N.mcd`, Dolphin `Card A.raw`) holds every game's data and stays on the
-host. Save states are not synced.
+Dolphin, mGBA, melonDS, RPCS3, Cemu, Vita3K, Xenia Canary; a shared memory card (PCSX2
+`Mcd00N.ps2`, DuckStation `shared_card_N.mcd`, Dolphin `Card A.raw`) holds every game's data and
+stays on the host. Save states are not synced.
+
+Xenia keeps a save per profile and title (`content/<XUID>/<TitleID>`), and the profile is
+title `FFFE07D1`. It goes up with the game, so a host that has never run Xenia gets the profile
+to sign in with and the saves that belong to it. A title's DLC and updates stay where they are.
 
 Titles are keyed `romm/<server>/<id>`, so a per-game override applies to them like to any
 other. A system no emulator here plays, or a game RomM has lost from its disk, shows up in the

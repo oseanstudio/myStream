@@ -193,6 +193,105 @@ describe("a second root of one shape", () => {
 	});
 });
 
+describe("Xenia saves: a save per profile and title", () => {
+	const linux = { os: "linux" as const, home: "/home/u" };
+	const xenia = det({
+		id: "xenia-canary",
+		via: "path",
+		exePath: "/opt/x/xenia",
+	});
+	const spec = saveSpec("xenia-canary", xenia, linux, "/dl") as SaveSpec;
+	const stamp = { size: 1, mtimeMs: 1 };
+
+	test("watches the portable content folder, then the per-user one", () => {
+		expect(spec.roots.map((r) => r.dir)).toEqual([
+			"/opt/x/content",
+			"/home/u/.local/share/Xenia/content",
+		]);
+		const win = saveSpec(
+			"xenia-canary",
+			det({ id: "xenia-canary", via: "file", exePath: "C:\\xenia\\xenia.exe" }),
+			{
+				os: "windows",
+				home: "C:\\Users\\u",
+				documents: "C:\\Users\\u\\Documents",
+			},
+			"D:\\dl",
+		);
+		expect(win?.roots.map((r) => r.dir)).toEqual([
+			"C:\\xenia\\content",
+			"C:\\Users\\u\\Documents\\Xenia\\content",
+		]);
+	});
+
+	test("a session's save, its header and the profile are one unit each; DLC and updates are not", () => {
+		const after = new Map(
+			[
+				"B13EBABEBABEBABE/4D5309C9/00000001/ForzaProfile/ForzaProfile",
+				"B13EBABEBABEBABE/4D5309C9/Headers/00000001/ForzaProfile.header",
+				"B13EBABEBABEBABE/FFFE07D1/00010000/B13EBABEBABEBABE/4D5309C9.gpd",
+				"0000000000000000/4D530910/00000001/ghosts/ghost_2_0/time_ghost",
+				"0000000000000000/4D5309C9/00000002/dlc/pack.bin",
+				"0000000000000000/4D5309C9/000B0000/update.bin",
+				"B13EBABEBABEBABE/stray.txt",
+			].map((rel) => [`0:${rel}`, stamp] as const),
+		);
+		expect(
+			changedUnits(spec, new Map(), after).units.map((u) => u.fileName),
+		).toEqual([
+			"B13EBABEBABEBABE__4D5309C9.tar",
+			"B13EBABEBABEBABE__FFFE07D1.tar",
+			"0000000000000000__4D530910.tar",
+		]);
+	});
+
+	test("a name maps to a profile and title folder; anything else is refused", () => {
+		const homes = (name: string) =>
+			homesOf(spec, name).map((h) => `${h.root.dir}/${h.rel}`);
+		expect(homes("B13EBABEBABEBABE__4D5309C9.tar")).toEqual([
+			"/opt/x/content/B13EBABEBABEBABE/4D5309C9",
+			"/home/u/.local/share/Xenia/content/B13EBABEBABEBABE/4D5309C9",
+		]);
+		expect(homes("4D5309C9.tar")).toEqual([]);
+		expect(homes("A__B__C.tar")).toEqual([]);
+		expect(homes("..__4D5309C9.tar")).toEqual([]);
+		// A `..` name is refused for every emulator, not only Xenia.
+		const ppsspp = saveSpec("ppsspp", undefined, linux, "/dl") as SaveSpec;
+		expect(homesOf(ppsspp, "...tar")).toEqual([]);
+	});
+
+	test("a tar of a title folder holds the save only", () => {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "romm-xenia-"));
+		try {
+			const title = path.join(dir, "4D5309C9");
+			fs.mkdirSync(path.join(title, "00000001", "ForzaProfile"), {
+				recursive: true,
+			});
+			fs.mkdirSync(path.join(title, "Headers", "00000001"), {
+				recursive: true,
+			});
+			fs.mkdirSync(path.join(title, "00000002"), { recursive: true });
+			fs.writeFileSync(
+				path.join(title, "00000001", "ForzaProfile", "ForzaProfile"),
+				"save",
+			);
+			fs.writeFileSync(
+				path.join(title, "Headers", "00000001", "ForzaProfile.header"),
+				"hdr",
+			);
+			fs.writeFileSync(path.join(title, "00000002", "dlc.bin"), "dlc");
+			const keep = spec.roots[0]?.keep;
+			const out = path.join(dir, "out");
+			expect(untar(tarFolder(title, realWalk, keep), out).sort()).toEqual([
+				"00000001/ForzaProfile/ForzaProfile",
+				"Headers/00000001/ForzaProfile.header",
+			]);
+		} finally {
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
+	});
+});
+
 describe("tar", () => {
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), "romm-tar-"));
 	afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
