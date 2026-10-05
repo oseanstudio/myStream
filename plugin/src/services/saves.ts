@@ -22,6 +22,7 @@ import {
 	realWalk,
 	relOf,
 	type SaveEnv,
+	type SaveRoot,
 	type SaveSpec,
 	type Snapshot,
 	saveSpec,
@@ -107,6 +108,7 @@ const readUnit = (
 	spec: SaveSpec,
 	fileName: string,
 	walk: Walk,
+	all: ReadonlyArray<string>,
 ):
 	| {
 			bytes: Uint8Array;
@@ -114,16 +116,25 @@ const readUnit = (
 			dest: string;
 			kind: "file" | "folder";
 			keep?: RegExp;
+			mirror?: string;
 	  }
 	| undefined => {
-	for (const { root, rel, kind } of homesOf(spec, fileName)) {
+	for (const { root, rel, kind } of homesOf(spec, fileName, all)) {
 		const dest = path.join(root.dir, ...rel.split("/"));
 		if (!fs.existsSync(dest)) continue;
 		const bytes =
 			kind === "folder"
 				? tarFolder(dest, walk, root.keep)
 				: new Uint8Array(fs.readFileSync(dest));
-		return { bytes, hash: contentHash(bytes), dest, kind, keep: root.keep };
+		const copy = root.mirror?.(rel);
+		return {
+			bytes,
+			hash: contentHash(bytes),
+			dest,
+			kind,
+			keep: root.keep,
+			...(copy ? { mirror: path.join(root.dir, ...copy.split("/")) } : {}),
+		};
 	}
 	return undefined;
 };
@@ -132,14 +143,19 @@ const readUnit = (
 const placeFor = (
 	spec: SaveSpec,
 	fileName: string,
-): { dest: string; keep?: RegExp } | undefined => {
-	const homes = homesOf(spec, fileName);
+	all: ReadonlyArray<string>,
+): { dest: string; keep?: RegExp; mirror?: string } | undefined => {
+	const homes = homesOf(spec, fileName, all);
 	// A root that exists is the emulator's real one; otherwise its default per-user place.
 	const home = homes.find((h) => fs.existsSync(h.root.dir)) ?? homes.at(-1);
+	const copy = home?.root.mirror?.(home.rel);
 	return home
 		? {
 				dest: path.join(home.root.dir, ...home.rel.split("/")),
 				keep: home.root.keep,
+				...(copy
+					? { mirror: path.join(home.root.dir, ...copy.split("/")) }
+					: {}),
 			}
 		: undefined;
 };
@@ -169,6 +185,7 @@ const writeUnit = (
 	kind: "file" | "folder",
 	bytes: Uint8Array,
 	keep?: RegExp,
+	mirror?: string,
 ): void => {
 	backup(dest, keep);
 	if (kind === "folder") {
@@ -180,6 +197,12 @@ const writeUnit = (
 		} else fs.rmSync(dest, { recursive: true, force: true });
 		fs.mkdirSync(dest, { recursive: true });
 		untar(bytes, dest);
+		// A copy that was already there is rewritten to match, as a commit would leave it.
+		if (mirror && fs.existsSync(mirror)) {
+			fs.rmSync(mirror, { recursive: true, force: true });
+			fs.mkdirSync(mirror, { recursive: true });
+			untar(bytes, mirror);
+		}
 	} else {
 		fs.mkdirSync(path.dirname(dest), { recursive: true });
 		fs.writeFileSync(dest, bytes);
@@ -222,12 +245,15 @@ export const pullAndArm = (
 		);
 		const anchors = anchorsOf(yield* deps.cache.get, p.externalId);
 		const writable = new Set<string>();
-		for (const row of ours(rows, emulator)) {
-			const local = readUnit(spec, row.file_name, walk);
+		const mine = ours(rows, emulator);
+		const names = mine.map((r) => r.file_name);
+		for (const row of mine) {
+			const local = readUnit(spec, row.file_name, walk, names);
 			const call = decidePull({
 				local: local?.hash,
 				remote: { hash: row.content_hash ?? undefined, id: row.id },
 				anchor: anchors[row.file_name],
+				adopt: spec.adopt,
 			});
 			if (call === "conflict") {
 				yield* Effect.logWarning(
@@ -248,9 +274,17 @@ export const pullAndArm = (
 				}
 				continue;
 			}
-			const place = local ?? placeFor(spec, row.file_name);
+			const place = local ?? placeFor(spec, row.file_name, names);
 			const dest = place?.dest;
-			if (!dest || !row.download_path) continue;
+			if (!dest) {
+				if (spec.adopt) {
+					yield* Effect.logInfo(
+						`saves: ${row.file_name} has no place on this host yet — start the game once, and it is restored at the next launch`,
+					);
+				}
+				continue;
+			}
+			if (!row.download_path) continue;
 			// A folder the host has not shared is not the real one in here: a write would land in
 			// the sandbox and be gone with it. Only a granted folder takes a save.
 			const root =
@@ -272,7 +306,13 @@ export const pullAndArm = (
 			if (!bytes) continue;
 			const hash = contentHash(bytes);
 			try {
-				writeUnit(dest, relOf(row.file_name).kind, bytes, place?.keep);
+				writeUnit(
+					dest,
+					relOf(row.file_name).kind,
+					bytes,
+					place?.keep,
+					place?.mirror,
+				);
 			} catch (e) {
 				yield* Effect.logWarning(
 					`saves: couldn't place ${row.file_name} in ${root} — ${String(e)}`,
@@ -326,48 +366,57 @@ export const pushAfterExit = (
 			return;
 		}
 		const anchors = anchorsOf(yield* deps.cache.get, externalId);
+		const mine = ours(rows, a.emulator);
+		const names = mine.map((r) => r.file_name);
+		const destOf = (root: SaveRoot, rel: string) =>
+			path.join(root.dir, ...rel.split("/"));
 		for (const unit of units) {
-			const local = readUnit(a.spec, unit.fileName, walk);
+			// The server row this folder is: its own name, or the row it took over.
+			const here = destOf(unit.root, unit.rel);
+			const name = names.includes(unit.fileName)
+				? unit.fileName
+				: (names.find((n) =>
+						homesOf(a.spec, n, names).some(
+							(h) => destOf(h.root, h.rel) === here,
+						),
+					) ?? unit.fileName);
+			const local = readUnit(a.spec, name, walk, names);
 			if (!local) continue;
-			const row = ours(rows, a.emulator).find(
-				(r) => r.file_name === unit.fileName,
-			);
+			const row = mine.find((r) => r.file_name === name);
 			const call = decidePush({
 				local: local.hash,
 				remote: row
 					? { hash: row.content_hash ?? undefined, id: row.id }
 					: undefined,
-				anchor: anchors[unit.fileName],
+				anchor: anchors[name],
 			});
 			if (call === "nothing") continue;
 			if (call === "conflict") {
 				yield* Effect.logWarning(
-					`saves: ${unit.fileName} also changed on the server since the last sync — kept here, not uploaded`,
+					`saves: ${name} also changed on the server since the last sync — kept here, not uploaded`,
 				);
 				continue;
 			}
 			const saved = yield* Effect.tryPromise(() =>
 				row
-					? a.client.updateSave(row.id, unit.fileName, local.bytes, local.hash)
+					? a.client.updateSave(row.id, name, local.bytes, local.hash)
 					: a.client.uploadSave(
 							a.romId,
 							a.emulator,
-							unit.fileName,
+							name,
 							local.bytes,
 							local.hash,
 						),
 			).pipe(Effect.orElseSucceed(() => undefined));
 			if (!saved) {
-				yield* Effect.logWarning(
-					`saves: ${unit.fileName} didn't upload; it stays here`,
-				);
+				yield* Effect.logWarning(`saves: ${name} didn't upload; it stays here`);
 				continue;
 			}
-			yield* setAnchor(deps.cache, externalId, unit.fileName, {
+			yield* setAnchor(deps.cache, externalId, name, {
 				hash: local.hash,
 				remoteId: saved.id,
 			});
-			yield* Effect.logInfo(`saves: ${unit.fileName} sent to RomM`);
+			yield* Effect.logInfo(`saves: ${name} sent to RomM`);
 		}
 	});
 
