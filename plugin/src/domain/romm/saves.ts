@@ -14,6 +14,10 @@ export interface SaveRoot {
 	readonly shape: "files" | "folders";
 	/** Leads this root's save names, so a second root of one shape can tell its saves apart. */
 	readonly under?: string;
+	/** `folders` only: how many levels down a save folder sits. Default 1. */
+	readonly depth?: number;
+	/** `folders` only: the paths inside a save folder that are the save; the rest is never touched. */
+	readonly keep?: RegExp;
 }
 
 export interface SaveSpec {
@@ -235,6 +239,25 @@ export const saveSpec = (
 				).map(folders),
 				shared: [],
 			};
+		case "xenia-canary":
+			// content/<XUID>/<TitleID>: one save per profile and title. The profile itself is
+			// title FFFE07D1, so a host without it has a profile to sign in with. Only the save
+			// types are kept: a title's DLC and updates live beside them.
+			return {
+				roots: pick(
+					P.join(h, ".local/share/Xenia/content"),
+					P.join(h, ".local/share/Xenia/content"),
+					["content"],
+					[P.join(docs, "Xenia", "content")],
+				).map(
+					(dir): SaveRoot => ({
+						...folders(dir),
+						depth: 2,
+						keep: /^(00000001|Headers\/00000001|00010000)\//,
+					}),
+				),
+				shared: [],
+			};
 		default:
 			return undefined;
 	}
@@ -327,11 +350,19 @@ export const homesOf = (
 	);
 	const led = shaped.filter((r) => r.under && rel.startsWith(`${r.under}/`));
 	const roots = led.length > 0 ? led : shaped.filter((r) => !r.under);
-	return roots.map((root) => ({
-		root,
-		rel: root.under ? rel.slice(root.under.length + 1) : rel,
-		kind,
-	}));
+	return roots
+		.map((root) => ({
+			root,
+			rel: root.under ? rel.slice(root.under.length + 1) : rel,
+			kind,
+		}))
+		.filter(({ root, rel: at }) => {
+			const parts = at.split("/");
+			return (
+				(kind === "file" || !root.depth || parts.length === root.depth) &&
+				parts.every((x) => x && x !== "." && x !== "..")
+			);
+		});
 };
 
 /**
@@ -358,8 +389,11 @@ export const changedUnits = (
 			continue;
 		}
 		if (root.shape === "folders") {
-			const top = rel.split("/")[0] ?? rel;
-			if (!rel.includes("/")) continue; // a loose file in a folder root is not a save
+			const parts = rel.split("/");
+			const depth = root.depth ?? 1;
+			if (parts.length <= depth) continue; // a loose file in a folder root is not a save
+			if (root.keep && !root.keep.test(parts.slice(depth).join("/"))) continue;
+			const top = parts.slice(0, depth).join("/");
 			units.set(`${root.dir}:${top}`, {
 				root,
 				rel: top,
@@ -422,12 +456,17 @@ const header = (name: string, size: number, mtime: number): Uint8Array => {
 	return h;
 };
 
-/** `dir` and everything under it, as a tar with `/`-separated paths relative to `dir`. */
-export const tarFolder = (dir: string, walk: Walk = realWalk): Uint8Array => {
+/** `dir` and everything under it (or the `keep` paths), as a tar with `/`-separated paths relative to `dir`. */
+export const tarFolder = (
+	dir: string,
+	walk: Walk = realWalk,
+	keep?: RegExp,
+): Uint8Array => {
 	const parts: Uint8Array[] = [];
-	for (const f of [...walk.list(dir)].sort((a, b) =>
-		a.rel.localeCompare(b.rel),
-	)) {
+	for (const f of walk
+		.list(dir)
+		.filter((f) => !keep || keep.test(f.rel))
+		.sort((a, b) => a.rel.localeCompare(b.rel))) {
 		const bytes = fs.readFileSync(path.join(dir, f.rel));
 		parts.push(header(f.rel, bytes.length, f.mtimeMs), bytes);
 		const pad = (BLOCK - (bytes.length % BLOCK)) % BLOCK;

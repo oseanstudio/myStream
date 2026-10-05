@@ -108,44 +108,76 @@ const readUnit = (
 	fileName: string,
 	walk: Walk,
 ):
-	| { bytes: Uint8Array; hash: string; dest: string; kind: "file" | "folder" }
+	| {
+			bytes: Uint8Array;
+			hash: string;
+			dest: string;
+			kind: "file" | "folder";
+			keep?: RegExp;
+	  }
 	| undefined => {
 	for (const { root, rel, kind } of homesOf(spec, fileName)) {
 		const dest = path.join(root.dir, ...rel.split("/"));
 		if (!fs.existsSync(dest)) continue;
 		const bytes =
 			kind === "folder"
-				? tarFolder(dest, walk)
+				? tarFolder(dest, walk, root.keep)
 				: new Uint8Array(fs.readFileSync(dest));
-		return { bytes, hash: contentHash(bytes), dest, kind };
+		return { bytes, hash: contentHash(bytes), dest, kind, keep: root.keep };
 	}
 	return undefined;
 };
 
 /** Where a unit the server holds and we have never seen would go. */
-const placeFor = (spec: SaveSpec, fileName: string): string | undefined => {
+const placeFor = (
+	spec: SaveSpec,
+	fileName: string,
+): { dest: string; keep?: RegExp } | undefined => {
 	const homes = homesOf(spec, fileName);
 	// A root that exists is the emulator's real one; otherwise its default per-user place.
 	const home = homes.find((h) => fs.existsSync(h.root.dir)) ?? homes.at(-1);
-	return home ? path.join(home.root.dir, ...home.rel.split("/")) : undefined;
+	return home
+		? {
+				dest: path.join(home.root.dir, ...home.rel.split("/")),
+				keep: home.root.keep,
+			}
+		: undefined;
 };
 
-const backup = (dest: string): void => {
+/** The files of a save folder that are the save: all of them, or the `keep` paths. */
+const savedFiles = (dir: string, keep?: RegExp): string[] =>
+	realWalk
+		.list(dir)
+		.map((f) => f.rel)
+		.filter((rel) => !keep || keep.test(rel));
+
+const backup = (dest: string, keep?: RegExp): void => {
 	if (!fs.existsSync(dest)) return;
 	const stamp = new Date().toISOString().replace(/[:.]/g, "-");
 	const to = `${dest}.${stamp}.bak`;
-	if (fs.statSync(dest).isDirectory()) fs.cpSync(dest, to, { recursive: true });
-	else fs.copyFileSync(dest, to);
+	if (fs.statSync(dest).isDirectory()) {
+		for (const rel of savedFiles(dest, keep)) {
+			const copy = path.join(to, ...rel.split("/"));
+			fs.mkdirSync(path.dirname(copy), { recursive: true });
+			fs.copyFileSync(path.join(dest, ...rel.split("/")), copy);
+		}
+	} else fs.copyFileSync(dest, to);
 };
 
 const writeUnit = (
 	dest: string,
 	kind: "file" | "folder",
 	bytes: Uint8Array,
+	keep?: RegExp,
 ): void => {
-	backup(dest);
+	backup(dest, keep);
 	if (kind === "folder") {
-		fs.rmSync(dest, { recursive: true, force: true });
+		// With `keep`, what sits beside the save (a title's DLC) stays.
+		if (keep) {
+			for (const rel of savedFiles(dest, keep)) {
+				fs.rmSync(path.join(dest, ...rel.split("/")));
+			}
+		} else fs.rmSync(dest, { recursive: true, force: true });
 		fs.mkdirSync(dest, { recursive: true });
 		untar(bytes, dest);
 	} else {
@@ -216,7 +248,8 @@ export const pullAndArm = (
 				}
 				continue;
 			}
-			const dest = local?.dest ?? placeFor(spec, row.file_name);
+			const place = local ?? placeFor(spec, row.file_name);
+			const dest = place?.dest;
 			if (!dest || !row.download_path) continue;
 			// A folder the host has not shared is not the real one in here: a write would land in
 			// the sandbox and be gone with it. Only a granted folder takes a save.
@@ -239,7 +272,7 @@ export const pullAndArm = (
 			if (!bytes) continue;
 			const hash = contentHash(bytes);
 			try {
-				writeUnit(dest, relOf(row.file_name).kind, bytes);
+				writeUnit(dest, relOf(row.file_name).kind, bytes, place?.keep);
 			} catch (e) {
 				yield* Effect.logWarning(
 					`saves: couldn't place ${row.file_name} in ${root} — ${String(e)}`,
