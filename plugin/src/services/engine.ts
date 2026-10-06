@@ -30,6 +30,7 @@ import { currentOs } from "../domain/quote.js";
 import { computeDesired, effectiveLaunch } from "../domain/reconcile.js";
 import { makeRegistry, type Registry } from "../domain/registry.js";
 import {
+	inside,
 	libraryFolders,
 	libraryRoots,
 	listedOnly,
@@ -231,6 +232,24 @@ function make(): Effect.Effect<
 				}
 			});
 
+		// The host drops an entry whose path no grant or declared read covers, whatever this process
+		// can read: Windows has no sandbox, so `requestFolders` never asks for a readable folder.
+		// A covered folder answers `granted` with no new row.
+		let askedLaunch: string | undefined;
+		const requestLaunchFolders = (dirs: ReadonlyArray<string>) => {
+			const key = dirs.join("\0");
+			if (key === askedLaunch || dirs.length === 0) return Effect.void;
+			return requestAccess(dirs, "ROM Manager: games in the library").pipe(
+				Effect.provideService(HostClient, host),
+				Effect.tap(() =>
+					Effect.sync(() => {
+						askedLaunch = key;
+					}),
+				),
+				Effect.asVoid,
+			);
+		};
+
 		// Ask only when the unusable set changes; the host owns granting it.
 		let askedFor: string | undefined;
 		const accessOutcomes = new Map<string, string>();
@@ -345,6 +364,15 @@ function make(): Effect.Effect<
 				result.missing,
 				result.missingCores,
 				config.sources.some((s) => s.enabled && s.saves && s.token.trim()),
+			);
+			// One row per library folder, not one per platform folder in it.
+			const lib = libraryFolders(config);
+			yield* requestLaunchFolders(
+				[
+					...new Set(
+						result.folders.map((d) => lib.find((l) => inside(d, l)) ?? d),
+					),
+				].sort(),
 			);
 			links = result.links;
 			// Add-ons beside each local folder game, for its launch to install.

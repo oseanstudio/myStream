@@ -124,6 +124,14 @@ const plugin = definePluginKit({
 		});
 		yield* Effect.addFinalizer(() => Effect.sync(off));
 
+		// A folder decision changes which entries the host keeps, and a sync whose payload did not
+		// change sends nothing. Windows does not restart us on a grant, so send it again here.
+		const offAccess = host.facade.events.on("plugins.changed", (ev) => {
+			if (ev.id !== PLUGIN_NAME) return;
+			void Effect.runPromise(sync.engine.sync("manual").pipe(Effect.ignore));
+		});
+		yield* Effect.addFinalizer(() => Effect.sync(offAccess));
+
 		const requestWrite = (p: string) =>
 			requestAccess([{ path: p, write: true }], "ROM Manager: downloads").pipe(
 				Effect.provideService(HostClient, host),

@@ -87,6 +87,26 @@ describe("computeDesired", () => {
 		});
 	});
 
+	test("names the folders its titles launch from, for the host to grant", () => {
+		expect(run({}, [cand("A.sfc")]).folders).toEqual(["/roms/snes"]);
+		const custom = (template: string) =>
+			run(
+				{
+					emulators: [
+						{
+							id: "my-snes",
+							name: "My SNES",
+							template,
+							supportsArchives: false,
+						},
+					],
+					platformLaunch: { snes: { emulator: "my-snes" } },
+				},
+				[cand("A.sfc")],
+			).folders;
+		expect(custom("/opt/emu/snes {rom}")).toEqual(["/opt/emu", "/roms/snes"]);
+	});
+
 	test("a system ROM Manager once called otherwise keeps its title ids", () => {
 		const ps1: RomCandidate = {
 			...cand("Crash (USA).cue"),
