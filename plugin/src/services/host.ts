@@ -43,21 +43,19 @@ export interface Step {
 }
 
 export interface FirmwareFile {
-	readonly path: string;
+	readonly name: string;
 	readonly md5: string;
 	readonly known?: boolean;
 }
 
+/** One platform's firmware on the host's best copy, as `GET /emulators/{id}/firmware` answers. */
 export interface FirmwareStatus {
 	readonly platform: string;
-	readonly need: {
-		readonly any_of: ReadonlyArray<string>;
-		readonly note?: string;
-		readonly optional?: boolean;
-	};
-	readonly dir?: string;
-	readonly found: ReadonlyArray<FirmwareFile>;
 	readonly ok: boolean;
+	readonly note?: string;
+	readonly optional: boolean;
+	readonly any_of: ReadonlyArray<string>;
+	readonly found: ReadonlyArray<FirmwareFile>;
 }
 
 const decodeRegistry = Schema.decodeUnknownEffect(RegistryPayload);

@@ -269,14 +269,20 @@ function make(): Effect.Effect<
 			);
 		};
 
-		// The emulators the library lacks, asked from the host once per set.
+		// The emulators the library lacks, and the save grant while a server keeps saves, asked
+		// from the host once per set. Outcomes come back in the order asked; `saves` is last.
 		let askedEmulators: string | undefined;
 		const requestOutcomes = new Map<string, string>();
 		const requestEmulators = (
 			wanted: ReadonlyArray<string>,
 			cores: ReadonlyArray<string>,
+			saves: boolean,
 		) => {
-			const ids = [...wanted, ...cores.map((c) => `core:${c}`)];
+			const ids = [
+				...wanted,
+				...cores.map((c) => `core:${c}`),
+				...(saves ? ["saves"] : []),
+			];
 			const key = ids.join("\0");
 			if (key === askedEmulators) return Effect.void;
 			for (const id of [...requestOutcomes.keys()]) {
@@ -291,6 +297,7 @@ function make(): Effect.Effect<
 					paths: [],
 					emulators: [...wanted],
 					cores: [...cores],
+					...(saves ? { saves: true } : {}),
 					reason: "ROM Manager: games in the library need it",
 				})
 				.pipe(
@@ -334,7 +341,11 @@ function make(): Effect.Effect<
 				registry: reg,
 				skipped: remote.skipped,
 			});
-			yield* requestEmulators(result.missing, result.missingCores);
+			yield* requestEmulators(
+				result.missing,
+				result.missingCores,
+				config.sources.some((s) => s.enabled && s.saves && s.token.trim()),
+			);
 			links = result.links;
 			// Add-ons beside each local folder game, for its launch to install.
 			const localAddons: Record<string, LocalAddons> = {};

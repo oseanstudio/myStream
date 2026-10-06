@@ -507,6 +507,19 @@ export const makeApi = (
 				});
 			}
 		}
+		const savesGrant = (yield* deps.sync.requests).saves;
+		if (savesGrant === "pending" || savesGrant === "denied") {
+			out.push({
+				id: "saves-grant",
+				kind: "access",
+				text:
+					savesGrant === "pending"
+						? "Saves wait for your OK in the console, under Library → Sources"
+						: "Saves don't sync: the console turned the request down. Allow it under Library → Sources",
+				action: null,
+				target: null,
+			});
+		}
 		const waiting = Object.values(yield* deps.sync.access).filter(
 			(o) => o === "pending",
 		).length;
