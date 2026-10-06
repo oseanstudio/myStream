@@ -6,6 +6,7 @@ import { localCopies } from "../src/domain/romm/link.js";
 import type { RomCandidate } from "../src/domain/scanner.js";
 import type { Cache } from "../src/services/cache.js";
 import { hostIdsOf, scanRomm } from "../src/services/romm.js";
+import { registryWith } from "./registry.js";
 
 const rom = (id: number, slug: string, fsName: string, extra: object = {}) =>
 	trimRom({
@@ -42,6 +43,7 @@ describe("a RomM title the host has on disk", () => {
 				rom(4, "ps2", "Gran Turismo (Europe)"),
 			],
 			[gt, mk],
+			registryWith(),
 		);
 		expect([...copies.keys()]).toEqual([1, 2]);
 		expect(copies.get(1)).toBe(gt);
@@ -61,6 +63,7 @@ describe("a RomM title the host has on disk", () => {
 				rom(3, "xbox360", "roms"),
 			],
 			[dkc, forza, top],
+			registryWith(),
 		);
 		expect(copies.get(1)).toBe(dkc);
 		expect(copies.get(2)).toBe(top);
@@ -152,7 +155,7 @@ describe("listing a server", () => {
 		const cache = store({});
 		const gt = local("psp", "Gran Turismo (Europe)/Gran Turismo (Europe).iso");
 		const first = await Effect.runPromise(
-			scanRomm(config, cache, server(calls), [gt]),
+			scanRomm(config, cache, registryWith(), server(calls), [gt]),
 		);
 		// The copy on disk is listed once, as the local title; the other two come from the server.
 		expect(first.local[0]?.linked?.externalId).toBe("romm/romm.lan/1");
@@ -163,7 +166,9 @@ describe("listing a server", () => {
 		expect(calls.filter((c) => c.startsWith("/api/roms/"))).toEqual([
 			"/api/roms/3",
 		]);
-		await Effect.runPromise(scanRomm(config, cache, server(calls), [gt]));
+		await Effect.runPromise(
+			scanRomm(config, cache, registryWith(), server(calls), [gt]),
+		);
 		expect(calls.filter((c) => c.startsWith("/api/roms/")).length).toBe(1);
 	});
 });

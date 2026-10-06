@@ -1,20 +1,10 @@
-// Resolve a candidate ROM + its effective emulator choice into a launch PLAN: the name of an
-// `exec` template in this package's manifest, plus a value for each of its placeholders.
-//
-// No command line is built here any more. The manifest (generated from the emulator registry by
-// `tools/gen-manifest.ts`) names the program and the argv shape; the host checks every value and
-// assembles the argv itself, so a ROM filename is one argument and can never become syntax — which
-// is also why an unquotable Windows filename is no longer a refusal.
+// A title's launch, as the host runs it. A catalog emulator is named, with the platform and the
+// game: the host builds the command through hermir, gets the copy ready, and starts it. The
+// operator's own emulator goes through the manifest's `custom` template instead. No command
+// line is ever built here.
 
-import {
-	type DetectedEmulator,
-	type EmulatorDef,
-	emulatorById,
-	flatpakTemplate,
-	pathTemplate,
-} from "./emulators.js";
-import type { Platform } from "./platforms.js";
-import type { Os } from "./quote.js";
+import type { EmulatorDef, Platform } from "@rom-manager/contract";
+import type { DetectedEmulator } from "./emulators.js";
 import type { RomCandidate } from "./scanner.js";
 
 /** The effective emulator choice for a title after layering platform default → override → per-game. */
@@ -24,29 +14,22 @@ export interface EffectiveLaunch {
 	extraArgs?: string;
 }
 
-/** One `{param}` value for the host's `exec` template. */
+/** One value of the launch. */
 export interface LaunchArg {
 	readonly name: string;
 	readonly value: string;
 }
 
-/** What the host needs: which template, and what to put in it. */
+/** What the host runs: `emulator` (a catalog emulator) or `exec` (the `custom` template). */
 export interface LaunchPlan {
-	readonly template: string;
+	readonly kind: "emulator" | "exec";
+	readonly value: string;
 	readonly args: ReadonlyArray<LaunchArg>;
 }
 
 export type LaunchResolution =
 	| { ok: true; plan: LaunchPlan; warnings: string[] }
 	| { ok: false; reason: string };
-
-const coreFileSuffix = (os: Os): string => (os === "windows" ? ".dll" : ".so");
-const joinPath = (os: Os, dir: string, name: string): string =>
-	os === "windows" ? `${dir}\\${name}` : `${dir}/${name}`;
-
-/** Does a template reference a placeholder? */
-const usesPlaceholder = (template: string, name: string): boolean =>
-	template.includes(`{${name}}`);
 
 /**
  * Split the operator's `extraArgs` into argv elements the way a shell would for the simple cases:
@@ -65,54 +48,33 @@ export const splitExtraArgs = (extra: string | undefined): string[] => {
 };
 
 /**
- * Resolve one candidate to a launch plan. `detected` is the live emulator detection map; `defs` is
- * the emulator registry (built-ins + operator `custom-*` templates) for detectionless custom
- * emulators, which go through the manifest's generic `custom` template.
+ * Resolve one candidate. `detected` is the host's copies; `archives` says which catalog
+ * emulators open a game inside a `.zip`; `custom` the operator's own emulators.
  */
 export const resolveLaunch = (params: {
 	platform: Platform;
 	candidate: RomCandidate;
 	launch: EffectiveLaunch;
-	detected: Map<string, DetectedEmulator>;
-	defs: Map<string, EmulatorDef>;
-	os: Os;
+	detected: ReadonlyMap<string, DetectedEmulator>;
+	archives: (emulator: string) => boolean;
+	custom: ReadonlyMap<string, EmulatorDef>;
+	catalog: (emulator: string) => boolean;
 }): LaunchResolution => {
-	const { candidate, launch, detected, defs, os } = params;
-	const warnings: string[] = [];
-
-	const det = detected.get(launch.emulator);
-	const def = defs.get(launch.emulator);
-	if (!det && !def) {
-		return { ok: false, reason: `unknown emulator "${launch.emulator}"` };
-	}
-
-	const template = det?.template ?? def?.template;
-	if (!template)
-		return {
-			ok: false,
-			reason: `emulator "${launch.emulator}" has no launch template`,
-		};
-	const supportsArchives =
-		det?.supportsArchives ?? def?.supportsArchives ?? false;
-
-	// Archive gating (design §5): a `.zip`/`.7z` is only launchable if the emulator can read it.
-	if (candidate.isArchive && !supportsArchives) {
-		return {
-			ok: false,
-			reason: `${candidate.ext} archive but ${launch.emulator} does not support archives`,
-		};
-	}
-
+	const { platform, candidate, launch, detected, custom } = params;
 	const extra = splitExtraArgs(launch.extraArgs);
-
-	// A detectionless custom emulator is the operator's own program with their own arguments: the
-	// manifest's `custom` template, whose exe must sit in a directory they granted the plugin.
-	if (!det) {
-		const [exe, ...rest] = template.trim().split(/\s+/);
+	const own = custom.get(launch.emulator);
+	if (own && !params.catalog(launch.emulator)) {
+		if (candidate.isArchive && !own.supportsArchives) {
+			return {
+				ok: false,
+				reason: `${candidate.ext} archive but ${own.name} does not open archives`,
+			};
+		}
+		const [exe, ...rest] = own.template.trim().split(/\s+/);
 		if (!exe || exe.startsWith("{")) {
 			return {
 				ok: false,
-				reason: `emulator "${launch.emulator}" not detected`,
+				reason: `${own.name}'s command doesn't start with its program`,
 			};
 		}
 		const args: LaunchArg[] = [{ name: "exe", value: exe }];
@@ -129,81 +91,38 @@ export const resolveLaunch = (params: {
 			args.push({ name: "args", value });
 		}
 		for (const value of extra) args.push({ name: "args", value });
-		return { ok: true, plan: { template: "custom", args }, warnings };
+		return {
+			ok: true,
+			plan: { kind: "exec", value: "custom", args },
+			warnings: [],
+		};
 	}
-
-	// A detected emulator: the Flatpak the registry names, a registry command found on PATH (both
-	// baked into their own template), or the program we found on this box.
-	const flatpak = det.via === "flatpak";
-	const cmd =
-		os === "linux" && det.via === "path"
-			? det.exePath?.split("/").pop()
-			: undefined;
-	const named =
-		cmd !== undefined &&
-		(emulatorById(launch.emulator)?.detect.linux.includes(cmd) ?? false);
-	const args: LaunchArg[] = [];
-	if (!flatpak && !named) {
-		if (!det.exePath) {
-			return {
-				ok: false,
-				reason: `emulator "${launch.emulator}" not detected`,
-			};
-		}
-		args.push({ name: "exe", value: det.exePath });
+	if (!params.catalog(launch.emulator)) {
+		return { ok: false, reason: `unknown emulator "${launch.emulator}"` };
 	}
-
-	if (usesPlaceholder(template, "core")) {
-		const coreName = launch.core;
-		if (!coreName) {
-			return {
-				ok: false,
-				reason: `no core configured for ${params.platform.id}`,
-			};
-		}
-		// The full core path when we know the cores dir; otherwise the bare name, which RetroArch
-		// resolves from its own config.
-		let core = coreName;
-		if (det.coresDir) {
-			core = joinPath(
-				os,
-				det.coresDir,
-				`${coreName}_libretro${coreFileSuffix(os)}`,
-			);
-			if (det.cores && !det.cores.includes(coreName)) {
-				warnings.push(
-					`core "${coreName}" not found in ${det.coresDir} (install it in RetroArch)`,
-				);
-			}
-		} else {
-			warnings.push(
-				`RetroArch cores dir unknown — passing core name "${coreName}" directly`,
-			);
-		}
-		args.push({ name: "core", value: core });
+	const det = detected.get(launch.emulator);
+	if (!det) {
+		return { ok: false, reason: `no copy of ${launch.emulator} on this host` };
 	}
-
-	if (usesPlaceholder(template, "rom")) {
-		args.push({ name: "rom", value: candidate.absPath });
+	if (candidate.isArchive && !params.archives(launch.emulator)) {
+		return {
+			ok: false,
+			reason: `${candidate.ext} archive but ${det.name} does not open archives`,
+		};
 	}
-	for (const value of extra) args.push({ name: "extra", value });
-
+	const warnings: string[] = [];
+	if (launch.core && det.cores && !det.cores.includes(launch.core)) {
+		warnings.push(`core "${launch.core}" is not installed in RetroArch yet`);
+	}
+	const args: LaunchArg[] = [
+		{ name: "platform", value: platform.id },
+		{ name: "file", value: candidate.absPath },
+		...(launch.core ? [{ name: "core", value: launch.core }] : []),
+		...extra.map((value) => ({ name: "extra", value })),
+	];
 	return {
 		ok: true,
-		plan: {
-			template: flatpak
-				? flatpakTemplate(
-						emulatorById(launch.emulator) ?? {
-							id: launch.emulator,
-							detect: { linux: [], windows: [] },
-						},
-						det.appId,
-					)
-				: named && cmd
-					? pathTemplate(launch.emulator, cmd)
-					: launch.emulator,
-			args,
-		},
+		plan: { kind: "emulator", value: launch.emulator, args },
 		warnings,
 	};
 };

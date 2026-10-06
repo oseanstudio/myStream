@@ -1,8 +1,7 @@
-// RomSync — the plugin's engine service: wires the pure domain (scan → detect →
-// computeDesired) into the kit's generic SyncEngine (poll/watch/debounce/coalesce/
-// fingerprint) and the ProviderClient reconcile. Covers and details come from the host's
-// Art & Metadata sources, which match these entries by `ids`. Also owns the EngineStatus assembly the
-// API and the SSE feed share, and the side-effect-light preview the Library page uses.
+// RomSync — the plugin's engine service: wires the pure domain (scan → compute) into the kit's
+// generic SyncEngine (poll/watch/debounce/coalesce/fingerprint) and the ProviderClient reconcile.
+// What an emulator is, plays and needs comes from the host's registry; which copies exist, from
+// the host's detection. Covers and details come from the host's Art & Metadata sources.
 
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
@@ -18,62 +17,61 @@ import {
 } from "@punktfunk/plugin-kit";
 import type { ProviderEntry } from "@punktfunk/plugin-kit/wire";
 import {
-	type BlockedPath,
 	type Config,
 	type DetectedEmulator,
 	type EngineStatus,
+	type RegistryPayload,
 	type RomRoot,
 	resolveConfig,
 	type SyncReport,
 } from "@rom-manager/contract";
 import { Context, Duration, Effect, Layer, type Scope, Stream } from "effect";
-import {
-	blockedPaths,
-	detectAll,
-	type ManagedCopy,
-	managedDetected,
-	realDetectEnv,
-	resolveEmulators,
-	wantedDirs,
-} from "../domain/emulators.js";
-import { resolvePlatforms } from "../domain/platforms.js";
 import { currentOs } from "../domain/quote.js";
-import { computeDesired } from "../domain/reconcile.js";
+import { computeDesired, effectiveLaunch } from "../domain/reconcile.js";
+import { makeRegistry, type Registry } from "../domain/registry.js";
 import {
 	libraryFolders,
 	libraryRoots,
 	listedOnly,
 	platformOfFolder,
+	systemRoots,
 } from "../domain/romm/library.js";
 import { type RomCandidate, realScanFs, scanRoot } from "../domain/scanner.js";
 import { type Cache, RomCache } from "./cache.js";
 import { RomConfig } from "./config.js";
-import { localIdsOf } from "./prepare.js";
-import { hostIdsOf, scanRomm } from "./romm.js";
+import { makeHostEmulators } from "./host.js";
+import { hostIdsOf, localIdsOf, scanRomm } from "./romm.js";
 
 export const PROVIDER_ID = "rom-manager";
 
-/** How long a detection holds. An emulator installed later, or a grant, shows up without Detect. */
-const DETECT_TTL_MS = 15 * 60_000;
+export interface Computed {
+	readonly entries: ReadonlyArray<ProviderEntry>;
+	readonly report: SyncReport;
+	readonly titles: Readonly<
+		Record<string, { platform: string; dir: string; source: string }>
+	>;
+}
+
+/** A title's add-on files on disk, found beside a folder game (`update/`, `dlc/`). */
+export type LocalAddons = Partial<Record<"update" | "dlc", string[]>>;
 
 export interface RomSyncService {
 	readonly engine: SyncEngine<SyncReport>;
-	/** Scan + cached detect → desired entries. NO reconcile. */
-	readonly preview: Effect.Effect<
-		{ entries: ReadonlyArray<ProviderEntry>; report: SyncReport },
-		unknown
-	>;
-	/** Emulator detection (cached for `DETECT_TTL_MS`; `force` re-probes — the Detect button). */
-	readonly detect: (
-		force: boolean,
-	) => Effect.Effect<ReadonlyArray<DetectedEmulator>>;
-	/**
-	 * Candidate paths that exist but the runner may not read. Never cached: it is a permission
-	 * state the operator changes out from under us, and the walk is a few dozen stats.
-	 */
-	readonly blocked: Effect.Effect<ReadonlyArray<BlockedPath>>;
+	/** The last compute's entries, report and titles; a compute when there is none yet. */
+	readonly preview: Effect.Effect<Computed, unknown>;
+	/** The host's answer for each folder this plugin asked to reach, by folder. */
+	readonly access: Effect.Effect<Record<string, string>>;
+	/** The host's registry, with each platform's default on this host. */
+	readonly registry: Effect.Effect<Registry, unknown>;
+	/** The copies the host has, fresh. */
+	readonly detected: Effect.Effect<ReadonlyArray<DetectedEmulator>>;
 	/** The host's answer per emulator the library lacks and this plugin asked it to install. */
 	readonly requests: Effect.Effect<Record<string, string>>;
+	/** The emulator a title launches with now. */
+	readonly emulatorOf: (
+		externalId: string,
+		platform: string,
+	) => Effect.Effect<string | undefined>;
 	readonly status: Effect.Effect<EngineStatus>;
 	/** The SSE feed: a full EngineStatus on every engine transition. */
 	readonly statusChanges: Stream.Stream<EngineStatus>;
@@ -82,14 +80,52 @@ export interface RomSyncService {
 export class RomSync extends Context.Service<RomSync, RomSyncService>()(
 	"rom-manager/RomSync",
 ) {
-	// Layer.effect runs `make` in the LAYER's scope (Scope is excluded from R) — the
-	// engine's watch/poll loops live exactly as long as the plugin runtime.
 	static readonly layer: Layer.Layer<
 		RomSync,
 		never,
 		RomConfig | RomCache | ProviderClient | HostClient
 	> = Layer.effect(RomSync)(make());
 }
+
+const subfolders = (dir: string): string[] => {
+	try {
+		return fs
+			.readdirSync(dir, { withFileTypes: true })
+			.filter((e) => e.isDirectory() && !e.name.startsWith("."))
+			.map((e) => e.name);
+	} catch {
+		return [];
+	}
+};
+
+const filesUnder = (dir: string): string[] => {
+	const out: string[] = [];
+	const visit = (d: string, depth: number) => {
+		let entries: fs.Dirent[] = [];
+		try {
+			entries = fs.readdirSync(d, { withFileTypes: true });
+		} catch {
+			return;
+		}
+		for (const e of entries) {
+			const p = nodePath.join(d, e.name);
+			if (e.isDirectory() && depth < 4) visit(p, depth + 1);
+			else if (e.isFile() && !e.name.startsWith(".")) out.push(p);
+		}
+	};
+	visit(dir, 0);
+	return out.sort();
+};
+
+/** `update/` and `dlc/` beside a folder game's files. */
+export const addonsBeside = (gameDir: string): LocalAddons => {
+	const out: LocalAddons = {};
+	for (const kind of ["update", "dlc"] as const) {
+		const files = filesUnder(nodePath.join(gameDir, kind));
+		if (files.length > 0) out[kind] = files;
+	}
+	return out;
+};
 
 function make(): Effect.Effect<
 	RomSyncService,
@@ -101,48 +137,72 @@ function make(): Effect.Effect<
 		const cache = yield* RomCache;
 		const provider = yield* ProviderClient;
 		const host = yield* HostClient;
+		const emulators = makeHostEmulators(host);
 		const os = currentOs();
-		const detectEnv = realDetectEnv();
 
-		// Pure helpers collect log lines; callers flush them through Effect.log so they
-		// go through the runtime's journal-format logger (never console directly).
 		const flush = (lines: ReadonlyArray<string>) =>
 			Effect.forEach(lines, (l) => Effect.log(l), { discard: true });
 
-		// Each RomM library folder's platform folders, beside the configured roots. The platform
-		// of a folder comes from the server's last list (`gc` is RomM's `ngc`), else its name.
-		const libraryRootsOf = (config: Config, c: Cache): RomRoot[] => {
-			const known = Object.values(c.romm ?? {}).flatMap((s) =>
+		const loadOrDefault = cfg.load.pipe(
+			Effect.orElseSucceed(() => resolveConfig({})),
+		);
+
+		// The catalog does not change while the host runs: asked once, then kept.
+		let raw: RegistryPayload | undefined;
+		const rawRegistry = Effect.suspend(() =>
+			raw
+				? Effect.succeed(raw)
+				: emulators.registry.pipe(
+						Effect.tap((r) =>
+							Effect.sync(() => {
+								raw = r;
+							}),
+						),
+					),
+		);
+		const registryWith = (
+			detected: ReadonlyArray<DetectedEmulator>,
+			config: Config,
+		) =>
+			rawRegistry.pipe(
+				Effect.map((r) =>
+					makeRegistry(
+						r,
+						detected.map((d) => d.id),
+						config.platforms ?? [],
+					),
+				),
+			);
+		const registry = Effect.gen(function* () {
+			const config = yield* loadOrDefault;
+			return yield* registryWith(yield* emulators.detected, config);
+		});
+
+		const known = (c: Cache) =>
+			Object.values(c.romm ?? {}).flatMap((s) =>
 				s.roms.map((r) => ({
 					slug: r.platform_slug,
 					folder: r.platform_fs_slug,
 				})),
 			);
-			const subfolders = (dir: string): string[] => {
-				try {
-					return fs
-						.readdirSync(dir, { withFileTypes: true })
-						.filter((e) => e.isDirectory() && !e.name.startsWith("."))
-						.map((e) => e.name);
-				} catch {
-					return [];
-				}
-			};
-			return libraryRoots(config, subfolders, platformOfFolder(known));
-		};
+
+		const rootsOf = (config: Config, c: Cache, reg: Registry) => [
+			...systemRoots(config),
+			...libraryRoots(config, subfolders, platformOfFolder(reg, known(c))),
+		];
 
 		const scanAll = (
-			config: Config,
-			extra: ReadonlyArray<RomRoot>,
+			roots: ReadonlyArray<RomRoot & { platform: string }>,
+			reg: Registry,
 			lines: string[],
 		): RomCandidate[] => {
-			const platforms = resolvePlatforms(config.platforms);
 			const out: RomCandidate[] = [];
-			for (const root of [...config.roots, ...extra]) {
-				const platform = platforms.get(root.platform);
+			for (const root of roots) {
+				const platform =
+					reg.platforms.get(root.platform) ?? reg.find(root.platform);
 				if (!platform) {
 					lines.push(
-						`scan: root ${root.dir} has unknown platform "${root.platform}" — skipped`,
+						`scan: ${root.dir} is for "${root.platform}", which no emulator here plays`,
 					);
 					continue;
 				}
@@ -159,10 +219,6 @@ function make(): Effect.Effect<
 			return out;
 		};
 
-		const loadOrDefault = cfg.load.pipe(
-			Effect.orElseSucceed(() => resolveConfig({})),
-		);
-
 		// A RomM download folder the runner cannot write into. Inside the sandbox an unbound
 		// folder is simply missing, which is the same ask.
 		const unwritable = (dirs: ReadonlyArray<string>): string[] =>
@@ -175,10 +231,10 @@ function make(): Effect.Effect<
 				}
 			});
 
-		// Ask only when the unusable set changes; the host owns granting it. `homes` are the
-		// folders of the programs the host installed for us, which a launch runs from.
+		// Ask only when the unusable set changes; the host owns granting it.
 		let askedFor: string | undefined;
-		const requestFolders = (config: Config, homes: ReadonlyArray<string>) => {
+		const accessOutcomes = new Map<string, string>();
+		const requestFolders = (config: Config) => {
 			const writes = unwritable(
 				config.sources
 					.filter((s) => s.enabled)
@@ -186,9 +242,8 @@ function make(): Effect.Effect<
 					.filter((d) => d !== ""),
 			).sort();
 			const dirs = unreachable([
-				...wantedDirs(detectEnv, config),
+				...systemRoots(config).map((r) => r.dir),
 				...libraryFolders(config),
-				...homes,
 			])
 				.filter((d) => !writes.includes(d))
 				.sort();
@@ -203,102 +258,25 @@ function make(): Effect.Effect<
 				"ROM Manager",
 			).pipe(
 				Effect.provideService(HostClient, host),
-				Effect.tap(() =>
+				Effect.tap((rows) =>
 					Effect.sync(() => {
 						askedFor = key;
+						accessOutcomes.clear();
+						for (const r of rows) accessOutcomes.set(r.path, r.outcome);
 					}),
 				),
 				Effect.asVoid,
 			);
 		};
 
-		// Emulators the host installed for us: read fresh, so a copy installed a moment ago
-		// launches without waiting out the detection cache.
-		const managed: Effect.Effect<ManagedCopy[]> = host
-			.request("GET", "/emulators")
-			.pipe(
-				Effect.map((value) =>
-					(Array.isArray(value) ? value : []).flatMap((row) => {
-						const r = row as {
-							id?: unknown;
-							home?: unknown;
-							managed?: { exe?: unknown } | null;
-						};
-						return typeof r.id === "string" &&
-							typeof r.managed?.exe === "string"
-							? [
-									{
-										id: r.id,
-										exe: r.managed.exe,
-										...(typeof r.home === "string" ? { home: r.home } : {}),
-									},
-								]
-							: [];
-					}),
-				),
-				Effect.catch(() => Effect.succeed([] as ManagedCopy[])),
-			);
-
-		const detect = (force: boolean) =>
-			Effect.gen(function* () {
-				const local = yield* detectLocal(force);
-				const config = yield* loadOrDefault;
-				const fromHost = managedDetected(
-					yield* managed,
-					resolveEmulators(config.emulators),
-					detectEnv,
-				);
-				const ids = new Set(fromHost.map((d) => d.id));
-				return [
-					...fromHost,
-					...local.filter((d) => !ids.has(d.id)),
-				] as ReadonlyArray<DetectedEmulator>;
-			});
-
-		const detectLocal = (force: boolean) =>
-			Effect.gen(function* () {
-				const config = yield* loadOrDefault;
-				const cached = (yield* cache.get).detect;
-				if (
-					!force &&
-					cached &&
-					cached.os === os &&
-					Date.now() - cached.at < DETECT_TTL_MS
-				) {
-					return cached.emulators;
-				}
-				const defs = resolveEmulators(config.emulators);
-				const emulators = detectAll(detectEnv, defs.values());
-				yield* cache
-					.update((c) => ({
-						...c,
-						detect: { at: Date.now(), os, emulators },
-					}))
-					.pipe(Effect.ignore);
-				return emulators as ReadonlyArray<DetectedEmulator>;
-			});
-
-		// Permission state, not detection state: re-walked on every ask so a grant the operator
-		// just made shows up without a forced re-detect.
-		const blocked = Effect.gen(function* () {
-			const config = yield* loadOrDefault;
-			const defs = resolveEmulators(config.emulators);
-			return blockedPaths(
-				detectEnv,
-				defs.values(),
-			) as ReadonlyArray<BlockedPath>;
-		});
-
-		// The emulators the library lacks, asked from the host once per set. Its answers stick
-		// until the set changes; the operator decides in the console.
+		// The emulators the library lacks, asked from the host once per set.
 		let askedEmulators: string | undefined;
 		const requestOutcomes = new Map<string, string>();
 		const requestEmulators = (
-			emulators: ReadonlyArray<string>,
+			wanted: ReadonlyArray<string>,
 			cores: ReadonlyArray<string>,
 		) => {
-			// Outcomes come back in the order asked, emulators then cores, keyed apart here.
-			const ids = [...emulators, ...cores.map((c) => `core:${c}`)];
+			const ids = [...wanted, ...cores.map((c) => `core:${c}`)];
 			const key = ids.join("\0");
 			if (key === askedEmulators) return Effect.void;
 			for (const id of [...requestOutcomes.keys()]) {
@@ -311,20 +289,18 @@ function make(): Effect.Effect<
 			return host
 				.request("POST", "/plugin-access/requests", {
 					paths: [],
-					emulators: [...emulators],
+					emulators: [...wanted],
 					cores: [...cores],
 					reason: "ROM Manager: games in the library need it",
 				})
 				.pipe(
 					Effect.tap((value) =>
 						Effect.sync(() => {
-							// Outcomes come in the order asked; the host names the folder, not the id.
 							const rows = Array.isArray(value) ? value : [];
 							ids.forEach((id, i) => {
 								const row = rows[i] as { outcome?: unknown } | undefined;
-								if (typeof row?.outcome === "string") {
+								if (typeof row?.outcome === "string")
 									requestOutcomes.set(id, row.outcome);
-								}
 							});
 							askedEmulators = key;
 						}),
@@ -338,32 +314,48 @@ function make(): Effect.Effect<
 
 		// What the last compute linked: the apply that follows maps the host's ids through it.
 		let links: Record<string, { remote: string; dir: string }> = {};
+		let last: Computed | undefined;
 
 		const compute = Effect.gen(function* () {
 			const config = yield* cfg.load;
-			// A Flatpak runs by name; a program the host placed runs from its home, granted.
-			const homes = (yield* managed).flatMap((m) =>
-				m.home && !m.exe.startsWith("flatpak run ") ? [m.home] : [],
-			);
-			yield* requestFolders(config, homes);
+			yield* requestFolders(config);
+			const detected = yield* emulators.detected;
+			const reg = yield* registryWith(detected, config);
 			const lines: string[] = [];
-			const library = libraryRootsOf(config, yield* cache.get);
-			const scan = scanAll(config, library, lines);
-			const remote = yield* scanRomm(config, cache, undefined, scan);
+			const c = yield* cache.get;
+			const roots = rootsOf(config, c, reg);
+			const scan = scanAll(roots, reg, lines);
+			const remote = yield* scanRomm(config, cache, reg, undefined, scan);
 			yield* flush([...lines, ...remote.lines]);
-			const detected = yield* detect(false);
 			const result = computeDesired({
 				config,
-				scan: [...listedOnly(remote.local, library), ...remote.candidates],
+				scan: [...listedOnly(remote.local, roots), ...remote.candidates],
 				detected: [...detected],
-				os,
+				registry: reg,
 				skipped: remote.skipped,
 			});
 			yield* requestEmulators(result.missing, result.missingCores);
 			links = result.links;
+			// Add-ons beside each local folder game, for its launch to install.
+			const localAddons: Record<string, LocalAddons> = {};
+			for (const cand of remote.local) {
+				if (!cand.isFolder) continue;
+				const found = addonsBeside(cand.gameDir);
+				if (Object.keys(found).length > 0) {
+					const id = result.entries.find(
+						(e) => e.detect?.install_dir === cand.gameDir,
+					)?.external_id;
+					if (id) localAddons[id] = found;
+				}
+			}
 			yield* cache
-				.update((c) => ({ ...c, links: result.links }))
+				.update((x) => ({ ...x, links: result.links, localAddons }))
 				.pipe(Effect.ignore);
+			last = {
+				entries: result.entries,
+				report: result.report,
+				titles: result.titles,
+			};
 			return { entries: result.entries, report: result.report };
 		});
 
@@ -387,40 +379,48 @@ function make(): Effect.Effect<
 					),
 					Effect.asVoid,
 				),
-			// The links ride along: a title that became a copy changes no entry, only whose saves
-			// it shares, and the host's ids must be mapped again. The prefix names the id maps'
-			// shape; a new one maps every title once more.
 			fingerprint: (entries) =>
 				createHash("sha256")
-					.update(`ids3:${JSON.stringify(entries)}${JSON.stringify(links)}`)
+					.update(`ids4:${JSON.stringify(entries)}${JSON.stringify(links)}`)
 					.digest("hex"),
 			lastSync: {
 				get: cache.get.pipe(Effect.map((c) => c.lastSync)),
-				set: (last: LastSync) =>
-					cache.update((c) => ({ ...c, lastSync: last })).pipe(Effect.ignore),
+				set: (l: LastSync) =>
+					cache.update((c) => ({ ...c, lastSync: l })).pipe(Effect.ignore),
 			},
 			settings: loadOrDefault.pipe(
 				Effect.map((config) => ({
 					pollInterval: Duration.minutes(Math.max(1, config.sync.pollMinutes)),
 					watch: config.sync.watch,
 					debounce: Duration.millis(config.sync.debounceMs),
-					watchDirs: config.roots.map((r) => r.dir),
+					watchDirs: [
+						...systemRoots(config).map((r) => r.dir),
+						...libraryFolders(config),
+					],
 				})),
 			),
 		});
 
+		const emulatorOf = (externalId: string, platform: string) =>
+			Effect.gen(function* () {
+				const config = yield* loadOrDefault;
+				const reg = yield* registry;
+				const p = reg.platforms.get(platform);
+				if (!p) return undefined;
+				return effectiveLaunch(p, config, config.gameOverrides[externalId])
+					.emulator;
+			}).pipe(Effect.orElseSucceed(() => undefined));
+
 		const status: Effect.Effect<EngineStatus> = Effect.gen(function* () {
 			const config = yield* loadOrDefault;
 			const engineStatus = yield* engine.status;
-			const c = yield* cache.get;
 			return {
-				rootsConfigured: config.roots.length,
+				rootsConfigured: config.roots.length + config.sources.length,
 				os,
 				syncing: engineStatus.syncing,
-				// Explicit nulls, never undefined — see the trap note in contract/domain.ts.
 				lastSync: engineStatus.lastSync ?? null,
 				lastReport: engineStatus.lastReport ?? null,
-				detectedAt: c.detect?.at ?? null,
+				detectedAt: null,
 				paths: {
 					dir: nodePath.dirname(cfg.path),
 					config: cfg.path,
@@ -431,15 +431,17 @@ function make(): Effect.Effect<
 
 		return {
 			engine,
-			preview: compute,
-			detect,
-			blocked,
+			preview: Effect.suspend(() =>
+				last
+					? Effect.succeed(last)
+					: compute.pipe(Effect.map(() => last as Computed)),
+			),
+			access: Effect.sync(() => Object.fromEntries(accessOutcomes)),
+			registry,
+			detected: emulators.detected,
 			requests: Effect.sync(() => Object.fromEntries(requestOutcomes)),
+			emulatorOf,
 			status,
-			// A fresh subscriber gets the CURRENT status immediately, then one frame per
-			// engine transition — so the console's live view is right the moment it
-			// connects, rather than stale until the next sync. Each frame is a full
-			// snapshot, so the sliver between the two stages costs nothing.
 			statusChanges: Stream.concat(
 				Stream.fromEffect(status),
 				engine.changes.pipe(Stream.mapEffect(() => status)),

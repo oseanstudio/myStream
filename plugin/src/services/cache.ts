@@ -1,23 +1,42 @@
-// The plugin's disposable derived state (cache.json), on the kit's CacheStore: the last detection
-// result and the last-sync fingerprint. Corrupt/absent → empty; every mutation is write-through.
-// A cache written before covers moved out still decodes: its `art` and `meta` keys are ignored.
+// The plugin's derived state (cache.json), on the kit's CacheStore: id maps, the last list of each
+// server, save anchors and conflicts. Corrupt/absent → empty; every mutation is write-through.
+// Keys an older version wrote (`detect`, `saveSync`) decode and are ignored.
 import {
 	type CacheStore,
 	makeCacheStore,
 	type PluginInfo,
 } from "@punktfunk/plugin-kit";
-import { DetectedEmulator, LastSync, Os } from "@rom-manager/contract";
+import { LastSync } from "@rom-manager/contract";
 import { Context, Layer, Schema } from "effect";
 import { Rom } from "../domain/romm/client.js";
 
+const Anchor = Schema.Struct({
+	stamp: Schema.String,
+	at: Schema.String,
+	md5: Schema.String,
+});
+
+/** A save both sides changed: kept apart until the person picks one. */
+export const Conflict = Schema.Struct({
+	/** `<external id>|<slot>`. */
+	id: Schema.String,
+	externalId: Schema.String,
+	title: Schema.String,
+	slot: Schema.String,
+	emulator: Schema.String,
+	platform: Schema.String,
+	romId: Schema.Number,
+	server: Schema.String,
+	game: Schema.optional(Schema.String),
+	/** `save` or `card`. */
+	kind: Schema.Literals(["save", "card"]),
+	serverAt: Schema.optional(Schema.String),
+	localAt: Schema.optional(Schema.String),
+	at: Schema.Number,
+});
+export type Conflict = typeof Conflict.Type;
+
 export const CacheSchema = Schema.Struct({
-	detect: Schema.optionalKey(
-		Schema.Struct({
-			at: Schema.Number,
-			os: Os,
-			emulators: Schema.Array(DetectedEmulator),
-		}),
-	),
 	lastSync: Schema.optionalKey(LastSync),
 	/**
 	 * The host's id for each RomM title (`custom:<id>`) → our external id, from the last
@@ -36,23 +55,34 @@ export const CacheSchema = Schema.Struct({
 			Schema.Struct({ remote: Schema.String, dir: Schema.String }),
 		),
 	),
-	/**
-	 * Per title (`romm/<server>/<id>`), per save file name: the hash both sides last agreed on
-	 * and the server row it lives in — the anchor of the three-way sync.
-	 */
-	saveSync: Schema.optionalKey(
+	/** Per RomM title, per slot: what this host and the server last agreed on. */
+	saveAnchors: Schema.optionalKey(
+		Schema.Record(Schema.String, Schema.Record(Schema.String, Anchor)),
+	),
+	/** A unit's MD5 by `<emulator>/<name>@<stamp>`: an unchanged save is not packed again. */
+	md5s: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+	/** Shared memory cards by `<server>/<emulator>/<name>`: the version last synced. */
+	cardAnchors: Schema.optionalKey(
 		Schema.Record(
 			Schema.String,
-			Schema.Record(
-				Schema.String,
-				Schema.Struct({
-					hash: Schema.String,
-					remoteId: Schema.Number,
-					at: Schema.String,
-				}),
-			),
+			Schema.Struct({ version: Schema.Number, stamp: Schema.String }),
 		),
 	),
+	conflicts: Schema.optionalKey(Schema.Record(Schema.String, Conflict)),
+	/** RomM titles whose saves from before slots were taken into slots. */
+	adopted: Schema.optionalKey(Schema.Record(Schema.String, Schema.Boolean)),
+	/** Update and DLC files beside each local folder game, by external id. */
+	localAddons: Schema.optionalKey(
+		Schema.Record(
+			Schema.String,
+			Schema.Struct({
+				update: Schema.optional(Schema.Array(Schema.String)),
+				dlc: Schema.optional(Schema.Array(Schema.String)),
+			}),
+		),
+	),
+	/** Add-ons installed into an emulator, by `<emulator>/<file path>@<size>`. */
+	addons: Schema.optionalKey(Schema.Record(Schema.String, Schema.Number)),
 	/** The last list each RomM server gave, by server key: what a launch or an outage falls back to. */
 	romm: Schema.optionalKey(
 		Schema.Record(
@@ -61,6 +91,11 @@ export const CacheSchema = Schema.Struct({
 				at: Schema.Number,
 				base: Schema.String,
 				roms: Schema.Array(Rom),
+				/** RomM's version, from its heartbeat. */
+				version: Schema.optional(Schema.String),
+				/** The last failure, when the last try failed. */
+				error: Schema.optional(Schema.String),
+				failedAt: Schema.optional(Schema.Number),
 			}),
 		),
 	),

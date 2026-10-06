@@ -1,10 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { resolveConfig } from "@rom-manager/contract";
-import {
-	type DetectedEmulator,
-	emulatorById,
-} from "../src/domain/emulators.js";
-import { resolvePlatforms } from "../src/domain/platforms.js";
+import type { DetectedEmulator } from "../src/domain/emulators.js";
 import { computeDesired } from "../src/domain/reconcile.js";
 import {
 	externalIdFor,
@@ -13,29 +9,25 @@ import {
 	rommCandidates,
 } from "../src/domain/romm/candidates.js";
 import type { Rom } from "../src/domain/romm/client.js";
-import { platformIdForSlug } from "../src/domain/romm/platforms.js";
+import { registryWith } from "./registry.js";
 
 const RA: DetectedEmulator = {
 	id: "retroarch",
 	name: "RetroArch",
-	template: "{exe} -f -L {core} {rom}",
-	supportsArchives: true,
-	exeToken: "'/usr/bin/retroarch'",
-	exePath: "/usr/bin/retroarch",
-	via: "path",
-	coresDir: "/cores",
+	kind: "native",
+	exe: "/usr/bin/retroarch",
 	cores: ["snes9x"],
 };
 
 const PCSX2: DetectedEmulator = {
 	id: "pcsx2",
 	name: "PCSX2",
-	template: emulatorById("pcsx2")?.template ?? "",
-	supportsArchives: false,
-	exeToken: "'/usr/bin/pcsx2-qt'",
-	exePath: "/usr/bin/pcsx2-qt",
-	via: "file",
+	kind: "native",
+	exe: "/usr/bin/pcsx2-qt",
 };
+
+const reg = (detected: DetectedEmulator[]) =>
+	registryWith(...detected.map((d) => d.id));
 
 const rom = (extra: Partial<Rom> = {}): Rom => ({
 	id: 42,
@@ -69,7 +61,7 @@ const build = (roms: Rom[]) =>
 		base: "https://romm.lan",
 		serverKey: "romm.lan",
 		root: "/dl",
-		platforms: resolvePlatforms(undefined),
+		registry: registryWith("retroarch", "pcsx2"),
 	});
 
 const desired = (roms: Rom[], detected: DetectedEmulator[]) => {
@@ -78,20 +70,21 @@ const desired = (roms: Rom[], detected: DetectedEmulator[]) => {
 		config: resolveConfig({}),
 		scan: built.candidates,
 		detected,
-		os: "linux",
+		registry: reg(detected),
 		skipped: built.skipped,
 	});
 };
 
 describe("slugs and ids", () => {
 	test("RomM slugs land on registry platforms", () => {
-		expect(platformIdForSlug("ps2")).toBe("ps2");
-		expect(platformIdForSlug("psx")).toBe("ps1");
-		expect(platformIdForSlug("ngc")).toBe("gamecube");
-		expect(platformIdForSlug("genesis-slash-megadrive")).toBe("genesis");
-		expect(platformIdForSlug("turbografx16--1", "tg16")).toBe("pcengine");
-		expect(platformIdForSlug("weird", "psp")).toBe("psp");
-		expect(platformIdForSlug("pokemon-mini")).toBeUndefined();
+		const r = registryWith();
+		const id = (s: string) => r.find(s)?.id;
+		expect(id("ps2")).toBe("ps2");
+		expect(id("psx")).toBe("psx");
+		expect(id("ngc")).toBe("ngc");
+		expect(id("genesis-slash-megadrive")).toBe("genesis");
+		expect(id("turbografx16--1")).toBe("tg16");
+		expect(id("pokemon-mini")).toBeUndefined();
 	});
 
 	test("external ids carry the server and survive a round trip", () => {
@@ -115,11 +108,12 @@ describe("RomM titles in the library", () => {
 			external_id: "romm/romm.lan/42",
 			title: "Super Metroid",
 			launch: {
-				kind: "exec",
-				value: "retroarch-bin-retroarch",
+				kind: "emulator",
+				value: "retroarch",
 				args: [
-					{ name: "core", value: "/cores/snes9x_libretro.so" },
-					{ name: "rom", value: "/dl/snes/42/Super Metroid (USA).sfc" },
+					{ name: "platform", value: "snes" },
+					{ name: "file", value: "/dl/snes/42/Super Metroid (USA).sfc" },
+					{ name: "core", value: "snes9x" },
 				],
 			},
 			art: {
@@ -165,7 +159,10 @@ describe("RomM titles in the library", () => {
 		});
 		const { entries } = desired([ps2], [RA, PCSX2]);
 		expect(entries).toHaveLength(1);
-		expect(entries[0]?.launch).toMatchObject({ kind: "exec", value: "pcsx2" });
+		expect(entries[0]?.launch).toMatchObject({
+			kind: "emulator",
+			value: "pcsx2",
+		});
 		expect(
 			entries[0]?.launch?.args?.some(
 				(a) => a.value === "/dl/ps2/7/Okami (USA).iso",
@@ -222,7 +219,7 @@ describe("RomM titles in the library", () => {
 			["romm/romm.lan/4", "RomM has only an empty file or folder for it"],
 			["romm/romm.lan/6", ".pkg is not a file this platform's emulator opens"],
 			["romm/romm.lan/5", "no game file in this folder — a DLC or an update"],
-			["romm/romm.lan/3", 'emulator "rpcs3" not detected'],
+			["romm/romm.lan/3", "no copy of rpcs3 on this host"],
 		]);
 	});
 });

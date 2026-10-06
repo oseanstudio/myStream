@@ -3,18 +3,13 @@ import { resolveConfig } from "@rom-manager/contract";
 import type { DetectedEmulator } from "../src/domain/emulators.js";
 import { computeDesired } from "../src/domain/reconcile.js";
 import type { RomCandidate } from "../src/domain/scanner.js";
+import { registryWith } from "./registry.js";
 
 const RA: DetectedEmulator = {
 	id: "retroarch",
 	name: "RetroArch",
-	template: "{exe} -f -L {core} {rom}",
-	supportsArchives: true,
-	exeToken: "'/usr/bin/retroarch'",
-	// Detection records the program it found. A registry command on PATH launches by name through
-	// its own template; any other program travels as this path.
-	exePath: "/usr/bin/retroarch",
-	via: "path",
-	coresDir: "/cores",
+	kind: "native",
+	exe: "/usr/bin/retroarch",
 	cores: ["snes9x"],
 };
 
@@ -41,38 +36,80 @@ const run = (
 		config: resolveConfig({ ...base, ...raw }),
 		scan,
 		detected,
-		os: "linux",
+		registry: registryWith(...detected.map((d) => d.id)),
 	});
 
 describe("computeDesired", () => {
-	test("names an exec template and the values the host fills it with", () => {
+	test("names the emulator, the system and the game; the host builds the command", () => {
 		const { entries } = run({}, [cand("Chrono Trigger (USA).sfc")]);
 		expect(entries).toHaveLength(1);
-		// No command travels with the entry, and none is composed here: the template lives in this
-		// package's manifest and the host builds the argv from these values.
+		// No command travels with the entry, and none is composed here: hermir on the host turns
+		// these values into the argv.
 		expect(entries[0]).toMatchObject({
 			external_id: "snes/Chrono Trigger (USA).sfc",
 			title: "Chrono Trigger",
 			launch: {
-				kind: "exec",
-				value: "retroarch-bin-retroarch",
+				kind: "emulator",
+				value: "retroarch",
 				args: [
-					{ name: "core", value: "/cores/snes9x_libretro.so" },
-					{ name: "rom", value: "/roms/snes/Chrono Trigger (USA).sfc" },
+					{ name: "platform", value: "snes" },
+					{ name: "file", value: "/roms/snes/Chrono Trigger (USA).sfc" },
+					{ name: "core", value: "snes9x" },
 				],
 			},
 		});
+		expect("prep" in (entries[0] ?? {})).toBe(false);
 	});
 
-	test("closeOnEnd is refused with a warning instead of poisoning the reconcile", () => {
-		// `prep` is the other field the plugin lane may not set, and it would refuse the entire
-		// payload — so the option is dropped loudly rather than costing the operator their library.
-		const { entries, report } = run({ sync: { closeOnEnd: true } }, [
-			cand("Chrono Trigger (USA).sfc"),
-		]);
-		expect(entries).toHaveLength(1);
-		expect("prep" in (entries[0] ?? {})).toBe(false);
-		expect(report.warnings.some((w) => w.includes("closeOnEnd"))).toBe(true);
+	test("the operator's own emulator goes through the custom template", () => {
+		const { entries } = run(
+			{
+				emulators: [
+					{
+						id: "my-snes",
+						name: "My SNES",
+						template: "/opt/emu/snes --full {rom}",
+						supportsArchives: false,
+					},
+				],
+				platformLaunch: { snes: { emulator: "my-snes" } },
+			},
+			[cand("A.sfc")],
+		);
+		expect(entries[0]?.launch).toEqual({
+			kind: "exec",
+			value: "custom",
+			args: [
+				{ name: "exe", value: "/opt/emu/snes" },
+				{ name: "args", value: "--full" },
+				{ name: "args", value: "/roms/snes/A.sfc" },
+			],
+		});
+	});
+
+	test("a system ROM Manager once called otherwise keeps its title ids", () => {
+		const ps1: RomCandidate = {
+			...cand("Crash (USA).cue"),
+			platform: "psx",
+			rootDir: "/roms/psx",
+			absPath: "/roms/psx/Crash (USA).cue",
+			ext: ".cue",
+		};
+		const { entries } = computeDesired({
+			config: resolveConfig({ roots: [{ dir: "/roms/psx", platform: "psx" }] }),
+			scan: [ps1],
+			detected: [
+				{
+					id: "duckstation",
+					name: "DuckStation",
+					kind: "flatpak",
+					exe: "flatpak run org.duckstation.DuckStation",
+				},
+			],
+			registry: registryWith("duckstation"),
+		});
+		expect(entries[0]?.external_id).toBe("ps1/Crash (USA).cue");
+		expect(entries[0]?.launch?.value).toBe("duckstation");
 	});
 
 	test("entries carry the ids an Art & Metadata source matches on", () => {
@@ -122,10 +159,8 @@ describe("computeDesired", () => {
 		// A Flatpak emulator resolves to no path of ours, and still gets the install dir.
 		const asFlatpak: DetectedEmulator = {
 			...RA,
-			exeToken: "flatpak run org.libretro.RetroArch",
-			via: "flatpak",
-			appId: "org.libretro.RetroArch",
-			exePath: undefined,
+			kind: "flatpak",
+			exe: "flatpak run org.libretro.RetroArch",
 		};
 		const { entries: flatpak } = run(
 			{},
@@ -133,8 +168,7 @@ describe("computeDesired", () => {
 			[asFlatpak],
 		);
 		expect(flatpak[0]?.detect).toEqual({ install_dir: "/roms/snes" });
-		// …and it names the manifest's flatpak template, which bakes the app id in.
-		expect(flatpak[0]?.launch?.value).toBe("retroarch-flatpak");
+		expect(flatpak[0]?.launch?.value).toBe("retroarch");
 	});
 
 	test("a folder-shaped title's detect hint names the GAME folder", () => {
@@ -183,7 +217,7 @@ describe("computeDesired", () => {
 	test("an undetected emulator is skipped with a reason", () => {
 		const { entries, report } = run({}, [cand("A.sfc")], []);
 		expect(entries).toHaveLength(0);
-		expect(report.skipped[0]?.reason).toContain("not detected");
+		expect(report.skipped[0]?.reason).toBe("no copy of retroarch on this host");
 	});
 
 	test("region dedupe keeps the preferred release", () => {
@@ -205,14 +239,30 @@ describe("computeDesired", () => {
 	});
 
 	test("archive gating skips a zip when the emulator can't read archives", () => {
-		const noArc = { ...RA, supportsArchives: false };
-		const { entries, report } = run(
-			{},
-			[cand("A.zip", { ext: ".zip", isArchive: true })],
-			[noArc],
-		);
+		const pcsx2: DetectedEmulator = {
+			id: "pcsx2",
+			name: "PCSX2",
+			kind: "native",
+			exe: "/usr/bin/pcsx2-qt",
+		};
+		const { entries, report } = computeDesired({
+			config: resolveConfig({ roots: [{ dir: "/roms/ps2", platform: "ps2" }] }),
+			scan: [
+				{
+					...cand("A.zip", { ext: ".zip", isArchive: true }),
+					platform: "ps2",
+					rootDir: "/roms/ps2",
+				},
+			],
+			detected: [pcsx2],
+			registry: registryWith("pcsx2"),
+		});
 		expect(entries).toHaveLength(0);
 		expect(report.skipped[0]?.reason).toContain("archive");
+		// RetroArch opens one.
+		expect(
+			run({}, [cand("B.zip", { ext: ".zip", isArchive: true })]).entries,
+		).toHaveLength(1);
 	});
 
 	test("scale guard truncates deterministically and reports it", () => {
@@ -240,20 +290,20 @@ describe("missing emulators", () => {
 			config: resolveConfig(withRoots),
 			scan: [ps2, cand("Chrono Trigger (USA).sfc")],
 			detected: [RA],
-			os: "linux",
+			registry: registryWith("retroarch"),
 		});
 		expect(lacking.missing).toEqual(["pcsx2"]);
-		const pcsx2 = {
-			...RA,
+		const pcsx2: DetectedEmulator = {
 			id: "pcsx2",
 			name: "PCSX2",
-			template: "{exe} -- {rom}",
+			kind: "native",
+			exe: "/usr/bin/pcsx2-qt",
 		};
 		const covered = computeDesired({
 			config: resolveConfig(withRoots),
 			scan: [ps2],
 			detected: [RA, pcsx2],
-			os: "linux",
+			registry: registryWith("retroarch", "pcsx2"),
 		});
 		expect(covered.missing).toEqual([]);
 	});
@@ -274,7 +324,7 @@ describe("missing cores", () => {
 			config: resolveConfig(raw),
 			scan: [n64, cand("Chrono Trigger (USA).sfc")],
 			detected: [RA],
-			os: "linux",
+			registry: registryWith("retroarch"),
 		});
 		expect(lacking.missingCores).toEqual(["mupen64plus_next"]);
 		const withCore = { ...RA, cores: ["snes9x", "mupen64plus_next"] };
@@ -283,7 +333,7 @@ describe("missing cores", () => {
 				config: resolveConfig(raw),
 				scan: [n64],
 				detected: [withCore],
-				os: "linux",
+				registry: registryWith("retroarch"),
 			}).missingCores,
 		).toEqual([]);
 	});

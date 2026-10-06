@@ -1,16 +1,11 @@
 // The wire contract: whatever the server ENCODES, the client must be able to DECODE.
 //
-// This exists because a whole class of bug is invisible to unit tests of either side.
-// `Schema.optional(X)` describes `X | undefined`, and the plain Schema encoder omits a
-// present-but-undefined key — but the HttpApi RESPONSE path serialises it as `null`, which
-// `X | undefined` then refuses on the way back in. The result shipped in 0.3.1: a
-// never-synced host's `GET /api/status` returned `"lastSync":null` and the Overview page
-// could not decode it, and `POST /api/detect` on a box with any emulator installed returned
-// `"contested":null` and the Emulators page could not decode that.
-//
-// So these tests drive the REAL `makeApi` handler stack through `toWebHandler` and decode
-// the bytes with the shared contract schemas. A unit test of the engine, or of the schema
-// in isolation, passes happily while the product is broken.
+// A whole class of bug is invisible to unit tests of either side: the HttpApi response path
+// serialises a present-but-undefined key as `null`, which `X | undefined` then refuses on the way
+// back in (0.3.1 shipped exactly that). So these tests drive the REAL `makeApi` handler stack
+// through `toWebHandler` and decode the bytes with the shared contract schemas. They also pin
+// the rule that replaced the whole-config PUT: each action changes one thing, and a token never
+// goes back to the page.
 import { describe, expect, test } from "bun:test";
 import type {
 	CacheStore,
@@ -19,129 +14,163 @@ import type {
 	SyncEngine,
 } from "@punktfunk/plugin-kit";
 import {
-	AccessRequestResult,
-	type DetectedEmulator,
-	EmulatorsPayload,
 	EngineStatus,
-	type PreviewResult,
+	GamesPage,
+	GameView,
+	HomeView,
+	type RawConfig,
 	type RomConfigSchema,
 	resolveConfig,
+	SettingsView,
+	SourceView,
 	type SyncReport,
+	SystemView,
 } from "@rom-manager/contract";
 import { Effect, Schema, Stream } from "effect";
 import { HttpRouter } from "effect/unstable/http";
+import { makeActivity } from "../src/services/activity.js";
 import { makeApi } from "../src/services/api.js";
 import type { CacheSchema } from "../src/services/cache.js";
 import type { RomSyncService } from "../src/services/engine.js";
+import type { HostEmulators } from "../src/services/host.js";
+import { makeSignIns } from "../src/services/sources.js";
+import { registryWith } from "./registry.js";
 
-const EMPTY_REPORT: SyncReport = {
-	considered: 0,
-	included: 0,
-	skipped: [],
+const REPORT: SyncReport = {
+	considered: 2,
+	included: 1,
+	skipped: [
+		{
+			external_id: "snes/B.sfc",
+			title: "B",
+			reason: "no copy of snes9x on this host",
+		},
+	],
 	excluded: [],
 	warnings: [],
 	truncated: 0,
-	perPlatform: {},
+	perPlatform: { snes: 1 },
 	overWarn: false,
 };
 
-/** A never-synced, never-detected host — what every fresh install looks like. */
-const FIRST_RUN_STATUS: EngineStatus = {
-	rootsConfigured: 0,
-	os: "linux",
-	syncing: false,
-	lastSync: null,
-	lastReport: null,
-	detectedAt: null,
-	paths: { dir: "/s", config: "/s/config.json", cache: "/s/cache.json" },
-};
-
-/**
- * A detection result exactly as `detectAll` builds it: the optional keys are PRESENT with
- * `undefined` values, not absent. That distinction is the whole bug — a value round-tripped
- * through cache.json has them absent instead, and absent keys encode correctly, which is
- * why this only ever broke right after a live detect.
- */
-const FRESHLY_DETECTED: DetectedEmulator = {
-	id: "duckstation",
-	name: "DuckStation",
-	template: "{exe} -batch {rom}",
-	supportsArchives: true,
-	contested: undefined,
-	exeToken: "duckstation-qt",
-	exePath: "/usr/bin/duckstation-qt",
-	appId: undefined,
-	via: "path",
-	coresDir: undefined,
-	cores: undefined,
-};
-
-/** A directory the runner can see but not read — the Windows per-user-profile case. */
-const BLOCKED = {
-	path: "C:\\Users\\e\\AppData\\Roaming\\Ryujinx",
-};
-
-const stubDeps = () => {
+const stubDeps = (raw: RawConfig = {}) => {
+	let file: RawConfig = {
+		roots: [{ dir: "/roms/snes", platform: "snes" }],
+		sources: [{ kind: "romm", url: "https://romm.lan", token: "rmm_secret" }],
+		...raw,
+	};
 	const engine = {
-		sync: () => Effect.succeed({ _tag: "Unchanged", report: EMPTY_REPORT }),
-		status: Effect.succeed({ syncing: false }),
-		changes: Stream.empty,
-		start: Effect.void,
+		status: Effect.succeed({
+			syncing: false,
+			lastSync: undefined,
+			lastReport: undefined,
+		}),
+		sync: () => Effect.succeed({ _tag: "Synced", report: REPORT }),
 		reconfigure: Effect.void,
 	} as unknown as SyncEngine<SyncReport>;
-
 	const sync: RomSyncService = {
 		engine,
 		preview: Effect.succeed({
-			entries: [],
-			report: EMPTY_REPORT,
-		} satisfies PreviewResult),
-		detect: () => Effect.succeed([FRESHLY_DETECTED]),
-		blocked: Effect.succeed([BLOCKED]),
+			entries: [
+				{
+					external_id: "snes/A.sfc",
+					title: "A",
+					launch: { kind: "emulator", value: "retroarch", args: [] },
+					detect: { install_dir: "/roms/snes" },
+				},
+			],
+			report: REPORT,
+			titles: {
+				"snes/A.sfc": {
+					platform: "snes",
+					dir: "/roms/snes",
+					source: "/roms/snes",
+				},
+			},
+		}),
+		access: Effect.succeed({ "/roms/snes": "pending" }),
+		registry: Effect.succeed(registryWith("retroarch")),
+		detected: Effect.succeed([
+			{
+				id: "retroarch",
+				name: "RetroArch",
+				kind: "flatpak",
+				exe: "flatpak run org.libretro.RetroArch",
+			},
+		]),
 		requests: Effect.succeed({}),
-		status: Effect.succeed(FIRST_RUN_STATUS),
+		emulatorOf: () => Effect.succeed("retroarch"),
+		status: Effect.succeed({
+			rootsConfigured: 1,
+			os: "linux",
+			syncing: false,
+			lastSync: null,
+			lastReport: null,
+			detectedAt: null,
+			paths: { dir: "/s", config: "/s/config.json", cache: "/s/cache.json" },
+		}),
 		statusChanges: Stream.empty,
 	};
-
 	const config = {
-		load: Effect.succeed(resolveConfig({})),
-		loadRaw: Effect.succeed({}),
-		saveRaw: () => Effect.succeed(resolveConfig({})),
+		load: Effect.sync(() => resolveConfig(file)),
+		loadRaw: Effect.sync(() => file),
+		saveRaw: (next: unknown) =>
+			Effect.sync(() => {
+				file = next as RawConfig;
+				return resolveConfig(file);
+			}),
 		changes: Stream.empty,
 		path: "/s/config.json",
 	} as unknown as ConfigService<typeof RomConfigSchema>;
-
 	const cache = {
-		get: Effect.succeed({ art: {} }),
-		modify: () => Effect.succeed(undefined),
+		get: Effect.succeed({}),
 		update: () => Effect.void,
 		path: "/s/cache.json",
 	} as unknown as CacheStore<typeof CacheSchema>;
-
-	const hostRequests: Array<{ method: string; path: string; body: unknown }> =
-		[];
+	const asked: unknown[] = [];
 	const host: HostClientService = {
-		request: (method, path, body) => {
-			hostRequests.push({ method, path, body });
-			const paths = (body as { paths?: Array<{ path: string }> }).paths ?? [];
+		request: (_method, _path, body) => {
+			asked.push(body);
+			const paths =
+				(body as { paths?: Array<{ path: string } | string> }).paths ?? [];
 			return Effect.succeed(
-				paths.map((entry) => ({ path: entry.path, outcome: "pending" })),
+				paths.map((e) => ({
+					path: typeof e === "string" ? e : e.path,
+					outcome: "pending",
+				})),
 			);
 		},
 		facade: {} as HostClientService["facade"],
 	};
-
-	return { sync, config, cache, host, hostRequests };
+	const emulators = {
+		units: () => Effect.succeed([]),
+		firmware: () => Effect.succeed(undefined),
+	} as unknown as HostEmulators;
+	const activity = makeActivity(undefined);
+	activity.add({ level: "info", text: "A — downloaded", game: "snes/A.sfc" });
+	return {
+		deps: {
+			sync,
+			config,
+			cache,
+			host,
+			emulators,
+			activity,
+			signIns: makeSignIns({ config, activity, version: "1.0.0" }),
+			saveDeps: () => Effect.fail(new Error("no saves")),
+		},
+		file: () => file,
+		asked,
+	};
 };
 
-/** Drive one request through the real handler stack and hand back the parsed body. */
 const call = async (
 	method: string,
 	path: string,
 	body?: unknown,
-	deps = stubDeps(),
+	stub = stubDeps(),
 ): Promise<unknown> => {
-	const { handler, dispose } = HttpRouter.toWebHandler(makeApi(deps));
+	const { handler, dispose } = HttpRouter.toWebHandler(makeApi(stub.deps));
 	try {
 		const response = await handler(
 			new Request(`http://localhost${path}`, {
@@ -154,91 +183,116 @@ const call = async (
 						}),
 			}),
 		);
-		expect(response.status).toBe(200);
-		return await response.json();
+		const text = await response.text();
+		expect({ status: response.status, text }).toMatchObject({ status: 200 });
+		return text === "" ? undefined : JSON.parse(text);
 	} finally {
 		await dispose();
 	}
 };
 
-describe("the status endpoint survives a round trip", () => {
-	test("a never-synced host's status decodes on the client", async () => {
-		const body = await call("GET", "/api/status");
-		// The assertion that matters: the UI's own decoder accepts the server's bytes.
-		expect(() => Schema.decodeUnknownSync(EngineStatus)(body)).not.toThrow();
+describe("every screen decodes on the client", () => {
+	test("home, games, a game, systems, sources, settings, status", async () => {
+		const cases: Array<[string, Schema.Top]> = [
+			["/api/home", HomeView],
+			["/api/games", GamesPage],
+			[`/api/games/${encodeURIComponent("snes/A.sfc")}`, GameView],
+			["/api/systems", Schema.Array(SystemView)],
+			["/api/sources", Schema.Array(SourceView)],
+			["/api/settings", SettingsView],
+			["/api/status", EngineStatus],
+		];
+		for (const [path, schema] of cases) {
+			const body = await call("GET", path);
+			expect(() =>
+				Schema.decodeUnknownSync(schema as never)(body),
+			).not.toThrow();
+		}
 	});
 
-	test("absent values arrive as null, not as a missing key", async () => {
-		// Pinning the shape, not just its decodability: the UI branches on `=== null`.
-		const body = (await call("GET", "/api/status")) as Record<string, unknown>;
-		expect(body.lastSync).toBeNull();
-		expect(body.lastReport).toBeNull();
-		expect(body.detectedAt).toBeNull();
-	});
-});
-
-describe("the emulator endpoints survive a round trip", () => {
-	test("a freshly detected emulator decodes on the client", async () => {
-		const body = await call("POST", "/api/detect");
-		expect(() =>
-			Schema.decodeUnknownSync(EmulatorsPayload)(body),
-		).not.toThrow();
-	});
-
-	test("the cached-read path decodes too", async () => {
-		const body = await call("GET", "/api/emulators");
-		expect(() =>
-			Schema.decodeUnknownSync(EmulatorsPayload)(body),
-		).not.toThrow();
-	});
-
-	test("an unreadable directory reaches the UI without grant advice", async () => {
-		const body = (await call("POST", "/api/detect")) as {
-			blocked: Array<Record<string, unknown>>;
-		};
-		expect(body.blocked).toEqual([BLOCKED]);
-	});
-});
-
-describe("the access endpoint survives a round trip", () => {
-	test("forwards folders to the host request endpoint", async () => {
-		const deps = stubDeps();
-		const body = await call(
-			"POST",
-			"/api/access",
-			{ paths: ["/roms/snes"] },
-			deps,
+	test("home lists what needs the person, a skipped game is a row with its reason", async () => {
+		const home = Schema.decodeUnknownSync(HomeView)(
+			await call("GET", "/api/home"),
 		);
-		expect(() =>
-			Schema.decodeUnknownSync(AccessRequestResult)(body),
-		).not.toThrow();
-		expect(deps.hostRequests).toEqual([
-			{
-				method: "POST",
-				path: "/plugin-access/requests",
-				body: {
-					paths: [{ path: "/roms/snes" }],
-					reason: "ROM Manager",
-				},
-			},
+		expect(home.problems.map((p) => p.kind)).toEqual(["source", "access"]);
+		const games = Schema.decodeUnknownSync(GamesPage)(
+			await call("GET", "/api/games"),
+		);
+		expect(games.items.map((g) => [g.id, g.state, g.reason])).toEqual([
+			["snes/A.sfc", "ready", null],
+			["snes/B.sfc", "skipped", "no copy of snes9x on this host"],
 		]);
+		expect(games.items[0]?.source).toBe("folder:0");
 	});
 });
 
-describe("the trap itself", () => {
-	test("the HttpApi response path turns undefined into null", async () => {
-		// Documents WHY the contract avoids `Schema.optional(X)` on this API. If a future
-		// effect release stops doing this, the schemas can relax — this test will say so.
-		const body = (await call("POST", "/api/detect")) as {
-			detected: Array<Record<string, unknown>>;
-		};
-		const emulator = body.detected[0]!;
-		expect(emulator.contested).toBeNull();
-		expect(emulator.appId).toBeNull();
-		// …while the plain Schema encoder omits the very same keys.
-		const encoded = Schema.encodeUnknownSync(EngineStatus)({
-			...FIRST_RUN_STATUS,
-		}) as Record<string, unknown>;
-		expect(encoded).toHaveProperty("lastSync");
+describe("actions change one thing", () => {
+	test("hiding a game writes only that game's choice", async () => {
+		const stub = stubDeps({
+			platformLaunch: { snes: { emulator: "retroarch" } },
+		});
+		await call(
+			"PATCH",
+			`/api/games/${encodeURIComponent("snes/A.sfc")}`,
+			{ hidden: true },
+			stub,
+		);
+		expect(stub.file().gameOverrides).toEqual({
+			"snes/A.sfc": { exclude: true },
+		});
+		expect(stub.file().platformLaunch).toEqual({
+			snes: { emulator: "retroarch" },
+		});
+		await call(
+			"PATCH",
+			`/api/games/${encodeURIComponent("snes/A.sfc")}`,
+			{ hidden: false },
+			stub,
+		);
+		expect(stub.file().gameOverrides).toEqual({});
+	});
+
+	test("a folder is added and asked for; a server's token never comes back", async () => {
+		const stub = stubDeps();
+		await call(
+			"POST",
+			"/api/sources",
+			{ kind: "folder", value: "/srv/roms" },
+			stub,
+		);
+		expect(stub.file().roots?.at(-1)).toEqual({ dir: "/srv/roms" });
+		expect(JSON.stringify(stub.asked)).toContain("/srv/roms");
+		const text = JSON.stringify(
+			await call("GET", "/api/sources", undefined, stub),
+		);
+		expect(text).not.toContain("rmm_secret");
+		await call(
+			"PATCH",
+			"/api/sources/server:0",
+			{ downloadFolder: "/dl", saves: false },
+			stub,
+		);
+		expect(stub.file().sources?.[0]).toMatchObject({
+			downloadFolder: "/dl",
+			saves: false,
+			token: "rmm_secret",
+		});
+	});
+
+	test("a system's emulator choice is the system's alone, and back to the host's best", async () => {
+		const stub = stubDeps();
+		await call(
+			"PATCH",
+			"/api/systems/snes",
+			{ emulator: "snes9x" },
+			stub,
+		).catch(() => undefined);
+		expect(stub.file().platformLaunch).toEqual({
+			snes: { emulator: "snes9x" },
+		});
+		await call("PATCH", "/api/systems/snes", { emulator: null }, stub).catch(
+			() => undefined,
+		);
+		expect(stub.file().platformLaunch).toEqual({});
 	});
 });

@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 // Ops CLI on the kit's dispatcher — the same layer graph as the plugin entry, so every
-// command sees the exact services the runner runs. scan/detect/preview work offline;
-// sync/uninstall talk to the host.
+// command sees the exact services the runner runs. Every command asks the host: what an
+// emulator plays and which copies exist are the host's to say.
 import {
 	type CliCommand,
 	ProviderClient,
@@ -18,7 +18,6 @@ const print = (line: string) => Effect.sync(() => console.log(line));
 const commands: Record<string, CliCommand<RomServices>> = {
 	scan: {
 		summary: "Scan configured ROM roots and list candidates",
-		offline: true,
 		run: () =>
 			Effect.gen(function* () {
 				const sync = yield* RomSync;
@@ -32,15 +31,14 @@ const commands: Record<string, CliCommand<RomServices>> = {
 			}),
 	},
 	detect: {
-		summary: "Probe for installed emulators",
-		offline: true,
+		summary: "The emulators the host has",
 		run: () =>
 			Effect.gen(function* () {
 				const sync = yield* RomSync;
-				const detected = yield* sync.detect(true);
+				const detected = yield* sync.detected;
 				for (const d of detected) {
 					yield* print(
-						`${d.id.padEnd(14)} ${d.via.padEnd(8)} ${d.exePath ?? d.exeToken}${d.cores ? ` (${d.cores.length} cores)` : ""}`,
+						`${d.id.padEnd(14)} ${d.kind.padEnd(8)} ${d.exe}${d.cores ? ` (${d.cores.length} cores)` : ""}`,
 					);
 				}
 				if (detected.length === 0) yield* print("no emulators found");
@@ -48,7 +46,6 @@ const commands: Record<string, CliCommand<RomServices>> = {
 	},
 	preview: {
 		summary: "Dry-run: show the entries a sync would reconcile",
-		offline: true,
 		run: () =>
 			Effect.gen(function* () {
 				const sync = yield* RomSync;

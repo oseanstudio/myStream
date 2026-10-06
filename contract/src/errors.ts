@@ -44,3 +44,14 @@ export class AccessFailed extends Schema.TaggedErrorClass<AccessFailed>()(
 	"AccessFailed",
 	{ message: Schema.String },
 ) {}
+
+/** An action the plugin could not take; `message` is the sentence the page shows. → 400 */
+export class ActionFailed extends Schema.TaggedErrorClass<ActionFailed>()(
+	"ActionFailed",
+	{ message: Schema.String },
+) {}
+
+/** No such game, system or source. → 404 */
+export class NotFound extends Schema.TaggedErrorClass<NotFound>()("NotFound", {
+	what: Schema.String,
+}) {}

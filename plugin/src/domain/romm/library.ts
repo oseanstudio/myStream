@@ -5,27 +5,42 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { Config, RomRoot } from "@rom-manager/contract";
+import type { Registry } from "../registry.js";
 import type { RomCandidate } from "../scanner.js";
-import { platformIdForSlug } from "./platforms.js";
 
-/** Local titles, less those a library folder found that no RomM title links to. */
+/**
+ * Local titles, less those a RomM server's library folder holds that no RomM title links to: what
+ * the server does not list there (an update, a DLC folder) is no game.
+ */
 export const listedOnly = (
 	local: ReadonlyArray<RomCandidate>,
-	fromLibrary: ReadonlyArray<RomRoot>,
+	fromLibrary: ReadonlyArray<RomRoot & { listed?: boolean }>,
 ): RomCandidate[] => {
-	const dirs = new Set(fromLibrary.map((r) => r.dir));
+	const dirs = new Set(fromLibrary.filter((r) => r.listed).map((r) => r.dir));
 	return local.filter((c) => !dirs.has(c.rootDir) || c.linked !== undefined);
 };
 
-/** The library folders the sources name, trimmed and once each. */
-export const libraryFolders = (config: Pick<Config, "sources">): string[] => [
+/** The library folders: roots with no platform of their own, and the RomM servers' folders. */
+export const libraryFolders = (
+	config: Pick<Config, "sources" | "roots">,
+): string[] => [
 	...new Set(
-		config.sources
-			.filter((s) => s.enabled)
-			.map((s) => s.libraryFolder?.trim() ?? "")
+		[
+			...config.roots.filter((r) => !r.platform).map((r) => r.dir),
+			...config.sources
+				.filter((s) => s.enabled)
+				.map((s) => s.libraryFolder ?? ""),
+		]
+			.map((dir) => dir.trim())
 			.filter((dir) => dir !== ""),
 	),
 ];
+
+/** Roots that name their platform: a folder of one system's games. */
+export const systemRoots = (config: Pick<Config, "roots">) =>
+	config.roots.flatMap((r) =>
+		r.platform ? [{ ...r, platform: r.platform }] : [],
+	);
 
 /** Compared resolved: a root typed under `/home` and a library under `/var/home` can be one folder. */
 const inside = (child: string, parent: string): boolean => {
@@ -50,31 +65,45 @@ export const libraryRoots = (
 	config: Pick<Config, "sources" | "roots">,
 	subfolders: (dir: string) => ReadonlyArray<string>,
 	platformOf: (folder: string) => string | undefined,
-): RomRoot[] => {
-	const out: RomRoot[] = [];
+): (RomRoot & { platform: string; listed?: boolean })[] => {
+	const out: (RomRoot & { platform: string; listed?: boolean })[] = [];
+	const own = systemRoots(config);
+	const plain = new Set(
+		config.roots.filter((r) => !r.platform).map((r) => r.dir.trim()),
+	);
 	for (const library of libraryFolders(config)) {
 		for (const name of subfolders(library)) {
+			if (name.toLowerCase() === "bios") continue;
 			const platform = platformOf(name);
 			if (!platform) continue;
 			const dir = path.join(library, name);
-			const taken = config.roots.some(
-				(r) => inside(r.dir, dir) || inside(dir, r.dir),
-			);
-			if (!taken) out.push({ dir, platform });
+			const taken = own.some((r) => inside(r.dir, dir) || inside(dir, r.dir));
+			if (!taken) {
+				out.push({
+					dir,
+					platform,
+					...(plain.has(library) ? {} : { listed: true }),
+				});
+			}
 		}
 	}
 	return out;
 };
 
 /**
- * A RomM platform folder's platform: by the slug RomM gave it when the server's list is at hand
- * (`gc` is RomM's `ngc`), else by the folder name.
+ * A platform folder's platform: by the slug RomM gave it when a server's list is at hand
+ * (`gc` is RomM's `ngc`), else by the folder name in any vocabulary the registry knows.
  */
 export const platformOfFolder =
-	(known: ReadonlyArray<{ slug: string; folder: string }>) =>
+	(
+		registry: Registry,
+		known: ReadonlyArray<{ slug: string; folder: string }>,
+	) =>
 	(folder: string): string | undefined => {
 		const hit = known.find((k) => k.folder === folder);
-		return hit
-			? platformIdForSlug(hit.slug, hit.folder)
-			: platformIdForSlug(folder, folder);
+		return (
+			(hit
+				? (registry.find(hit.slug) ?? registry.find(hit.folder))
+				: undefined) ?? registry.find(folder)
+		)?.id;
 	};

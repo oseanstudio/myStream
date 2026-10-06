@@ -69,9 +69,7 @@ describe("client", () => {
 			"rmm_x",
 			answer(() => new Response("", { status: 403 }))([]),
 		);
-		await expect(refused.platforms()).rejects.toThrow(
-			"roms.read and platforms.read",
-		);
+		await expect(refused.platforms()).rejects.toThrow("Sign in again");
 		const moved = makeClient(
 			"http://romm.lan",
 			"rmm_x",

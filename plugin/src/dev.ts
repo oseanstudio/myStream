@@ -1,8 +1,7 @@
 #!/usr/bin/env bun
 // Dev-only API server: the plugin's HttpApi on a plain loopback port (:5885), no auth,
-// no static files — the `bun run dev:live` proxy target for the Vite UI. Connects to a
-// running host when one is up (full sync path); otherwise runs host-less (scan, preview,
-// detect, and config all work; reconcile fails softly in the engine's safeSync).
+// no static files — the `bun run dev:live` proxy target for the Vite UI. Needs a running
+// host: what an emulator plays and which copies exist are the host's to say.
 // This is NOT part of the shipped plugin (never bundled into dist/index.js or cli.js).
 import { connect, type Punktfunk } from "@punktfunk/host";
 import {
@@ -10,16 +9,20 @@ import {
 	hostClientFromFacade,
 	loggingLayer,
 	pluginInfoLayer,
+	pluginStateDir,
 } from "@punktfunk/plugin-kit";
 import { Effect, Layer, ManagedRuntime } from "effect";
 import { HttpRouter } from "effect/unstable/http";
 import pkg from "../package.json" with { type: "json" };
 import { PLUGIN_NAME } from "./index.js";
 import { romLayer } from "./layer.js";
+import { makeActivity } from "./services/activity.js";
 import { makeApi } from "./services/api.js";
 import { RomCache } from "./services/cache.js";
 import { RomConfig } from "./services/config.js";
 import { RomSync } from "./services/engine.js";
+import { makeHostEmulators } from "./services/host.js";
+import { makeSignIns } from "./services/sources.js";
 
 const PORT = Number(process.env.ROM_MANAGER_DEV_PORT ?? 5885);
 
@@ -52,7 +55,19 @@ const { handler, dispose } = await rt.runPromise(
 		const cache = yield* RomCache;
 		const host = yield* HostClient;
 		yield* sync.engine.start;
-		return HttpRouter.toWebHandler(makeApi({ sync, config, cache, host }));
+		const activity = makeActivity(pluginStateDir(PLUGIN_NAME));
+		return HttpRouter.toWebHandler(
+			makeApi({
+				sync,
+				config,
+				cache,
+				host,
+				emulators: makeHostEmulators(host),
+				activity,
+				signIns: makeSignIns({ config, activity, version: pkg.version }),
+				saveDeps: () => Effect.fail(new Error("dev: no saves")),
+			}),
+		);
 	}),
 );
 

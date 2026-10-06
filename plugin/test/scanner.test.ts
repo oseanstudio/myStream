@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { platformById } from "../src/domain/platforms.js";
 import {
 	type DirEnt,
 	makeExcluder,
 	type ScanFs,
 	scanRoot,
 } from "../src/domain/scanner.js";
+import { platform } from "./registry.js";
 
 /** A synthetic filesystem from a flat `{ absPath: contents }` map (dirs inferred). */
 const synthFs = (files: Record<string, string>): ScanFs => {
@@ -35,8 +35,8 @@ const synthFs = (files: Record<string, string>): ScanFs => {
 	};
 };
 
-const snes = platformById("snes")!;
-const ps1 = platformById("ps1")!;
+const snes = platform("snes");
+const ps1 = platform("psx");
 
 const rels = (
 	root: string,
@@ -132,9 +132,9 @@ describe("makeExcluder", () => {
 
 // ---------------------------------------------------------------- folder-shaped platforms
 
-const ps3 = platformById("ps3")!;
-const wiiu = platformById("wiiu")!;
-const scummvm = platformById("scummvm")!;
+const ps3 = platform("ps3");
+const wiiu = platform("wiiu");
+const scummvm = platform("scummvm");
 
 /** The whole candidate, not just its relPath — folder shapes are about WHICH path launches. */
 const scan = (
