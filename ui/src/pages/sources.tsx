@@ -1,12 +1,13 @@
-// Sources — subscribes configAtom (via the draft) + platformsAtom; mutates saveConfig
-// through the draft's save(). PathListEditor edits draft.roots and draft.sources in place.
+// Sources: each ROM folder and RomM server, one change at a time. A server signs in with a code
+// approved in RomM; a pasted token is the other way. The token never comes back to the page.
 
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
-import type { RawConfig } from "@rom-manager/contract";
-import { PathListEditor } from "@unom/app-ui/path-list-editor";
-import { SettingsGroup } from "@unom/app-ui/settings";
-import { AnimatedButton } from "@unom/ui/button";
-import { EmptyState } from "@unom/ui/empty-state";
+import type { SourceView } from "@rom-manager/contract";
+import { ConfirmDialog } from "@unom/app-ui/confirm-dialog";
+import { SettingsRow } from "@unom/app-ui/settings";
+import { Badge } from "@unom/ui/badge";
+import { Button } from "@unom/ui/button";
+import Card from "@unom/ui/card";
 import { InputText } from "@unom/ui/form/input-text";
 import {
 	Select,
@@ -15,47 +16,53 @@ import {
 	SelectTrigger,
 	SelectValue,
 } from "@unom/ui/form/select";
+import { Switch } from "@unom/ui/form/switch";
 import { Skeleton } from "@unom/ui/skeleton";
-import { Spinner } from "@unom/ui/spinner";
+import { toast } from "@unom/ui/toast";
 import { AsyncResult } from "effect/unstable/reactivity";
-import { FolderOpen, Server } from "lucide-react";
-import { useCallback, useState } from "react";
+import { ExternalLink, FolderPlus, Server, Trash2 } from "lucide-react";
+import { type FormEvent, useEffect, useState } from "react";
+import { CommitInput } from "@/components/commit-input";
 import { Gate } from "@/components/gate";
-import { useFolderAccessRequest } from "@/data/access";
-import { configAtom, platformsAtom } from "@/data/atoms";
-import { useConfigDraft } from "@/data/drafts";
+import {
+	addSource,
+	patchSource,
+	platformsAtom,
+	removeSource,
+	signIn,
+	sourcesAtom,
+	testSource,
+	useAction,
+} from "@/data/atoms";
+import { ago, bytes, plural } from "@/lib/format";
 import type { PageProps } from "@/routes";
 
-type RomRootRaw = NonNullable<RawConfig["roots"]>[number];
-type RommSourceRaw = NonNullable<RawConfig["sources"]>[number];
+const AUTO = "auto";
+const ALLOW =
+	"The host asks you to allow it in the console, under Library → Sources.";
 
-const PageSkeleton = () => (
-	<div className="space-y-4">
-		<Skeleton className="h-8 w-48" />
-		<Skeleton className="h-64" />
-	</div>
-);
-
-const PlatformSelect = ({
+const SystemSelect = ({
 	value,
 	onChange,
 }: {
-	value: string;
-	onChange: (platform: string) => void;
+	value: string | null;
+	onChange: (v: string | null) => void;
 }) => {
 	const platforms = useAtomValue(platformsAtom);
 	const items = AsyncResult.isSuccess(platforms) ? platforms.value : [];
 	return (
-		<Select value={value === "" ? undefined : value} onValueChange={onChange}>
-			{/* Default size, not "sm": this trigger sits in a row with InputText, and `sm` is h-8
-			    against the input's h-input-height. */}
-			<SelectTrigger className="w-44 shrink-0">
-				<SelectValue placeholder="Platform" />
+		<Select
+			value={value ?? AUTO}
+			onValueChange={(v) => onChange(v === AUTO ? null : v)}
+		>
+			<SelectTrigger className="w-64" aria-label="System">
+				<SelectValue />
 			</SelectTrigger>
 			<SelectContent>
-				{items.map((platform) => (
-					<SelectItem key={platform.id} value={platform.id}>
-						{platform.name}
+				<SelectItem value={AUTO}>Found from folder names</SelectItem>
+				{items.map((p) => (
+					<SelectItem key={p.id} value={p.id}>
+						{p.name}
 					</SelectItem>
 				))}
 			</SelectContent>
@@ -63,185 +70,376 @@ const PlatformSelect = ({
 	);
 };
 
-/**
- * Comma-separated glob editor. Local text state so typing "a, b" isn't normalized
- * under the cursor; every keystroke still commits the parsed globs to the draft.
- */
-const ExcludesInput = ({
-	value,
-	onCommit,
-}: {
-	value: ReadonlyArray<string>;
-	onCommit: (globs: ReadonlyArray<string>) => void;
-}) => {
-	const [text, setText] = useState(() => value.join(", "));
+const AddFolder = ({ onDone }: { onDone: () => void }) => {
+	const add = useAction(addSource, "Couldn't add the folder.");
+	const [dir, setDir] = useState("");
+	const [platform, setPlatform] = useState<string | null>(null);
+	const submit = (e: FormEvent) => {
+		e.preventDefault();
+		if (!dir.trim()) return;
+		void add({
+			payload: { kind: "folder", value: dir.trim(), platform },
+		}).then((r) => {
+			if (!r) return;
+			toast.success("Folder added", { description: ALLOW });
+			onDone();
+		});
+	};
 	return (
-		<InputText
-			value={text}
-			placeholder="exclude globs, comma-separated"
-			className="w-56"
-			onChange={(event) => {
-				setText(event.target.value);
-				onCommit(
-					event.target.value
-						.split(",")
-						.map((glob) => glob.trim())
-						.filter((glob) => glob.length > 0),
-				);
+		<Card>
+			<form onSubmit={submit} className="space-y-3">
+				<div className="font-medium">Add a folder</div>
+				<p className="text-sm text-muted-foreground">
+					A folder of system folders (<code>snes</code>, <code>psx</code>, …)
+					needs nothing else. A folder of one system's games needs its system.
+				</p>
+				<div className="flex flex-wrap gap-2">
+					<InputText
+						value={dir}
+						onChange={(e) => setDir(e.target.value)}
+						placeholder="/mnt/games/roms"
+						className="min-w-64 flex-1 font-mono"
+						aria-label="Folder"
+					/>
+					<SystemSelect value={platform} onChange={setPlatform} />
+					<Button type="submit" disabled={!dir.trim()}>
+						Add
+					</Button>
+				</div>
+			</form>
+		</Card>
+	);
+};
+
+const AddServer = ({ onDone }: { onDone: () => void }) => {
+	const add = useAction(addSource, "Couldn't add the server.");
+	const start = useAction(signIn, "Couldn't start the sign-in.");
+	const [url, setUrl] = useState("");
+	const submit = (e: FormEvent) => {
+		e.preventDefault();
+		if (!url.trim()) return;
+		void add({ payload: { kind: "server", value: url.trim() } }).then(
+			async (s) => {
+				if (!s) return;
+				onDone();
+				await start({ params: { id: s.id } });
+			},
+		);
+	};
+	return (
+		<Card>
+			<form onSubmit={submit} className="space-y-3">
+				<div className="font-medium">Connect a RomM server</div>
+				<p className="text-sm text-muted-foreground">
+					You approve this host in RomM with a code; no token to copy.
+				</p>
+				<div className="flex flex-wrap gap-2">
+					<InputText
+						value={url}
+						onChange={(e) => setUrl(e.target.value)}
+						placeholder="https://romm.example.lan"
+						className="min-w-64 flex-1 font-mono"
+						aria-label="Server address"
+					/>
+					<Button type="submit" disabled={!url.trim()}>
+						Connect
+					</Button>
+				</div>
+			</form>
+		</Card>
+	);
+};
+
+const Remove = ({ source }: { source: SourceView }) => {
+	const remove = useAction(removeSource, "Couldn't remove the source.");
+	return (
+		<ConfirmDialog
+			trigger={
+				<Button variant="ghost" size="sm">
+					<Trash2 className="size-4" />
+					Remove
+				</Button>
+			}
+			title={`Remove ${source.name}?`}
+			description={
+				source.kind === "server"
+					? "Its games leave the library. Downloaded files stay on disk, and the server keeps its saves."
+					: "Its games leave the library. The folder and its files stay as they are."
+			}
+			confirmLabel="Remove"
+			destructive
+			onConfirm={async () => {
+				if (!(await remove({ params: { id: source.id } })))
+					throw new Error("not removed");
 			}}
 		/>
 	);
 };
 
-export const SourcesPage = (_: PageProps) => {
-	const config = useAtomValue(configAtom);
-	const retry = useAtomRefresh(configAtom);
-	const requestFolders = useFolderAccessRequest();
-	const onSaved = useCallback(
-		(baseline: RawConfig, saved: RawConfig) => {
-			const before = new Set((baseline.roots ?? []).map((root) => root.dir));
-			const added = (saved.roots ?? [])
-				.map((root) => root.dir)
-				.filter((dir) => !before.has(dir));
-			// A download folder is written into, so the ask carries `write`.
-			const hadWrite = new Set(
-				(baseline.sources ?? []).map((s) => s.downloadFolder ?? ""),
-			);
-			const writes = (saved.sources ?? [])
-				.map((s) => s.downloadFolder ?? "")
-				.filter((dir) => dir !== "" && !hadWrite.has(dir))
-				.map((path) => ({ path, write: true }));
-			// A library folder is only read, where its games already are.
-			const hadLibrary = new Set(
-				(baseline.sources ?? []).map((s) => s.libraryFolder ?? ""),
-			);
-			const libraries = (saved.sources ?? [])
-				.map((s) => s.libraryFolder ?? "")
-				.filter((dir) => dir !== "" && !hadLibrary.has(dir));
-			requestFolders([...added, ...libraries, ...writes]);
-		},
-		[requestFolders],
-	);
-	const draft = useConfigDraft(onSaved);
-	const saveButton = (
-		<AnimatedButton
-			disabled={!draft.dirty || draft.saving}
-			onClick={draft.save}
-			whileTap={{ scale: 0.97 }}
-		>
-			{draft.saving ? <Spinner className="size-4" /> : null}
-			Save
-		</AnimatedButton>
-	);
+const Header = ({ source }: { source: SourceView }) => (
+	<div className="flex flex-wrap items-center gap-2">
+		{source.kind === "server" ? (
+			<Server className="size-4 text-muted-foreground" />
+		) : (
+			<FolderPlus className="size-4 text-muted-foreground" />
+		)}
+		<span className="min-w-0 truncate font-mono font-medium">
+			{source.name}
+		</span>
+		{source.version && (
+			<Badge variant="outline" size="sm">
+				RomM {source.version}
+			</Badge>
+		)}
+		{source.error && (
+			<Badge variant="error" size="sm">
+				away
+			</Badge>
+		)}
+		<span className="ml-auto" />
+		<Remove source={source} />
+	</div>
+);
+
+const FolderCard = ({ source }: { source: SourceView }) => {
+	const patch = useAction(patchSource, "Couldn't change the folder.");
 	return (
-		<Gate result={config} skeleton={<PageSkeleton />} retry={retry}>
-			{() => (
-				<div className="space-y-6">
-					<SettingsGroup
-						title="ROM folders"
-						description="Each folder is scanned for one platform's ROMs. Exclude globs skip files inside it."
-						footer={saveButton}
+		<Card className="space-y-2">
+			<Header source={source} />
+			<div className="text-sm text-muted-foreground">
+				{plural(source.games, "game")} · {plural(source.systems, "system")} ·
+				scanned {ago(source.listedAt)}
+			</div>
+			<SettingsRow
+				label="System"
+				description="Leave it to the folder names, or name the one system it holds."
+			>
+				<SystemSelect
+					value={source.platform}
+					onChange={(platform) =>
+						void patch({ params: { id: source.id }, payload: { platform } })
+					}
+				/>
+			</SettingsRow>
+		</Card>
+	);
+};
+
+const SignInCode = ({
+	code,
+	url,
+	expiresAt,
+}: NonNullable<SourceView["signIn"]>) => (
+	<div className="space-y-2 rounded-md border border-primary/40 bg-primary/5 p-4">
+		<div className="text-sm">
+			Approve this host in RomM with the code
+			<span className="ml-2 rounded bg-muted px-2 py-0.5 font-mono text-lg tracking-widest">
+				{code}
+			</span>
+		</div>
+		<div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
+			<a
+				href={url}
+				target="_blank"
+				rel="noreferrer"
+				className="inline-flex items-center gap-1 text-primary underline-offset-4 hover:underline"
+			>
+				Open RomM
+				<ExternalLink className="size-3.5" />
+			</a>
+			<span>
+				Waiting for approval · the code works for{" "}
+				{Math.max(1, Math.round((expiresAt - Date.now()) / 60_000))} min
+			</span>
+		</div>
+	</div>
+);
+
+const ServerCard = ({ source }: { source: SourceView }) => {
+	const patch = useAction(patchSource, "Couldn't change the server.");
+	const start = useAction(signIn, "Couldn't start the sign-in.");
+	const test = useAction(testSource, "Couldn't test the server.");
+	const id = source.id;
+	const status = source.signedIn
+		? `Signed in${source.user ? ` as ${source.user}` : ""}`
+		: "Not signed in";
+	return (
+		<Card className="space-y-2">
+			<Header source={source} />
+			<div className="text-sm text-muted-foreground">
+				{status} · {plural(source.games, "game")} ·{" "}
+				{plural(source.systems, "system")} · listed {ago(source.listedAt)}
+			</div>
+			{source.error && <div className="text-sm text-error">{source.error}</div>}
+			{source.signIn ? (
+				<SignInCode {...source.signIn} />
+			) : (
+				<div className="flex flex-wrap gap-2">
+					<Button
+						size="sm"
+						variant={source.signedIn ? "outline" : "default"}
+						onClick={() => void start({ params: { id } })}
 					>
-						<PathListEditor<RomRootRaw>
-							items={draft.draft.roots ?? []}
-							onChange={(roots) => draft.patch({ roots })}
-							path={{
-								get: (root) => root.dir,
-								set: (root, dir) => ({ ...root, dir }),
-								placeholder: "/path/to/roms",
-							}}
-							makeItem={(dir) => ({ dir, platform: "" })}
-							addLabel="Add ROM folder"
-							empty={
-								<EmptyState
-									icon={FolderOpen}
-									title="No ROM folders"
-									description="Add the folder your ROMs live in — one folder per platform."
-								/>
-							}
-							renderExtras={(root, _index, update) => (
-								<>
-									<PlatformSelect
-										value={root.platform}
-										onChange={(platform) => update({ ...root, platform })}
-									/>
-									<ExcludesInput
-										value={root.excludes ?? []}
-										onCommit={(globs) => {
-											// `excludes` is an optionalKey — omit it entirely when empty.
-											const { excludes: _drop, ...rest } = root;
-											update(
-												globs.length > 0 ? { ...rest, excludes: globs } : rest,
-											);
-										}}
-									/>
-								</>
-							)}
-						/>
-					</SettingsGroup>
-					<SettingsGroup
-						title="RomM servers"
-						description="Every game on a RomM server whose system an emulator here plays is listed. When this host can reach the server's library (a local drive or a mounted share, the folder with its platform folders), name it and games play from there. Anything not found there downloads into the download folder the first time it starts."
-						footer={saveButton}
+						{source.signedIn ? "Sign in again" : "Sign in"}
+					</Button>
+					<Button
+						size="sm"
+						variant="outline"
+						onClick={() =>
+							void test({ params: { id } }).then((r) => {
+								if (!r) return;
+								if (r.ok) toast.success(r.text);
+								else toast.error(r.text);
+							})
+						}
 					>
-						<PathListEditor<RommSourceRaw>
-							items={draft.draft.sources ?? []}
-							onChange={(sources) => draft.patch({ sources })}
-							path={{
-								get: (source) => source.url,
-								set: (source, url) => ({ ...source, url }),
-								placeholder: "https://romm.example.lan",
-							}}
-							makeItem={(url) => ({ kind: "romm", url, token: "" })}
-							addLabel="Add RomM server"
-							empty={
-								<EmptyState
-									icon={Server}
-									title="No RomM servers"
-									description="Add a server's address, a client API token with the roms.read and platforms.read scopes, and a folder for downloaded games."
-								/>
-							}
-							renderExtras={(source, _index, update) => (
-								<>
-									<InputText
-										type="password"
-										value={source.token}
-										placeholder="client API token (rmm_…)"
-										className="w-56"
-										onChange={(event) =>
-											update({ ...source, token: event.target.value })
-										}
-									/>
-									<InputText
-										value={source.libraryFolder ?? ""}
-										placeholder="library on this host (optional)"
-										className="w-56"
-										onChange={(event) => {
-											const dir = event.target.value;
-											const { libraryFolder: _drop, ...rest } = source;
-											update(
-												dir === "" ? rest : { ...rest, libraryFolder: dir },
-											);
-										}}
-									/>
-									<InputText
-										value={source.downloadFolder ?? ""}
-										placeholder="download folder"
-										className="w-56"
-										onChange={(event) => {
-											const dir = event.target.value;
-											const { downloadFolder: _drop, ...rest } = source;
-											update(
-												dir === "" ? rest : { ...rest, downloadFolder: dir },
-											);
-										}}
-									/>
-								</>
-							)}
-						/>
-					</SettingsGroup>
+						Test
+					</Button>
 				</div>
 			)}
-		</Gate>
+			<SettingsRow
+				label="Use this server"
+				description="Off keeps it here but lists nothing from it."
+			>
+				<Switch
+					checked={source.enabled}
+					onCheckedChange={(c) =>
+						void patch({ params: { id }, payload: { enabled: c === true } })
+					}
+				/>
+			</SettingsRow>
+			<SettingsRow
+				label="Downloads go to"
+				description={
+					source.freeBytes !== null
+						? `${source.onHost} games here · ${bytes(source.onHostBytes)} · ${bytes(source.freeBytes)} free`
+						: "A folder on this host. Games download when you play them."
+				}
+			>
+				<CommitInput
+					key={source.downloadFolder ?? ""}
+					label="Download folder"
+					className="font-mono"
+					placeholder="/mnt/games/romm"
+					value={source.downloadFolder}
+					onCommit={(downloadFolder) =>
+						void patch({ params: { id }, payload: { downloadFolder } }).then(
+							(r) => {
+								if (r && downloadFolder)
+									toast.success("Download folder set", { description: ALLOW });
+							},
+						)
+					}
+				/>
+			</SettingsRow>
+			<SettingsRow
+				label="Server files on this host"
+				description="Optional. When this host already sees the server's library folder, games play from there without a download."
+			>
+				<CommitInput
+					key={source.libraryFolder ?? ""}
+					label="Library folder"
+					className="font-mono"
+					placeholder="not mounted here"
+					value={source.libraryFolder}
+					onCommit={(libraryFolder) =>
+						void patch({ params: { id }, payload: { libraryFolder } })
+					}
+				/>
+			</SettingsRow>
+			<SettingsRow
+				label="Keep saves on the server"
+				description="Saves, memory cards and save states go up when a game ends and come down before it starts."
+			>
+				<Switch
+					checked={source.saves}
+					onCheckedChange={(c) =>
+						void patch({ params: { id }, payload: { saves: c === true } })
+					}
+				/>
+			</SettingsRow>
+			<SettingsRow
+				label="Paste a token instead"
+				description="A client API token made in RomM, for a server without device sign-in."
+			>
+				<CommitInput
+					type="password"
+					label="API token"
+					className="font-mono"
+					placeholder="rmm_…"
+					value={null}
+					onCommit={(token) => {
+						if (token)
+							void patch({ params: { id }, payload: { token } }).then((r) => {
+								if (r) toast.success("Token saved");
+							});
+					}}
+				/>
+			</SettingsRow>
+		</Card>
+	);
+};
+
+const PageSkeleton = () => (
+	<div className="space-y-4">
+		<Skeleton className="h-10 w-72" />
+		<Skeleton className="h-48" />
+		<Skeleton className="h-48" />
+	</div>
+);
+
+export const SourcesPage = (_: PageProps) => {
+	const result = useAtomValue(sourcesAtom);
+	const refresh = useAtomRefresh(sourcesAtom);
+	const [adding, setAdding] = useState<"folder" | "server" | null>(null);
+	const waiting =
+		AsyncResult.isSuccess(result) && result.value.some((s) => s.signIn);
+	// A sign-in lands in the plugin, not here: look again while one waits.
+	useEffect(() => {
+		if (!waiting) return;
+		const t = setInterval(refresh, 3000);
+		return () => clearInterval(t);
+	}, [waiting, refresh]);
+	return (
+		<div className="space-y-4">
+			<div className="flex flex-wrap gap-2">
+				<Button
+					variant={adding === "folder" ? "default" : "outline"}
+					onClick={() => setAdding(adding === "folder" ? null : "folder")}
+				>
+					<FolderPlus className="size-4" />
+					Add a folder
+				</Button>
+				<Button
+					variant={adding === "server" ? "default" : "outline"}
+					onClick={() => setAdding(adding === "server" ? null : "server")}
+				>
+					<Server className="size-4" />
+					Connect a RomM server
+				</Button>
+			</div>
+			{adding === "folder" && <AddFolder onDone={() => setAdding(null)} />}
+			{adding === "server" && <AddServer onDone={() => setAdding(null)} />}
+			<Gate result={result} skeleton={<PageSkeleton />} retry={refresh}>
+				{(sources) =>
+					sources.length === 0 && adding === null ? (
+						<p className="text-sm text-muted-foreground">
+							No source yet. Add a folder of ROMs on this host, or connect a
+							RomM server.
+						</p>
+					) : (
+						<div className="space-y-4">
+							{sources.map((s) =>
+								s.kind === "server" ? (
+									<ServerCard key={s.id} source={s} />
+								) : (
+									<FolderCard key={s.id} source={s} />
+								),
+							)}
+						</div>
+					)
+				}
+			</Gate>
+		</div>
 	);
 };

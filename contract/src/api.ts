@@ -158,6 +158,14 @@ export const RomManagerApi = HttpApi.make("rom-manager")
 				}),
 			)
 			.add(
+				HttpApiEndpoint.get("platforms", "/api/platforms", {
+					success: Schema.Array(
+						Schema.Struct({ id: Schema.String, name: Schema.String }),
+					),
+					error: failed,
+				}),
+			)
+			.add(
 				HttpApiEndpoint.patch("patch", "/api/systems/:id", {
 					params: id,
 					payload: SystemPatch,

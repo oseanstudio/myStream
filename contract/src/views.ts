@@ -14,7 +14,7 @@ export const Problem = Schema.Struct({
 	text: Schema.String,
 	/** The action's label, when there is one. */
 	action: Nullable(Schema.String),
-	/** What the action opens or does: `game:<id>`, `system:<id>`, `source:<id>`, `console`, `install:<emulator>`. */
+	/** What the action opens or does: `game:<id>`, `system:<id>`, `source:<id>`, `install:<system>:<emulator>`. */
 	target: Nullable(Schema.String),
 });
 export type Problem = typeof Problem.Type;
@@ -90,7 +90,7 @@ export const GameRow = Schema.Struct({
 	title: Schema.String,
 	system: Schema.String,
 	systemName: Schema.String,
-	/** `folder` or the server's address. */
+	/** The source's id, `folder:<n>` or `server:<n>`. */
 	source: Schema.String,
 	state: GameState,
 	reason: Nullable(Schema.String),

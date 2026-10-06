@@ -9,7 +9,7 @@ const meta = {
 		docs: {
 			description: {
 				component:
-					"The whole plugin as the console embeds it: the kit router inside the shared PluginShell chrome. This is the only story where navigation, the nav rail and the standalone header are real — use the viewport toolbar here to see what the console's narrow pane does to every page at once.",
+					"The whole plugin as the console embeds it: its router inside the shared PluginShell chrome. The only story where navigation and the standalone header are real; the viewport toolbar shows the console's narrow pane.",
 			},
 		},
 	},
@@ -20,5 +20,5 @@ type Story = StoryObj<typeof meta>;
 
 export const Default: Story = {};
 export const FirstRun: Story = { parameters: { scenario: "firstRun" } };
-export const Syncing: Story = { parameters: { scenario: "syncing" } };
-export const Errors: Story = { parameters: { scenario: "errors" } };
+export const SaveConflict: Story = { parameters: { scenario: "conflict" } };
+export const ServerAway: Story = { parameters: { scenario: "serverAway" } };

@@ -423,7 +423,7 @@ export const makeApi = (
 			libraryFolder: null,
 			saves: false,
 			freeBytes: null,
-			listedAt: c.sources.length >= 0 ? nul(cache.lastSync?.at) : null,
+			listedAt: nul(cache.lastSync?.at),
 			error: null,
 			signIn: null,
 		}));
@@ -514,9 +514,9 @@ export const makeApi = (
 			out.push({
 				id: "access",
 				kind: "access",
-				text: `${waiting} folder${waiting > 1 ? "s wait" : " waits"} for your OK`,
-				action: "Open requests",
-				target: "console",
+				text: `${waiting} folder${waiting > 1 ? "s wait" : " waits"} for your OK in the console, under Library → Sources`,
+				action: null,
+				target: null,
 			});
 		}
 		for (const s of yield* systems.pipe(
@@ -530,22 +530,18 @@ export const makeApi = (
 					kind: "emulator",
 					text:
 						choice?.request === "pending"
-							? `${s.name} — ${choice.name} waits for your OK in the console`
+							? `${s.name} — ${choice.name} waits for your OK in the console, under Library → Sources`
 							: offered
 								? `${s.name} — ${s.games} game${s.games > 1 ? "s have" : " has"} no emulator`
 								: `${s.name} — ${s.games} game${s.games > 1 ? "s have" : " has"} no emulator, and this host can't install one${choice?.noInstall ? `: ${choice.noInstall}` : ""}`,
 					action:
-						choice?.request === "pending"
-							? "Open requests"
-							: offered
-								? `Ask to install ${offered.name}`
-								: null,
+						choice?.request !== "pending" && offered
+							? `Ask to install ${offered.name}`
+							: null,
 					target:
-						choice?.request === "pending"
-							? "console"
-							: offered
-								? `install:${s.id}:${offered.id}`
-								: `system:${s.id}`,
+						choice?.request !== "pending" && offered
+							? `install:${s.id}:${offered.id}`
+							: `system:${s.id}`,
 				});
 			} else if (s.firmware === "missing" || s.firmware === "wrong") {
 				out.push({
@@ -678,6 +674,15 @@ export const makeApi = (
 	const systemsGroup = HttpApiBuilder.group(RomManagerApi, "systems", (h) =>
 		h
 			.handle("list", () => systems)
+			.handle("platforms", () =>
+				registry.pipe(
+					Effect.map((reg) =>
+						[...reg.platforms.values()]
+							.map((p) => ({ id: p.id, name: p.name }))
+							.sort((a, b) => a.name.localeCompare(b.name)),
+					),
+				),
+			)
 			.handle("patch", ({ params, payload }) =>
 				Effect.gen(function* () {
 					yield* edit(deps.config, (raw) => {

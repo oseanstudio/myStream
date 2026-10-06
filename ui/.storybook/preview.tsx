@@ -1,5 +1,5 @@
 // Storybook renders the REAL pages and components on the mock transport: the static
-// import below registers the fixture HttpClient layer + status ticker (Storybook bundles
+// import below registers the fixture HttpClient layer (Storybook bundles
 // are never shipped, so fixtures in them are fine), and the decorator gives every story a
 // fresh atom registry seeded with mock mode + the story's scenario.
 //
@@ -78,8 +78,10 @@ export default definePreview({
 					{ value: "default", title: "Story default" },
 					{ value: "healthy", title: "Healthy" },
 					{ value: "firstRun", title: "First run" },
-					{ value: "syncing", title: "Syncing" },
-					{ value: "errors", title: "Errors" },
+					{ value: "serverAway", title: "Server away" },
+					{ value: "conflict", title: "Save conflict" },
+					{ value: "firmware", title: "Missing firmware" },
+					{ value: "downloading", title: "Downloading" },
 				],
 				dynamicTitle: true,
 			},
