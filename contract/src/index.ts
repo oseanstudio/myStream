@@ -5,4 +5,5 @@ export * from "./config.js";
 export * from "./domain.js";
 export * from "./errors.js";
 export * from "./registry.js";
+export * from "./routes.js";
 export * from "./views.js";

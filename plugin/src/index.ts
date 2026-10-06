@@ -11,6 +11,7 @@ import {
 	requestAccess,
 	serveUi,
 } from "@punktfunk/plugin-kit";
+import { gameRoute } from "@rom-manager/contract";
 import { Effect, Schema } from "effect";
 import pkg from "../package.json" with { type: "json" };
 import { baseUrl, type RommClient, serverKey } from "./domain/romm/client.js";
@@ -157,6 +158,12 @@ const plugin = definePluginKit({
 			cache.get.pipe(
 				Effect.map((c) => c.hostIds?.[entryId] ?? c.localIds?.[entryId]),
 			);
+		/** The game's sheet, which the console's tab links to. */
+		const page = (entryId: string) =>
+			externalOf(entryId).pipe(
+				Effect.map((id) => (id ? gameRoute(id) : undefined)),
+				Effect.orElseSucceed(() => undefined),
+			);
 
 		yield* serveUi({
 			title: UI_TITLE,
@@ -222,6 +229,8 @@ const plugin = definePluginKit({
 							...lines,
 						].slice(0, 8);
 					}).pipe(Effect.orElseSucceed(() => [])),
+				// Kit 0.11's type has no `page`; a kit without it drops the field.
+				...({ page } as object),
 			},
 			// The host waits for a title's download itself; the hold readies firmware, add-ons and
 			// saves, and never fails the launch.

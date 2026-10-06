@@ -1,7 +1,7 @@
-// The routes: five pages, and a game's sheet as one segment `game.<base64url id>`. One segment
-// keeps the relative asset base working under the console's `/plugin-ui/<id>/<route>`, and the
-// console mirrors it into its own address bar through `postNavigate`.
+// The routes: five pages, and a game's sheet as the one segment the contract spells. The console
+// mirrors the route into its own address bar through `postNavigate`.
 import { postNavigate } from "@punktfunk/plugin-kit/react";
+import { gameOfRoute } from "@rom-manager/contract";
 import { useEffect, useState } from "react";
 
 export const PAGES = [
@@ -21,34 +21,13 @@ const OLD: Record<string, Page> = {
 	emulators: "systems",
 };
 
-const encode = (s: string) =>
-	btoa(String.fromCharCode(...new TextEncoder().encode(s)))
-		.replaceAll("+", "-")
-		.replaceAll("/", "_")
-		.replace(/=+$/, "");
-
-const decode = (s: string): string | undefined => {
-	try {
-		const bin = atob(s.replaceAll("-", "+").replaceAll("_", "/"));
-		return new TextDecoder().decode(
-			Uint8Array.from(bin, (c) => c.charCodeAt(0)),
-		);
-	} catch {
-		return undefined;
-	}
-};
-
-export const gameRoute = (id: string): Route => `game.${encode(id)}`;
-
-export const gameOf = (route: Route): string | undefined =>
-	route.startsWith("game.") ? decode(route.slice(5)) : undefined;
+export { gameOfRoute as gameOf, gameRoute } from "@rom-manager/contract";
 
 const parse = (segment: string): Route | undefined => {
 	if ((PAGES as ReadonlyArray<string>).includes(segment))
 		return segment as Page;
 	if (OLD[segment]) return OLD[segment];
-	if (segment.startsWith("game.") && decode(segment.slice(5)))
-		return segment as Route;
+	if (gameOfRoute(segment)) return segment as Route;
 	return undefined;
 };
 
