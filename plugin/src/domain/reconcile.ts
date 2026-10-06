@@ -60,11 +60,16 @@ export interface DesiredResult {
 	links: Record<string, { remote: string; dir: string }>;
 	/** Each listed or skipped title's system and folder, by external id. */
 	titles: Record<string, { platform: string; dir: string; source: string }>;
+	/** Folders the entries launch from: each title's root and each custom program's folder. Sorted. */
+	folders: string[];
 }
 
 /** Last path segment, for either separator — the host may be Windows and the paths are its own. */
 const baseName = (p: string): string =>
 	p.split(/[\\/]/).filter(Boolean).pop() ?? p;
+
+/** All but the last path segment, for either separator. */
+const dirName = (p: string): string => p.replace(/[\\/][^\\/]*$/, "");
 
 /** Layer the effective launch: platform default ← per-platform override ← per-game override. */
 export const effectiveLaunch = (
@@ -357,8 +362,15 @@ export const computeDesired = (params: {
 		};
 	}
 	const links: Record<string, { remote: string; dir: string }> = {};
+	const folders = new Set<string>();
+	for (const e of entries) {
+		const exe = e.launch?.args?.find((a) => a.name === "exe")?.value;
+		if (exe) folders.add(dirName(exe));
+	}
 	for (const p of survivors) {
-		if (p.candidate.linked && kept.has(p.externalId)) {
+		if (!kept.has(p.externalId)) continue;
+		folders.add(p.candidate.rootDir);
+		if (p.candidate.linked) {
 			links[p.externalId] = {
 				remote: p.candidate.linked.externalId,
 				dir: p.candidate.gameDir,
@@ -370,6 +382,7 @@ export const computeDesired = (params: {
 		entries,
 		links,
 		titles,
+		folders: [...folders].sort(),
 		missing: [...missing].sort(),
 		missingCores: [...missingCores].sort(),
 		report: {

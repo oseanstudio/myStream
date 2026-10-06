@@ -43,7 +43,7 @@ export const systemRoots = (config: Pick<Config, "roots">) =>
 	);
 
 /** Compared resolved: a root typed under `/home` and a library under `/var/home` can be one folder. */
-const inside = (child: string, parent: string): boolean => {
+export const inside = (child: string, parent: string): boolean => {
 	const rel = path.relative(real(parent), real(child));
 	return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
 };
