@@ -13,9 +13,9 @@ Think of it as [Steam ROM Manager](https://github.com/SteamGridDB/steam-rom-mana
 
 ## Requirements
 
-- A Punktfunk host (Linux or Windows) with the **scripting runner** (`punktfunk-scripting`) enabled,
-  new enough to serve the emulator registry (`GET /api/v1/emulators/catalog`) and the `emulator`
-  launch kind.
+- A Punktfunk host **0.44 or newer** (Linux or Windows) with the **scripting runner**
+  (`punktfunk-scripting`) enabled: it serves the emulator registry and the `emulator` launch kind.
+  An older host keeps 0.13.
 - [Bun](https://bun.sh) (the runner is Bun).
 - `@punktfunk/host` **≥ 0.3.2** and `@punktfunk/plugin-kit` **≥ 0.11.0**, shared with the runner.
 
