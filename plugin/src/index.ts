@@ -229,8 +229,7 @@ const plugin = definePluginKit({
 							...lines,
 						].slice(0, 8);
 					}).pipe(Effect.orElseSucceed(() => [])),
-				// Kit 0.11's type has no `page`; a kit without it drops the field.
-				...({ page } as object),
+				page,
 			},
 			// The host waits for a title's download itself; the hold readies firmware, add-ons and
 			// saves, and never fails the launch.

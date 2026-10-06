@@ -24,13 +24,13 @@
     },
     "plugin": {
       "name": "@punktfunk/plugin-rom-manager",
-      "version": "0.12.0",
+      "version": "0.13.0",
       "bin": {
         "punktfunk-plugin-rom-manager": "./dist/cli.js",
       },
       "dependencies": {
         "@punktfunk/host": "^0.3.2",
-        "@punktfunk/plugin-kit": "^0.11.0",
+        "@punktfunk/plugin-kit": "^0.12.0",
         "effect": "4.0.0-beta.99",
       },
       "devDependencies": {
@@ -44,7 +44,7 @@
       "dependencies": {
         "@effect/atom-react": "4.0.0-beta.99",
         "@fontsource-variable/geist": "^5.2.9",
-        "@punktfunk/plugin-kit": "^0.11.0",
+        "@punktfunk/plugin-kit": "^0.12.0",
         "@unom/app-ui": "^0.2.1",
         "@unom/style": "^0.4.4",
         "@unom/ui": "^0.9.2",
@@ -496,7 +496,7 @@
 
     "@punktfunk/host": ["@punktfunk/host@0.3.2", "https://git.unom.io/api/packages/unom/npm/%40punktfunk%2Fhost/-/0.3.2/host-0.3.2.tgz", { "optionalDependencies": { "undici": "^7.0.0" }, "peerDependencies": { "effect": "^4.0.0-beta.98" }, "bin": { "punktfunk-scripting": "dist/runner-cli.js" } }, "sha512-GJgHNrYd1ug75lpvUqwc1ZofhrDpL2oHQ22keAGtSw9bvfZPRSESfZSqllhVQ5BN6w0/dEapE/0XkEkbQUDncw=="],
 
-    "@punktfunk/plugin-kit": ["@punktfunk/plugin-kit@0.11.0", "https://git.unom.io/api/packages/unom/npm/%40punktfunk%2Fplugin-kit/-/0.11.0/plugin-kit-0.11.0.tgz", { "peerDependencies": { "@punktfunk/host": "^0.3.0", "effect": "^4.0.0-beta.98", "react": "^19.2.0" }, "optionalPeers": ["react"] }, "sha512-E4oqT4P25zX3c2z264xMEAFywTjG4KhGgYiM/5z3266/l4/sfkOtEFMajY+eXcPS9a+pQlrhlatEH6CeWydTRQ=="],
+    "@punktfunk/plugin-kit": ["@punktfunk/plugin-kit@0.12.0", "https://git.unom.io/api/packages/unom/npm/%40punktfunk%2Fplugin-kit/-/0.12.0/plugin-kit-0.12.0.tgz", { "peerDependencies": { "@punktfunk/host": "^0.3.0", "effect": "^4.0.0-beta.98", "react": "^19.2.0" }, "optionalPeers": ["react"] }, "sha512-PfVnmVFQ8pMupAWCQ8dHiEMBSgxUB5DMguk756hwH8zt9dyWfnH73wdj32LPSdJtAxmsuEP18KkD8JPXu3udRQ=="],
 
     "@punktfunk/plugin-rom-manager": ["@punktfunk/plugin-rom-manager@workspace:plugin"],
 
