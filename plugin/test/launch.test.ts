@@ -6,6 +6,8 @@ import {
 	type DetectedEmulator,
 	EMULATORS,
 	type EmulatorDef,
+	emulatorById,
+	flatpakTemplate,
 	isCommand,
 	pathTemplate,
 } from "../src/domain/emulators.js";
@@ -101,6 +103,21 @@ describe("resolveLaunch", () => {
 		const r = resolve({ emulator: "retroarch", core: "snes9x" }, [flatpak]);
 		expect(r.ok && r.plan.template).toBe("retroarch-flatpak");
 		expect(r.ok && r.plan.args.map((a) => a.name)).toEqual(["core", "rom"]);
+	});
+
+	test("each Flatpak the registry names has its own declared template", () => {
+		const ryujinx = emulatorById("ryujinx") as EmulatorDef;
+		const exec = manifest().exec;
+		expect(flatpakTemplate(ryujinx, "io.github.ryubing.Ryujinx")).toBe(
+			"ryujinx-flatpak",
+		);
+		expect(flatpakTemplate(ryujinx, "org.ryujinx.Ryujinx")).toBe(
+			"ryujinx-flatpak-2",
+		);
+		expect(exec["ryujinx-flatpak-2"]?.args.slice(0, 2)).toEqual([
+			"run",
+			"org.ryujinx.Ryujinx",
+		]);
 	});
 
 	test("the operator's extra flags each become their own argument", () => {

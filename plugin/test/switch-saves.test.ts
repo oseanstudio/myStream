@@ -290,6 +290,15 @@ describe("the save spec", () => {
 
 	test("Ryujinx: flatpak, per-user and portable places", () => {
 		expect(dirs("ryujinx", det({ id: "ryujinx", via: "flatpak" }))).toEqual([
+			"/home/u/.var/app/io.github.ryubing.Ryujinx/config/Ryujinx/bis/user/save",
+		]);
+		// The original Flatpak, gone from Flathub, keeps its own folder.
+		expect(
+			dirs(
+				"ryujinx",
+				det({ id: "ryujinx", via: "flatpak", appId: "org.ryujinx.Ryujinx" }),
+			),
+		).toEqual([
 			"/home/u/.var/app/org.ryujinx.Ryujinx/config/Ryujinx/bis/user/save",
 		]);
 		expect(

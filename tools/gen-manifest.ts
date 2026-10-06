@@ -10,6 +10,8 @@
 import {
 	EMULATORS,
 	FLATPAK_APP_DIRS,
+	flatpakIds,
+	flatpakTemplate,
 	isCommand,
 	pathTemplate,
 } from "../plugin/src/domain/emulators.js";
@@ -66,13 +68,9 @@ export const manifest = (): {
 				params: paramsOf(args, false),
 			};
 		}
-		// …or the Flatpak the registry names, where the app id is fixed here rather than passed.
-		const flatpak = e.detect.linux
-			.concat(e.detect.windows ?? [])
-			.find((c) => c.startsWith("flatpak:"))
-			?.slice("flatpak:".length);
-		if (flatpak) {
-			exec[`${e.id}-flatpak`] = {
+		// …or each Flatpak the registry names, where the app id is fixed here rather than passed.
+		for (const flatpak of flatpakIds(e)) {
+			exec[flatpakTemplate(e, flatpak)] = {
 				exe: "flatpak",
 				args: ["run", flatpak, ...args],
 				params: paramsOf(args, false),

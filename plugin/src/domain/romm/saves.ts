@@ -305,7 +305,10 @@ export const saveSpec = (
 			return {
 				roots: ryujinxRoots(
 					pick(
-						P.join(h, ".var/app/org.ryujinx.Ryujinx/config/Ryujinx"),
+						P.join(
+							h,
+							`.var/app/${det?.appId ?? "io.github.ryubing.Ryujinx"}/config/Ryujinx`,
+						),
 						P.join(h, ".config/Ryujinx"),
 						["portable"],
 						[P.join(appData, "Ryujinx")],

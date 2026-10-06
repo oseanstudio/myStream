@@ -154,7 +154,13 @@ export const EMULATORS: EmulatorDef[] = [
 		id: "ryujinx",
 		name: "Ryujinx (Switch)",
 		detect: {
-			linux: ["Ryujinx", "ryujinx", "flatpak:org.ryujinx.Ryujinx"],
+			// Ryubing's Flatpak replaced the original, which left Flathub; old installs still launch.
+			linux: [
+				"Ryujinx",
+				"ryujinx",
+				"flatpak:io.github.ryubing.Ryujinx",
+				"flatpak:org.ryujinx.Ryujinx",
+			],
 			// Ships as a portable archive, so there is no install path — only conventions. `%APPDATA%`
 			// is where its DATA lives and so where people extract it; the other two are the next most
 			// common. A copy anywhere else needs a `custom-*` entry.
@@ -300,6 +306,22 @@ const BY_ID = new Map(EMULATORS.map((e) => [e.id, e]));
 /** Look up a built-in emulator def by id. */
 export const emulatorById = (id: string): EmulatorDef | undefined =>
 	BY_ID.get(id);
+
+/** The Flatpak app ids the registry names for `def`, in its order. */
+export const flatpakIds = (def: Pick<EmulatorDef, "detect">): string[] =>
+	def.detect.linux
+		.concat(def.detect.windows ?? [])
+		.filter((c) => c.startsWith("flatpak:"))
+		.map((c) => c.slice("flatpak:".length));
+
+/** The `exec` template running Flatpak `appId`: `<id>-flatpak` for the first, `-flatpak-<n>` after. */
+export const flatpakTemplate = (
+	def: Pick<EmulatorDef, "id" | "detect">,
+	appId: string | null | undefined,
+): string => {
+	const n = appId ? flatpakIds(def).indexOf(appId) : 0;
+	return n > 0 ? `${def.id}-flatpak-${n + 1}` : `${def.id}-flatpak`;
+};
 
 const withBuiltinPaths = (a: ReadonlyArray<string>, b: ReadonlyArray<string>) =>
 	[...a, ...b].filter((p, i, all) => all.indexOf(p) === i);

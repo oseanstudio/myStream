@@ -47,7 +47,10 @@ const ryujinx = emu("ryujinx", "Ryujinx");
 
 const edenData = path.join(home, ".var/app/dev.eden_emu.eden/data/eden");
 const edenSaves = path.join(edenData, "nand/user/save/0000000000000000");
-const ryuData = path.join(home, ".var/app/org.ryujinx.Ryujinx/config/Ryujinx");
+const ryuData = path.join(
+	home,
+	".var/app/io.github.ryubing.Ryujinx/config/Ryujinx",
+);
 
 const put = (file: string, text: string) => {
 	fs.mkdirSync(path.dirname(file), { recursive: true });
