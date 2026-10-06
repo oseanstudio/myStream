@@ -99,14 +99,19 @@ describe("a shared memory card", () => {
 		).toBe("conflict");
 	});
 
+	const card = new Uint8Array(8192).map((_, i) => i % 7);
+
 	test("is zipped as RomM wants it, and read back", () => {
-		const card = new Uint8Array(8192).map((_, i) => i % 7);
 		const zip = zipOne("Mcd001.ps2", card);
 		expect(unzipFirst(zip)).toEqual({ name: "Mcd001.ps2", data: card });
-		// The system's own unzip agrees.
+		expect(unzipFirst(new Uint8Array([1, 2, 3]))).toBeUndefined();
+	});
+
+	// Where the system has an unzip, it reads the same card back.
+	test.skipIf(!Bun.which("unzip"))("opens in the system's unzip", () => {
 		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rmzip-"));
 		try {
-			fs.writeFileSync(path.join(dir, "c.zip"), zip);
+			fs.writeFileSync(path.join(dir, "c.zip"), zipOne("Mcd001.ps2", card));
 			execFileSync("unzip", ["-q", "c.zip"], { cwd: dir });
 			expect(
 				new Uint8Array(fs.readFileSync(path.join(dir, "Mcd001.ps2"))),
@@ -114,6 +119,5 @@ describe("a shared memory card", () => {
 		} finally {
 			fs.rmSync(dir, { recursive: true, force: true });
 		}
-		expect(unzipFirst(new Uint8Array([1, 2, 3]))).toBeUndefined();
 	});
 });
