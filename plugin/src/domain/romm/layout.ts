@@ -14,10 +14,17 @@ export interface LocalFile {
 	readonly size: number;
 }
 
+/** The add-on kinds a title downloads with its game and installs into the emulator. */
+export const ADDON_KINDS = ["update", "dlc"] as const;
+export type AddonKind = (typeof ADDON_KINDS)[number];
+
 export interface Layout {
 	/** `<download folder>/<platform folder>/<rom id>`. */
 	readonly dir: string;
+	/** Every file to download: the game's and its add-ons'. */
 	readonly files: ReadonlyArray<LocalFile>;
+	/** The add-ons among `files`, by kind, as paths under `dir`. */
+	readonly addons?: Readonly<Partial<Record<AddonKind, ReadonlyArray<string>>>>;
 	/** What the emulator opens, relative to `dir`. */
 	readonly target: string;
 	/** The target is the file a platform folder marker names. */
@@ -92,17 +99,39 @@ export const layoutOf = (
 ): Layout | undefined => {
 	const dir = path.join(root, folderName(rom.platform_fs_slug), String(rom.id));
 	const base = rom.full_path ?? "";
+	const relOf = (f: { full_path: string; file_name: string }) =>
+		safeRel(
+			base && f.full_path.startsWith(`${base}/`)
+				? f.full_path.slice(base.length + 1)
+				: f.file_name,
+		);
 	const listed = (rom.files ?? [])
 		// Manuals, patches, soundtracks and the like stay on the server.
 		.filter((f) => f.category == null || f.category === "game")
-		.map((f) => {
-			const rel =
-				base && f.full_path.startsWith(`${base}/`)
-					? f.full_path.slice(base.length + 1)
-					: f.file_name;
-			return { id: f.id, rel: safeRel(rel), size: f.file_size_bytes };
-		});
+		.map((f) => ({ id: f.id, rel: relOf(f), size: f.file_size_bytes }));
 	if (listed.some((f) => f.rel === undefined)) return undefined;
+	const extra = (rom.files ?? []).flatMap((f) => {
+		const kind = ADDON_KINDS.find((k) => k === f.category);
+		const rel = kind ? relOf(f) : undefined;
+		return kind && rel
+			? [{ kind, id: f.id, rel, size: f.file_size_bytes }]
+			: [];
+	});
+	const addons: Partial<Record<AddonKind, string[]>> = {};
+	for (const a of extra) addons[a.kind] = [...(addons[a.kind] ?? []), a.rel];
+	const withAddons = (
+		l: Omit<Layout, "files" | "addons"> & { files: LocalFile[] },
+	): Layout =>
+		extra.length === 0
+			? l
+			: {
+					...l,
+					files: [
+						...l.files,
+						...extra.map(({ id, rel, size }) => ({ id, rel, size })),
+					],
+					addons,
+				};
 	const files: LocalFile[] =
 		listed.length > 0
 			? listed.map((f) => ({ id: f.id, rel: f.rel as string, size: f.size }))
@@ -117,16 +146,16 @@ export const layoutOf = (
 	const ext = (f: string) => path.extname(f).toLowerCase();
 	const sorted = [...files].map((f) => f.rel).sort();
 	const marker = markerFile(sorted, markers);
-	if (marker) return { dir, files, target: marker, byMarker: true };
+	if (marker) return withAddons({ dir, files, target: marker, byMarker: true });
 	const discs = sorted.filter((f) => DISC_EXTS.has(ext(f)));
 	if (discs.length > 1 && !sorted.some((f) => ext(f) === ".m3u")) {
 		const name = `${folderName(rom.fs_name_no_ext ?? String(rom.id))}.m3u`;
-		return { dir, files, target: name, playlist: discs };
+		return withAddons({ dir, files, target: name, playlist: discs });
 	}
 	const target =
 		TARGET_EXTS.map((e) => sorted.find((f) => ext(f) === e)).find(Boolean) ??
 		sorted[0];
-	return target ? { dir, files, target } : undefined;
+	return target ? withAddons({ dir, files, target }) : undefined;
 };
 
 /** The files still missing or short. */

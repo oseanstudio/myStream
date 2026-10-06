@@ -2,7 +2,6 @@ import { afterAll, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { platformById } from "../src/domain/platforms.js";
 import type { Rom, RomFile } from "../src/domain/romm/client.js";
 import {
 	isComplete,
@@ -11,6 +10,7 @@ import {
 	safeRel,
 	writePlaylist,
 } from "../src/domain/romm/layout.js";
+import { registryWith } from "./registry.js";
 
 const file = (
 	id: number,
@@ -68,7 +68,8 @@ describe("layout", () => {
 		expect(l?.playlist).toEqual(["Disc 1.chd", "Disc 2.chd"]);
 	});
 
-	const markers = (id: string) => platformById(id)?.folder?.markers ?? [];
+	const markers = (id: string) =>
+		registryWith().platforms.get(id)?.folder?.markers ?? [];
 
 	test("a folder-shaped game opens its marker", () => {
 		const base = "ps3/Demon's Souls";

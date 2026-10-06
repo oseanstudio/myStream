@@ -1,0 +1,1076 @@
+{
+	"emulators": [
+		{
+			"id": "ares",
+			"name": "ares",
+			"offered": true,
+			"platforms": [
+				"nes",
+				"fds",
+				"snes",
+				"n64",
+				"gb",
+				"gbc",
+				"gba",
+				"genesis",
+				"sms",
+				"gamegear",
+				"segacd",
+				"sega32x",
+				"psx",
+				"tg16",
+				"ngp",
+				"wonderswan",
+				"msx",
+				"colecovision",
+				"atari2600"
+			]
+		},
+		{
+			"id": "azahar",
+			"name": "Azahar",
+			"offered": true,
+			"platforms": ["3ds"],
+			"saves": ["3ds"]
+		},
+		{
+			"content": {
+				"wiiu": ["update", "dlc"]
+			},
+			"id": "cemu",
+			"name": "Cemu",
+			"offered": true,
+			"platforms": ["wiiu"],
+			"saves": ["wiiu"]
+		},
+		{
+			"id": "dolphin",
+			"name": "Dolphin",
+			"offered": true,
+			"platforms": ["ngc", "wii"],
+			"saves": ["ngc", "wii"]
+		},
+		{
+			"id": "dosbox-staging",
+			"name": "DOSBox Staging",
+			"offered": true,
+			"platforms": ["dos"]
+		},
+		{
+			"archives": true,
+			"firmware": {
+				"psx": {
+					"any_of": ["scph*.bin", "*.bin"],
+					"note": "a dumped PlayStation BIOS"
+				}
+			},
+			"id": "duckstation",
+			"name": "DuckStation",
+			"offered": true,
+			"platforms": ["psx"],
+			"saves": ["psx"]
+		},
+		{
+			"firmware": {
+				"switch": {
+					"any_of": ["prod.keys"],
+					"note": "prod.keys and title.keys, dumped from your Switch"
+				}
+			},
+			"id": "eden",
+			"name": "Eden",
+			"no_install": "Switch emulators are never installed by hermir. A copy you installed is detected and configured like any other.",
+			"offered": false,
+			"platforms": ["switch"],
+			"saves": ["switch"]
+		},
+		{
+			"archives": true,
+			"firmware": {
+				"dc": {
+					"any_of": ["dc_boot.bin", "dc_flash.bin"],
+					"md5": {
+						"dc_boot.bin": ["e10c53c2f8b90bab96ead2d368858623"]
+					},
+					"note": "optional; Flycast also runs without",
+					"optional": true
+				}
+			},
+			"id": "flycast",
+			"name": "Flycast",
+			"offered": true,
+			"platforms": ["dc"],
+			"saves": ["dc"]
+		},
+		{
+			"firmware": {
+				"nds": {
+					"any_of": ["bios7.bin", "bios9.bin", "firmware.bin"],
+					"md5": {
+						"bios7.bin": ["df692a80a5b1bc90728bc3dfc76cd948"],
+						"bios9.bin": ["a392174eb3e572fed6447e956bde4b25"]
+					},
+					"note": "optional; melonDS also runs without",
+					"optional": true
+				}
+			},
+			"id": "melonds",
+			"name": "melonDS",
+			"offered": true,
+			"platforms": ["nds"],
+			"saves": ["nds"]
+		},
+		{
+			"archives": true,
+			"id": "mgba",
+			"name": "mGBA",
+			"offered": true,
+			"platforms": ["gba", "gb", "gbc"],
+			"saves": ["gba", "gb", "gbc"]
+		},
+		{
+			"firmware": {
+				"ps2": {
+					"any_of": ["*.bin"],
+					"note": "a dumped PlayStation 2 BIOS"
+				}
+			},
+			"id": "pcsx2",
+			"name": "PCSX2",
+			"offered": true,
+			"platforms": ["ps2"],
+			"saves": ["ps2"]
+		},
+		{
+			"id": "ppsspp",
+			"name": "PPSSPP",
+			"offered": true,
+			"platforms": ["psp"],
+			"saves": ["psp"]
+		},
+		{
+			"archives": true,
+			"cores": {
+				"3do": "opera",
+				"amiga": "puae",
+				"arcade": "fbneo",
+				"atari2600": "stella",
+				"atari7800": "prosystem",
+				"c64": "vice_x64sc",
+				"colecovision": "gearcoleco",
+				"dc": "flycast",
+				"dos": "dosbox_pure",
+				"fds": "mesen",
+				"gamegear": "genesis_plus_gx",
+				"gb": "gambatte",
+				"gba": "mgba",
+				"gbc": "gambatte",
+				"genesis": "genesis_plus_gx",
+				"jaguar": "virtualjaguar",
+				"lynx": "handy",
+				"msx": "bluemsx",
+				"n64": "mupen64plus_next",
+				"nds": "melondsds",
+				"nes": "mesen",
+				"ngc": "dolphin",
+				"ngp": "mednafen_ngp",
+				"psp": "ppsspp",
+				"psx": "swanstation",
+				"saturn": "mednafen_saturn",
+				"scummvm": "scummvm",
+				"sega32x": "picodrive",
+				"segacd": "genesis_plus_gx",
+				"sms": "genesis_plus_gx",
+				"snes": "snes9x",
+				"tg16": "mednafen_pce",
+				"vectrex": "vecx",
+				"virtualboy": "mednafen_vb",
+				"wii": "dolphin",
+				"wonderswan": "mednafen_wswan",
+				"zxspectrum": "fuse"
+			},
+			"firmware": {
+				"3do": {
+					"any_of": ["panafz10.bin"],
+					"md5": {
+						"panafz10.bin": ["51f2f43ae2f3508a14d9f56597e2d3ce"]
+					}
+				},
+				"dc": {
+					"any_of": ["dc/dc_boot.bin", "dc/dc_flash.bin"],
+					"md5": {
+						"dc_boot.bin": ["e10c53c2f8b90bab96ead2d368858623"]
+					},
+					"note": "optional",
+					"optional": true
+				},
+				"gba": {
+					"any_of": ["gba_bios.bin"],
+					"md5": {
+						"gba_bios.bin": ["a860e8c0b6d573d191e4ec7db1b1e4f6"]
+					},
+					"note": "optional",
+					"optional": true
+				},
+				"lynx": {
+					"any_of": ["lynxboot.img"],
+					"md5": {
+						"lynxboot.img": ["fcd403db69f54290b51035d82f835e7b"]
+					}
+				},
+				"nds": {
+					"any_of": ["bios7.bin", "bios9.bin", "firmware.bin"],
+					"md5": {
+						"bios7.bin": ["df692a80a5b1bc90728bc3dfc76cd948"],
+						"bios9.bin": ["a392174eb3e572fed6447e956bde4b25"]
+					},
+					"note": "optional",
+					"optional": true
+				},
+				"psx": {
+					"any_of": ["scph*.bin"],
+					"note": "a dumped PlayStation BIOS"
+				},
+				"saturn": {
+					"any_of": ["sega_101.bin", "mpr-17933.bin"],
+					"md5": {
+						"mpr-17933.bin": ["3240872c70984b6cbfda1586cab68dbe"],
+						"sega_101.bin": ["85ec9ca47d8f6807718151cbcca8b964"]
+					}
+				},
+				"segacd": {
+					"any_of": ["bios_CD_*.bin"]
+				},
+				"tg16": {
+					"any_of": ["syscard3.pce"],
+					"md5": {
+						"syscard3.pce": ["38179df8f4ac870017db21ebcbf53114"]
+					},
+					"note": "for CD games"
+				}
+			},
+			"id": "retroarch",
+			"name": "RetroArch",
+			"offered": true,
+			"platforms": [
+				"nes",
+				"fds",
+				"snes",
+				"n64",
+				"gb",
+				"gbc",
+				"gba",
+				"nds",
+				"psx",
+				"psp",
+				"genesis",
+				"sms",
+				"gamegear",
+				"segacd",
+				"sega32x",
+				"saturn",
+				"dc",
+				"tg16",
+				"ngp",
+				"wonderswan",
+				"lynx",
+				"atari2600",
+				"atari7800",
+				"jaguar",
+				"3do",
+				"arcade",
+				"c64",
+				"amiga",
+				"msx",
+				"zxspectrum",
+				"dos",
+				"virtualboy",
+				"vectrex",
+				"colecovision",
+				"ngc",
+				"wii",
+				"scummvm"
+			],
+			"saves": [
+				"nes",
+				"fds",
+				"snes",
+				"n64",
+				"gb",
+				"gbc",
+				"gba",
+				"nds",
+				"psx",
+				"psp",
+				"genesis",
+				"sms",
+				"gamegear",
+				"segacd",
+				"sega32x",
+				"saturn",
+				"dc",
+				"tg16",
+				"ngp",
+				"wonderswan",
+				"lynx",
+				"atari2600",
+				"atari7800",
+				"jaguar",
+				"3do",
+				"arcade",
+				"c64",
+				"amiga",
+				"msx",
+				"zxspectrum",
+				"dos",
+				"virtualboy",
+				"vectrex",
+				"colecovision",
+				"ngc",
+				"wii",
+				"scummvm"
+			]
+		},
+		{
+			"id": "rmg",
+			"name": "Rosalie's Mupen GUI",
+			"offered": true,
+			"platforms": ["n64"],
+			"saves": ["n64"]
+		},
+		{
+			"content": {
+				"ps3": ["update", "dlc"]
+			},
+			"firmware": {
+				"ps3": {
+					"any_of": ["PS3UPDAT.PUP"],
+					"note": "the PlayStation 3 system update, PS3UPDAT.PUP"
+				}
+			},
+			"id": "rpcs3",
+			"name": "RPCS3",
+			"offered": true,
+			"platforms": ["ps3"],
+			"saves": ["ps3"]
+		},
+		{
+			"content": {
+				"switch": ["update", "dlc"]
+			},
+			"firmware": {
+				"switch": {
+					"any_of": ["prod.keys"],
+					"note": "prod.keys and title.keys, dumped from your Switch; system firmware is installed from Ryujinx's Tools menu"
+				}
+			},
+			"id": "ryujinx",
+			"name": "Ryujinx",
+			"no_install": "Switch emulators are never installed by hermir. A copy you installed is detected and configured like any other.",
+			"offered": false,
+			"platforms": ["switch"],
+			"saves": ["switch"]
+		},
+		{
+			"id": "scummvm",
+			"name": "ScummVM",
+			"offered": true,
+			"platforms": ["scummvm"],
+			"saves": ["scummvm"]
+		},
+		{
+			"firmware": {
+				"ps4": {
+					"any_of": ["*.sprx"],
+					"note": "decrypted PS4 system modules (libSce*.sprx), dumped over GoldHEN's FTP",
+					"optional": true
+				}
+			},
+			"id": "shadps4",
+			"name": "shadPS4",
+			"offered": true,
+			"platforms": ["ps4"],
+			"saves": ["ps4"]
+		},
+		{
+			"id": "snes9x",
+			"name": "Snes9x",
+			"offered": true,
+			"platforms": ["snes"],
+			"saves": ["snes"]
+		},
+		{
+			"archives": true,
+			"id": "supermodel",
+			"name": "Supermodel",
+			"offered": true,
+			"platforms": ["model3"],
+			"saves": ["model3"]
+		},
+		{
+			"firmware": {
+				"psvita": {
+					"any_of": ["PSVUPDAT.PUP"],
+					"note": "the PlayStation Vita system update, PSVUPDAT.PUP (the font package, PSP2UPDAT.PUP, through Vita3K itself)"
+				}
+			},
+			"id": "vita3k",
+			"name": "Vita3K",
+			"offered": true,
+			"platforms": ["psvita"],
+			"saves": ["psvita"]
+		},
+		{
+			"firmware": {
+				"xbox": {
+					"any_of": ["mcpx*.bin", "*.bin", "*.qcow2"],
+					"note": "the MCPX boot ROM, a flash BIOS and a hard-disk image"
+				}
+			},
+			"id": "xemu",
+			"name": "xemu",
+			"offered": true,
+			"platforms": ["xbox"]
+		},
+		{
+			"id": "xenia-canary",
+			"name": "Xenia Canary",
+			"offered": true,
+			"platforms": ["xbox360"],
+			"saves": ["xbox360"]
+		}
+	],
+	"platforms": [
+		{
+			"aliases": {
+				"esde": "nes",
+				"libretro": "Nintendo - Nintendo Entertainment System",
+				"romm": "nes"
+			},
+			"also": ["famicom"],
+			"emulators": ["retroarch", "ares"],
+			"extensions": [".nes", ".unf", ".unif", ".fds"],
+			"id": "nes",
+			"name": "Nintendo Entertainment System",
+			"short_name": "NES"
+		},
+		{
+			"aliases": {
+				"esde": "fds",
+				"libretro": "Nintendo - Family Computer Disk System",
+				"romm": "fds"
+			},
+			"emulators": ["retroarch", "ares"],
+			"extensions": [".fds"],
+			"id": "fds",
+			"name": "Famicom Disk System"
+		},
+		{
+			"aliases": {
+				"esde": "snes",
+				"libretro": "Nintendo - Super Nintendo Entertainment System",
+				"romm": "snes"
+			},
+			"also": ["sfam"],
+			"emulators": ["retroarch", "ares", "snes9x"],
+			"extensions": [".sfc", ".smc", ".bs"],
+			"id": "snes",
+			"name": "Super Nintendo",
+			"short_name": "SNES"
+		},
+		{
+			"aliases": {
+				"esde": "n64",
+				"libretro": "Nintendo - Nintendo 64",
+				"romm": "n64"
+			},
+			"emulators": ["retroarch", "rmg", "ares"],
+			"extensions": [".z64", ".n64", ".v64"],
+			"id": "n64",
+			"name": "Nintendo 64",
+			"short_name": "N64"
+		},
+		{
+			"aliases": {
+				"esde": "gc",
+				"libretro": "Nintendo - GameCube",
+				"romm": "ngc"
+			},
+			"also": ["gamecube"],
+			"disc": true,
+			"emulators": ["dolphin", "retroarch"],
+			"extensions": [".iso", ".gcm", ".gcz", ".rvz", ".ciso"],
+			"id": "ngc",
+			"name": "GameCube"
+		},
+		{
+			"aliases": {
+				"esde": "wii",
+				"libretro": "Nintendo - Wii",
+				"romm": "wii"
+			},
+			"disc": true,
+			"emulators": ["dolphin", "retroarch"],
+			"extensions": [".iso", ".wbfs", ".rvz", ".wad", ".gcz", ".ciso"],
+			"id": "wii",
+			"name": "Wii"
+		},
+		{
+			"aliases": {
+				"esde": "wiiu",
+				"libretro": "Nintendo - Wii U",
+				"romm": "wiiu"
+			},
+			"emulators": ["cemu"],
+			"extensions": [".wud", ".wux", ".rpx", ".wua"],
+			"folder": {
+				"launch": "marker",
+				"markers": ["code/*.rpx"]
+			},
+			"id": "wiiu",
+			"name": "Wii U"
+		},
+		{
+			"aliases": {
+				"esde": "switch",
+				"romm": "switch"
+			},
+			"emulators": ["ryujinx", "eden"],
+			"extensions": [".nsp", ".xci", ".nca", ".nro"],
+			"folder": {
+				"launch": "marker",
+				"markers": ["base/*.nsp", "base/*.xci"]
+			},
+			"id": "switch",
+			"name": "Nintendo Switch",
+			"short_name": "Switch"
+		},
+		{
+			"aliases": {
+				"esde": "gb",
+				"libretro": "Nintendo - Game Boy",
+				"romm": "gb"
+			},
+			"emulators": ["mgba", "retroarch", "ares"],
+			"extensions": [".gb"],
+			"id": "gb",
+			"name": "Game Boy"
+		},
+		{
+			"aliases": {
+				"esde": "gbc",
+				"libretro": "Nintendo - Game Boy Color",
+				"romm": "gbc"
+			},
+			"emulators": ["mgba", "retroarch", "ares"],
+			"extensions": [".gbc"],
+			"id": "gbc",
+			"name": "Game Boy Color",
+			"short_name": "GBC"
+		},
+		{
+			"aliases": {
+				"esde": "gba",
+				"libretro": "Nintendo - Game Boy Advance",
+				"romm": "gba"
+			},
+			"emulators": ["mgba", "retroarch", "ares"],
+			"extensions": [".gba", ".srl"],
+			"id": "gba",
+			"name": "Game Boy Advance",
+			"short_name": "GBA"
+		},
+		{
+			"aliases": {
+				"esde": "nds",
+				"libretro": "Nintendo - Nintendo DS",
+				"romm": "nds"
+			},
+			"emulators": ["melonds", "retroarch"],
+			"extensions": [".nds", ".dsi"],
+			"id": "nds",
+			"name": "Nintendo DS",
+			"short_name": "DS"
+		},
+		{
+			"aliases": {
+				"esde": "n3ds",
+				"libretro": "Nintendo - Nintendo 3DS",
+				"romm": "3ds"
+			},
+			"also": ["nintendo-3ds"],
+			"emulators": ["azahar"],
+			"extensions": [".3ds", ".cci", ".cxi", ".cia"],
+			"id": "3ds",
+			"name": "Nintendo 3DS",
+			"short_name": "3DS"
+		},
+		{
+			"aliases": {
+				"esde": "virtualboy",
+				"libretro": "Nintendo - Virtual Boy",
+				"romm": "virtualboy"
+			},
+			"emulators": ["retroarch"],
+			"extensions": [".vb", ".vboy"],
+			"id": "virtualboy",
+			"name": "Virtual Boy"
+		},
+		{
+			"aliases": {
+				"esde": "psx",
+				"libretro": "Sony - PlayStation",
+				"romm": "psx"
+			},
+			"also": ["ps", "ps1"],
+			"disc": true,
+			"emulators": ["duckstation", "retroarch", "ares"],
+			"extensions": [
+				".cue",
+				".chd",
+				".pbp",
+				".m3u",
+				".bin",
+				".img",
+				".ecm",
+				".iso"
+			],
+			"id": "psx",
+			"name": "PlayStation",
+			"short_name": "PS1"
+		},
+		{
+			"aliases": {
+				"esde": "ps2",
+				"libretro": "Sony - PlayStation 2",
+				"romm": "ps2"
+			},
+			"disc": true,
+			"emulators": ["pcsx2"],
+			"extensions": [
+				".iso",
+				".chd",
+				".cso",
+				".zso",
+				".gz",
+				".bin",
+				".cue",
+				".m3u"
+			],
+			"id": "ps2",
+			"name": "PlayStation 2",
+			"short_name": "PS2"
+		},
+		{
+			"aliases": {
+				"esde": "ps3",
+				"libretro": "Sony - PlayStation 3",
+				"romm": "ps3"
+			},
+			"emulators": ["rpcs3"],
+			"extensions": [".iso"],
+			"folder": {
+				"launch": "marker",
+				"markers": [
+					"PS3_GAME/USRDIR/EBOOT.BIN",
+					"USRDIR/EBOOT.BIN",
+					"PS3_GAME/USRDIR/*.self"
+				]
+			},
+			"id": "ps3",
+			"name": "PlayStation 3",
+			"short_name": "PS3"
+		},
+		{
+			"aliases": {
+				"esde": "ps4",
+				"romm": "ps4"
+			},
+			"emulators": ["shadps4"],
+			"extensions": [],
+			"folder": {
+				"launch": "marker",
+				"markers": ["eboot.bin"]
+			},
+			"id": "ps4",
+			"name": "PlayStation 4",
+			"short_name": "PS4"
+		},
+		{
+			"aliases": {
+				"esde": "psp",
+				"libretro": "Sony - PlayStation Portable",
+				"romm": "psp"
+			},
+			"disc": true,
+			"emulators": ["ppsspp", "retroarch"],
+			"extensions": [".iso", ".cso", ".chd", ".pbp"],
+			"id": "psp",
+			"name": "PlayStation Portable",
+			"short_name": "PSP"
+		},
+		{
+			"aliases": {
+				"esde": "psvita",
+				"libretro": "Sony - PlayStation Vita",
+				"romm": "psvita"
+			},
+			"also": ["vita"],
+			"emulators": ["vita3k"],
+			"extensions": [".vpk"],
+			"folder": {
+				"launch": "marker",
+				"markers": ["eboot.bin"]
+			},
+			"id": "psvita",
+			"name": "PlayStation Vita",
+			"short_name": "Vita"
+		},
+		{
+			"aliases": {
+				"esde": "megadrive",
+				"libretro": "Sega - Mega Drive - Genesis",
+				"romm": "genesis"
+			},
+			"also": ["genesis-slash-megadrive"],
+			"emulators": ["retroarch", "ares"],
+			"extensions": [".md", ".gen", ".bin", ".smd", ".sgd"],
+			"id": "genesis",
+			"name": "Mega Drive / Genesis",
+			"short_name": "Genesis"
+		},
+		{
+			"aliases": {
+				"esde": "mastersystem",
+				"libretro": "Sega - Master System - Mark III",
+				"romm": "sms"
+			},
+			"emulators": ["retroarch", "ares"],
+			"extensions": [".sms"],
+			"id": "sms",
+			"name": "Master System"
+		},
+		{
+			"aliases": {
+				"esde": "gamegear",
+				"libretro": "Sega - Game Gear",
+				"romm": "gamegear"
+			},
+			"emulators": ["retroarch", "ares"],
+			"extensions": [".gg"],
+			"id": "gamegear",
+			"name": "Game Gear"
+		},
+		{
+			"aliases": {
+				"esde": "segacd",
+				"libretro": "Sega - Mega-CD - Sega CD",
+				"romm": "segacd"
+			},
+			"disc": true,
+			"emulators": ["retroarch", "ares"],
+			"extensions": [".cue", ".chd", ".iso", ".bin", ".ccd", ".m3u"],
+			"id": "segacd",
+			"name": "Sega CD"
+		},
+		{
+			"aliases": {
+				"esde": "sega32x",
+				"libretro": "Sega - 32X",
+				"romm": "sega32"
+			},
+			"emulators": ["retroarch", "ares"],
+			"extensions": [".32x", ".bin"],
+			"id": "sega32x",
+			"name": "Sega 32X",
+			"short_name": "32X"
+		},
+		{
+			"aliases": {
+				"esde": "saturn",
+				"libretro": "Sega - Saturn",
+				"romm": "saturn"
+			},
+			"disc": true,
+			"emulators": ["retroarch"],
+			"extensions": [".cue", ".chd", ".iso", ".bin", ".ccd", ".mds", ".m3u"],
+			"id": "saturn",
+			"name": "Saturn"
+		},
+		{
+			"aliases": {
+				"esde": "dreamcast",
+				"libretro": "Sega - Dreamcast",
+				"romm": "dc"
+			},
+			"disc": true,
+			"emulators": ["flycast", "retroarch"],
+			"extensions": [".gdi", ".cdi", ".chd", ".cue", ".m3u"],
+			"id": "dc",
+			"name": "Dreamcast"
+		},
+		{
+			"aliases": {
+				"esde": "xbox",
+				"libretro": "Microsoft - Xbox",
+				"romm": "xbox"
+			},
+			"disc": true,
+			"emulators": ["xemu"],
+			"extensions": [".iso", ".xiso", ".xbe"],
+			"id": "xbox",
+			"name": "Xbox"
+		},
+		{
+			"aliases": {
+				"esde": "xbox360",
+				"libretro": "Microsoft - Xbox 360",
+				"romm": "xbox360"
+			},
+			"emulators": ["xenia-canary"],
+			"extensions": [".iso", ".xex", ".zar"],
+			"folder": {
+				"launch": "marker",
+				"markers": ["default.xex", "*/default.xex"]
+			},
+			"id": "xbox360",
+			"name": "Xbox 360"
+		},
+		{
+			"aliases": {
+				"esde": "pcengine",
+				"libretro": "NEC - PC Engine - TurboGrafx 16",
+				"romm": "tg16"
+			},
+			"also": ["turbografx16--1", "turbografx-16"],
+			"disc": true,
+			"emulators": ["retroarch", "ares"],
+			"extensions": [".pce", ".cue", ".chd", ".sgx", ".ccd", ".m3u"],
+			"id": "tg16",
+			"name": "TurboGrafx-16 / PC Engine",
+			"short_name": "PC Engine"
+		},
+		{
+			"aliases": {
+				"esde": "ngp",
+				"libretro": "SNK - Neo Geo Pocket Color",
+				"romm": "neo-geo-pocket"
+			},
+			"also": ["SNK - Neo Geo Pocket", "neo-geo-pocket-color", "ngpc"],
+			"emulators": ["retroarch", "ares"],
+			"extensions": [".ngp", ".ngc"],
+			"id": "ngp",
+			"name": "Neo Geo Pocket"
+		},
+		{
+			"aliases": {
+				"esde": "wonderswan",
+				"libretro": "Bandai - WonderSwan Color",
+				"romm": "wonderswan"
+			},
+			"also": ["Bandai - WonderSwan", "wonderswan-color"],
+			"emulators": ["retroarch", "ares"],
+			"extensions": [".ws", ".wsc"],
+			"id": "wonderswan",
+			"name": "WonderSwan"
+		},
+		{
+			"aliases": {
+				"esde": "atarilynx",
+				"libretro": "Atari - Lynx",
+				"romm": "lynx"
+			},
+			"emulators": ["retroarch"],
+			"extensions": [".lnx"],
+			"id": "lynx",
+			"name": "Atari Lynx",
+			"short_name": "Lynx"
+		},
+		{
+			"aliases": {
+				"esde": "atari2600",
+				"libretro": "Atari - 2600",
+				"romm": "atari2600"
+			},
+			"emulators": ["retroarch", "ares"],
+			"extensions": [".a26"],
+			"id": "atari2600",
+			"name": "Atari 2600"
+		},
+		{
+			"aliases": {
+				"esde": "atari7800",
+				"libretro": "Atari - 7800",
+				"romm": "atari7800"
+			},
+			"emulators": ["retroarch"],
+			"extensions": [".a78"],
+			"id": "atari7800",
+			"name": "Atari 7800"
+		},
+		{
+			"aliases": {
+				"esde": "atarijaguar",
+				"libretro": "Atari - Jaguar",
+				"romm": "jaguar"
+			},
+			"emulators": ["retroarch"],
+			"extensions": [".j64", ".jag", ".abs", ".cof", ".rom"],
+			"id": "jaguar",
+			"name": "Atari Jaguar",
+			"short_name": "Jaguar"
+		},
+		{
+			"aliases": {
+				"esde": "3do",
+				"libretro": "The 3DO Company - 3DO",
+				"romm": "3do"
+			},
+			"disc": true,
+			"emulators": ["retroarch"],
+			"extensions": [".cue", ".chd", ".iso", ".bin", ".m3u"],
+			"id": "3do",
+			"name": "3DO"
+		},
+		{
+			"aliases": {
+				"esde": "arcade",
+				"libretro": "FBNeo - Arcade Games",
+				"romm": "arcade"
+			},
+			"emulators": ["retroarch"],
+			"extensions": [".zip"],
+			"id": "arcade",
+			"name": "Arcade"
+		},
+		{
+			"aliases": {
+				"esde": "c64",
+				"libretro": "Commodore - 64",
+				"romm": "c64"
+			},
+			"emulators": ["retroarch"],
+			"extensions": [
+				".d64",
+				".t64",
+				".prg",
+				".crt",
+				".d71",
+				".d81",
+				".tap",
+				".g64"
+			],
+			"id": "c64",
+			"name": "Commodore 64",
+			"short_name": "C64"
+		},
+		{
+			"aliases": {
+				"esde": "amiga",
+				"libretro": "Commodore - Amiga",
+				"romm": "amiga"
+			},
+			"emulators": ["retroarch"],
+			"extensions": [
+				".adf",
+				".hdf",
+				".lha",
+				".adz",
+				".dms",
+				".ipf",
+				".hdz",
+				".uae"
+			],
+			"id": "amiga",
+			"name": "Amiga"
+		},
+		{
+			"aliases": {
+				"esde": "msx",
+				"libretro": "Microsoft - MSX",
+				"romm": "msx"
+			},
+			"emulators": ["retroarch", "ares"],
+			"extensions": [".rom", ".dsk", ".cas", ".mx1", ".mx2", ".ri"],
+			"id": "msx",
+			"name": "MSX"
+		},
+		{
+			"aliases": {
+				"esde": "zxspectrum",
+				"libretro": "Sinclair - ZX Spectrum",
+				"romm": "zxs"
+			},
+			"emulators": ["retroarch"],
+			"extensions": [".tzx", ".tap", ".z80", ".sna", ".szx", ".dsk"],
+			"id": "zxspectrum",
+			"name": "ZX Spectrum"
+		},
+		{
+			"aliases": {
+				"esde": "colecovision",
+				"libretro": "Coleco - ColecoVision",
+				"romm": "colecovision"
+			},
+			"emulators": ["retroarch", "ares"],
+			"extensions": [".col", ".rom"],
+			"id": "colecovision",
+			"name": "ColecoVision"
+		},
+		{
+			"aliases": {
+				"esde": "vectrex",
+				"libretro": "GCE - Vectrex",
+				"romm": "vectrex"
+			},
+			"emulators": ["retroarch"],
+			"extensions": [".vec", ".bin"],
+			"id": "vectrex",
+			"name": "Vectrex"
+		},
+		{
+			"aliases": {
+				"esde": "dos",
+				"libretro": "DOS",
+				"romm": "dos"
+			},
+			"emulators": ["dosbox-staging", "retroarch"],
+			"extensions": [],
+			"folder": {
+				"launch": "marker",
+				"markers": ["dosbox*.conf", "*.conf"],
+				"max_depth": 2,
+				"min_depth": 1
+			},
+			"id": "dos",
+			"name": "DOS"
+		},
+		{
+			"aliases": {
+				"esde": "scummvm",
+				"libretro": "ScummVM"
+			},
+			"emulators": ["scummvm", "retroarch"],
+			"extensions": [".scummvm"],
+			"folder": {
+				"launch": "folder",
+				"markers": ["*"],
+				"max_depth": 1,
+				"min_depth": 1
+			},
+			"id": "scummvm",
+			"name": "ScummVM"
+		},
+		{
+			"aliases": {
+				"esde": "model3",
+				"romm": "model3"
+			},
+			"emulators": ["supermodel"],
+			"extensions": [".zip"],
+			"id": "model3",
+			"name": "Sega Model 3",
+			"short_name": "Model 3"
+		}
+	]
+}

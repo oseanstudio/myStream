@@ -87,41 +87,29 @@ export const Platform = Schema.Struct({
 });
 export type Platform = typeof Platform.Type;
 
-/** An emulator definition: per-OS detection, launch template, archive support. */
+/**
+ * The operator's own emulator, one no catalog knows: a program and its arguments, `{rom}` the
+ * game and `{core}` a core. It launches through the plugin's `custom` template, so its program
+ * must sit in a folder the operator granted.
+ */
 export const EmulatorDef = Schema.Struct({
 	id: Schema.String,
 	name: Schema.String,
-	detect: Schema.Struct({
-		linux: Schema.Array(Schema.String),
-		windows: Schema.Array(Schema.String),
-	}),
-	coresDir: Schema.optionalKey(
-		Schema.Struct({
-			linux: Schema.Array(Schema.String),
-			windows: Schema.Array(Schema.String),
-		}),
-	),
 	template: Schema.String,
 	supportsArchives: Schema.Boolean,
-	contested: Schema.optionalKey(Schema.Boolean),
 });
 export type EmulatorDef = typeof EmulatorDef.Type;
 
-/** A detected emulator install (UI's Emulators page + launch resolution). */
+/** A copy of an emulator on this host, as the host found or installed it. */
 export const DetectedEmulator = Schema.Struct({
 	id: Schema.String,
 	name: Schema.String,
-	template: Schema.String,
-	supportsArchives: Schema.Boolean,
-	// `nullish`, not plain NullOr: these also live in cache.json, and a cache written by
-	// 0.3.1 has the keys ABSENT — requiring them would fail the whole cache decode and
-	// silently discard every art verdict on upgrade.
-	contested: nullish(Schema.Boolean),
-	exeToken: Schema.String,
-	exePath: nullish(Schema.String),
-	appId: nullish(Schema.String),
-	via: Schema.Literals(["path", "file", "flatpak"]),
-	coresDir: nullish(Schema.String),
+	/** `managed`, `flatpak`, `native` or `portable`. */
+	kind: Schema.String,
+	/** The program, or `flatpak run <app id>`. */
+	exe: Schema.String,
+	configRoot: nullish(Schema.String),
+	/** RetroArch: the cores it has. */
 	cores: nullish(Schema.Array(Schema.String)),
 });
 export type DetectedEmulator = typeof DetectedEmulator.Type;

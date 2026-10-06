@@ -9,6 +9,7 @@ import {
 	listedOnly,
 	platformOfFolder,
 } from "../src/domain/romm/library.js";
+import { registryWith } from "./registry.js";
 
 const config = resolveConfig({
 	roots: [
@@ -54,7 +55,11 @@ describe("a RomM library folder on this host", () => {
 					},
 				],
 			});
-			const roots = libraryRoots(linked, () => ["ps2"], platformOfFolder([]));
+			const roots = libraryRoots(
+				linked,
+				() => ["ps2"],
+				platformOfFolder(registryWith(), []),
+			);
 			expect(roots).toEqual([]);
 		} finally {
 			fs.rmSync(base, { recursive: true, force: true });
@@ -68,12 +73,12 @@ describe("a RomM library folder on this host", () => {
 				dir === "/mnt/games/roms"
 					? ["gc", "ps2", "wiiu", "xbox360", "model3", "screenshots"]
 					: [],
-			platformOfFolder([{ slug: "ngc", folder: "gc" }]),
+			platformOfFolder(registryWith(), [{ slug: "ngc", folder: "gc" }]),
 		);
 		expect(roots).toEqual([
-			{ dir: "/mnt/games/roms/gc", platform: "gamecube" },
-			{ dir: "/mnt/games/roms/xbox360", platform: "xbox360" },
-			{ dir: "/mnt/games/roms/model3", platform: "model3" },
+			{ dir: "/mnt/games/roms/gc", platform: "ngc", listed: true },
+			{ dir: "/mnt/games/roms/xbox360", platform: "xbox360", listed: true },
+			{ dir: "/mnt/games/roms/model3", platform: "model3", listed: true },
 		]);
 	});
 
@@ -99,9 +104,24 @@ describe("a RomM library folder on this host", () => {
 		expect(
 			listedOnly(
 				[base, update, mine],
-				[{ dir: "/mnt/games/roms/wiiu", platform: "wiiu" }],
+				[{ dir: "/mnt/games/roms/wiiu", platform: "wiiu", listed: true }],
 			),
 		).toEqual([base, mine]);
+	});
+
+	test("a folder of system folders of my own lists every game in them", () => {
+		const own = resolveConfig({ roots: [{ dir: "/srv/roms" }] });
+		const roots = libraryRoots(
+			own,
+			(dir) =>
+				dir === "/srv/roms" ? ["psx", "bios", "dreamcast", "notes"] : [],
+			platformOfFolder(registryWith(), []),
+		);
+		expect(roots).toEqual([
+			{ dir: "/srv/roms/psx", platform: "psx" },
+			{ dir: "/srv/roms/dreamcast", platform: "dc" },
+		]);
+		expect(libraryFolders(own)).toEqual(["/srv/roms"]);
 	});
 
 	test("only enabled servers name one, trimmed", () => {

@@ -1,424 +1,912 @@
-// Saves for a RomM title, kept on the server. Before a launch the server's newer copies come
-// down (a local copy is backed up first); a snapshot of the emulator's save folders is taken;
-// when the game exits, what changed goes up. Both directions run a three-way call against the
-// hash the last sync agreed on, so neither side is ever overwritten in silence: a conflict keeps
-// the local file and says so in the log.
+// A RomM title's saves, kept on its server. Before a launch the server's newer copies come down;
+// after the game exits what changed goes up. The host moves the files (hermir lists, packs and
+// restores each save unit); RomM decides which side is newer, per ROM and slot, from what each
+// device last synced; a save both sides changed waits for the person to pick one. Cards every
+// game shares go to RomM's memory-card store; states upload and only download where none is.
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { Config } from "@rom-manager/contract";
 import { Effect } from "effect";
-import type { DetectedEmulator } from "../domain/emulators.js";
-import { resolvePlatforms } from "../domain/platforms.js";
-import { effectiveLaunch } from "../domain/reconcile.js";
-import type { Rom, RommClient, RommSave } from "../domain/romm/client.js";
-import { platformIdForSlug } from "../domain/romm/platforms.js";
+import type { RommClient, RommSave } from "../domain/romm/client.js";
+import { RommError } from "../domain/romm/client.js";
 import {
 	type Anchor,
-	changedUnits,
-	contentHash,
-	decidePull,
-	decidePush,
-	homesOf,
-	realWalk,
-	relOf,
-	type SaveEnv,
-	type SaveRoot,
-	type SaveSpec,
-	type Snapshot,
-	saveSpec,
-	snapshot,
-	tarFolder,
-	untar,
-	type Walk,
-} from "../domain/romm/saves.js";
-import type { Cache } from "./cache.js";
+	decideCardPull,
+	decideCardPush,
+	guard,
+	ownSaves,
+	report,
+	stampOf,
+} from "../domain/romm/sync.js";
+import { sameSave } from "../domain/romm/tar.js";
+import { unzipFirst, zipOne } from "../domain/romm/zip.js";
+import type { Activity } from "./activity.js";
+import type { Conflict } from "./cache.js";
+import type { HostEmulators, HostUnit, SaveKind } from "./host.js";
 import type { CacheLike } from "./romm.js";
+
+/** One RomM title about to play, or just played. */
+export interface SaveSession {
+	readonly externalId: string;
+	readonly title: string;
+	readonly romId: number;
+	readonly server: string;
+	readonly emulator: string;
+	readonly platform: string;
+	/** The game's folder, for an emulator that saves beside its games. */
+	readonly game?: string;
+}
 
 export type SavesClient = Pick<
 	RommClient,
-	"saves" | "bytes" | "uploadSave" | "updateSave"
+	| "negotiate"
+	| "saveContent"
+	| "putSave"
+	| "saves"
+	| "bytes"
+	| "slotHistory"
+	| "memoryCards"
+	| "createMemoryCard"
+	| "cardVersions"
+	| "cardContent"
+	| "putCardVersion"
+	| "states"
+	| "putState"
+	| "stateContent"
+	| "played"
+	| "playing"
 >;
 
-export interface SaveSyncDeps {
-	readonly config: Effect.Effect<Config, unknown>;
-	readonly cache: CacheLike;
-	readonly detect: Effect.Effect<ReadonlyArray<DetectedEmulator>>;
-	readonly env: SaveEnv;
-	readonly walk?: Walk;
-	/**
-	 * Ask the host for write access to a save folder; true when this plugin holds it already.
-	 * Absent outside a sandbox, where every folder is the real one.
-	 */
-	readonly requestWrite?: (path: string) => Effect.Effect<boolean>;
-}
-
-/** What a launch armed: the spec and the snapshot to diff against at exit. */
-interface Armed {
-	readonly externalId: string;
-	readonly romId: number;
-	readonly emulator: string;
-	readonly spec: SaveSpec;
-	readonly before: Snapshot;
+export interface SaveDeps {
+	readonly host: HostEmulators;
 	readonly client: SavesClient;
+	readonly deviceId: string;
+	readonly cache: CacheLike;
+	/** This plugin's state folder, as the plugin sees it. */
+	readonly stateDir: string;
+	readonly activity: Activity;
 }
 
-const armed = new Map<string, Armed>();
+const OUT = "saves/out";
+const IN = "saves/in";
 
-/** The emulator a title launches with, as the reconcile decides it. */
-export const emulatorFor = (
-	config: Config,
-	rom: Rom,
-	externalId: string,
-): string | undefined => {
-	const platformId = platformIdForSlug(rom.platform_slug, rom.platform_fs_slug);
-	const platform = platformId
-		? resolvePlatforms(config.platforms).get(platformId)
-		: undefined;
-	if (!platform) return undefined;
-	return effectiveLaunch(platform, config, config.gameOverrides[externalId])
-		.emulator;
-};
+/** A file name a server gave that is safe to write in our own folder. */
+const plain = (name: string) =>
+	name !== "" &&
+	!name.includes("/") &&
+	!name.includes("\\") &&
+	name !== "." &&
+	name !== ".." &&
+	!name.startsWith(".");
 
-const anchorsOf = (
-	cache: Cache,
-	externalId: string,
-): Record<string, Anchor & { at: string }> =>
-	cache.saveSync?.[externalId] ?? {};
+const keyOf = (u: { kind: string; name: string }) => `${u.kind}/${u.name}`;
+const md5Key = (emulator: string, u: HostUnit) =>
+	`${emulator}/${u.kind}/${u.name}@${stampOf(u)}`;
+const cardKey = (s: SaveSession, name: string) =>
+	`${s.server}/${s.emulator}/${name}`;
 
-const setAnchor = (
-	cacheStore: CacheLike,
-	externalId: string,
-	fileName: string,
-	anchor: Anchor | undefined,
+const armed = new Map<
+	string,
+	{ session: SaveSession; before: Map<string, string>; startedAt: Date }
+>();
+
+const status = (e: unknown) => (e instanceof RommError ? e.status : undefined);
+
+/** The units now, or none when the host has no copy to read. */
+const unitsOf = (s: SaveSession, deps: SaveDeps) =>
+	deps.host
+		.units(s.emulator, s.platform, s.game)
+		.pipe(Effect.orElseSucceed((): HostUnit[] => []));
+
+/**
+ * MD5 for each unit that needs one: from the cache for a stamp seen before, else packed by the
+ * host now. The packed files stay in `saves/out` for an upload that follows.
+ */
+const hashes = (
+	s: SaveSession,
+	units: ReadonlyArray<HostUnit>,
+	deps: SaveDeps,
 ) =>
-	cacheStore
+	Effect.gen(function* () {
+		const known = (yield* deps.cache.get).md5s ?? {};
+		const out = new Map<string, string>();
+		const todo = units.filter((u) => {
+			const hit = known[md5Key(s.emulator, u)];
+			if (hit) out.set(keyOf(u), hit);
+			return !hit;
+		});
+		if (todo.length > 0) {
+			const done = yield* deps.host
+				.exportUnits(s.emulator, {
+					platform: s.platform,
+					...(s.game ? { game: s.game } : {}),
+					units: todo.map((u) => ({ kind: u.kind, name: u.name })),
+					dir: OUT,
+				})
+				.pipe(Effect.orElseSucceed(() => []));
+			for (const e of done) out.set(keyOf(e), e.md5);
+			yield* deps.cache
+				.update((c) => {
+					const md5s = { ...c.md5s };
+					for (const u of todo) {
+						const h = out.get(keyOf(u));
+						if (h) md5s[md5Key(s.emulator, u)] = h;
+					}
+					return { ...c, md5s };
+				})
+				.pipe(Effect.ignore);
+		}
+		return out;
+	});
+
+/** The bytes of a unit packed into `saves/out`, packing it first when it isn't there. */
+const packed = (s: SaveSession, u: HostUnit, deps: SaveDeps) =>
+	Effect.gen(function* () {
+		const file = path.join(deps.stateDir, OUT, u.name);
+		if (!fs.existsSync(file)) {
+			yield* deps.host.exportUnits(s.emulator, {
+				platform: s.platform,
+				...(s.game ? { game: s.game } : {}),
+				units: [{ kind: u.kind, name: u.name }],
+				dir: OUT,
+			});
+		}
+		return new Uint8Array(fs.readFileSync(file));
+	});
+
+/** Puts `bytes` where the emulator keeps the unit; the unit's new stamp, or why not. */
+const restore = (
+	s: SaveSession,
+	deps: SaveDeps,
+	kinds: ReadonlyArray<SaveKind>,
+	name: string,
+	bytes: Uint8Array,
+	others: ReadonlyArray<string>,
+) =>
+	Effect.gen(function* () {
+		if (!plain(name))
+			return { ok: false as const, note: "its name isn't a plain file name" };
+		const dir = path.join(deps.stateDir, IN);
+		fs.mkdirSync(dir, { recursive: true });
+		fs.writeFileSync(path.join(dir, name), bytes);
+		const steps = yield* deps.host.importUnits(s.emulator, {
+			platform: s.platform,
+			...(s.game ? { game: s.game } : {}),
+			units: kinds.map((kind) => ({ kind, name, file: `${IN}/${name}` })),
+			others,
+		});
+		fs.rmSync(path.join(dir, name), { force: true });
+		const step = steps[0];
+		if (step?.outcome !== "applied") {
+			return {
+				ok: false as const,
+				note: step?.note ?? "the host didn't place it",
+			};
+		}
+		const now = (yield* unitsOf(s, deps)).find((u) => u.name === name);
+		return { ok: true as const, stamp: now ? stampOf(now) : "" };
+	});
+
+const setAnchor = (deps: SaveDeps, s: SaveSession, slot: string, a: Anchor) =>
+	deps.cache
+		.update((c) => ({
+			...c,
+			saveAnchors: {
+				...c.saveAnchors,
+				[s.externalId]: { ...c.saveAnchors?.[s.externalId], [slot]: a },
+			},
+		}))
+		.pipe(Effect.ignore);
+
+const addConflict = (
+	deps: SaveDeps,
+	s: SaveSession,
+	slot: string,
+	kind: Conflict["kind"],
+	serverAt?: string,
+	localAt?: string,
+) =>
+	deps.cache
 		.update((c) => {
-			const forTitle = { ...(c.saveSync?.[externalId] ?? {}) };
-			if (anchor) {
-				forTitle[fileName] = { ...anchor, at: new Date().toISOString() };
-			} else {
-				delete forTitle[fileName];
-			}
-			return { ...c, saveSync: { ...c.saveSync, [externalId]: forTitle } };
+			const id = `${s.externalId}|${slot}`;
+			return {
+				...c,
+				conflicts: {
+					...c.conflicts,
+					[id]: {
+						id,
+						externalId: s.externalId,
+						title: s.title,
+						slot,
+						emulator: s.emulator,
+						platform: s.platform,
+						romId: s.romId,
+						server: s.server,
+						...(s.game ? { game: s.game } : {}),
+						kind,
+						...(serverAt ? { serverAt } : {}),
+						...(localAt ? { localAt } : {}),
+						at: Date.now(),
+					},
+				},
+			};
+		})
+		.pipe(
+			Effect.andThen(
+				Effect.sync(() =>
+					deps.activity.add({
+						level: "warn",
+						game: s.externalId,
+						text: `${s.title} — its save changed here and on the server; pick one under Home`,
+					}),
+				),
+			),
+			Effect.ignore,
+		);
+
+const clearConflict = (deps: SaveDeps, id: string) =>
+	deps.cache
+		.update((c) => {
+			const { [id]: _gone, ...rest } = c.conflicts ?? {};
+			return { ...c, conflicts: rest };
 		})
 		.pipe(Effect.ignore);
 
-/** The unit's bytes and hash as they are on disk now, or `undefined` when absent. */
-const readUnit = (
-	spec: SaveSpec,
-	fileName: string,
-	walk: Walk,
-	all: ReadonlyArray<string>,
-):
-	| {
-			bytes: Uint8Array;
-			hash: string;
-			dest: string;
-			kind: "file" | "folder";
-			keep?: RegExp;
-			mirror?: string;
-	  }
-	| undefined => {
-	for (const { root, rel, kind } of homesOf(spec, fileName, all)) {
-		const dest = path.join(root.dir, ...rel.split("/"));
-		if (!fs.existsSync(dest)) continue;
-		const bytes =
-			kind === "folder"
-				? tarFolder(dest, walk, root.keep)
-				: new Uint8Array(fs.readFileSync(dest));
-		const copy = root.mirror?.(rel);
-		return {
-			bytes,
-			hash: contentHash(bytes),
-			dest,
-			kind,
-			keep: root.keep,
-			...(copy ? { mirror: path.join(root.dir, ...copy.split("/")) } : {}),
-		};
-	}
-	return undefined;
-};
-
-/** Where a unit the server holds and we have never seen would go. */
-const placeFor = (
-	spec: SaveSpec,
-	fileName: string,
-	all: ReadonlyArray<string>,
-): { dest: string; keep?: RegExp; mirror?: string } | undefined => {
-	const homes = homesOf(spec, fileName, all);
-	// A root that exists is the emulator's real one; otherwise its default per-user place.
-	const home = homes.find((h) => fs.existsSync(h.root.dir)) ?? homes.at(-1);
-	const copy = home?.root.mirror?.(home.rel);
-	return home
-		? {
-				dest: path.join(home.root.dir, ...home.rel.split("/")),
-				keep: home.root.keep,
-				...(copy
-					? { mirror: path.join(home.root.dir, ...copy.split("/")) }
-					: {}),
-			}
-		: undefined;
-};
-
-/** The files of a save folder that are the save: all of them, or the `keep` paths. */
-const savedFiles = (dir: string, keep?: RegExp): string[] =>
-	realWalk
-		.list(dir)
-		.map((f) => f.rel)
-		.filter((rel) => !keep || keep.test(rel));
-
-const backup = (dest: string, keep?: RegExp): void => {
-	if (!fs.existsSync(dest)) return;
-	const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-	const to = `${dest}.${stamp}.bak`;
-	if (fs.statSync(dest).isDirectory()) {
-		for (const rel of savedFiles(dest, keep)) {
-			const copy = path.join(to, ...rel.split("/"));
-			fs.mkdirSync(path.dirname(copy), { recursive: true });
-			fs.copyFileSync(path.join(dest, ...rel.split("/")), copy);
-		}
-	} else fs.copyFileSync(dest, to);
-};
-
-const writeUnit = (
-	dest: string,
-	kind: "file" | "folder",
-	bytes: Uint8Array,
-	keep?: RegExp,
-	mirror?: string,
-): void => {
-	backup(dest, keep);
-	if (kind === "folder") {
-		// With `keep`, what sits beside the save (a title's DLC) stays.
-		if (keep) {
-			for (const rel of savedFiles(dest, keep)) {
-				fs.rmSync(path.join(dest, ...rel.split("/")));
-			}
-		} else fs.rmSync(dest, { recursive: true, force: true });
-		fs.mkdirSync(dest, { recursive: true });
-		untar(bytes, dest);
-		// A copy that was already there is rewritten to match, as a commit would leave it.
-		if (mirror && fs.existsSync(mirror)) {
-			fs.rmSync(mirror, { recursive: true, force: true });
-			fs.mkdirSync(mirror, { recursive: true });
-			untar(bytes, mirror);
-		}
-	} else {
-		fs.mkdirSync(path.dirname(dest), { recursive: true });
-		fs.writeFileSync(dest, bytes);
-	}
-};
-
-/** Only rows this plugin, or nobody in particular, wrote; another emulator's saves stay theirs. */
-const ours = (rows: RommSave[], emulator: string): RommSave[] =>
-	rows.filter((r) => !r.emulator || r.emulator === emulator);
-
 /**
- * Before a launch. Pulls what the server has newer, then arms the session. Never fails the
- * launch: a server that is away means playing with the local saves.
+ * Saves this plugin uploaded before slots existed sit on the server without one, which RomM never
+ * pairs. Each is copied into the slot of its name once, as a copy no device synced, so every host
+ * is offered it. A host that holds the same save already (compared file by file: the old plugin
+ * wrote times into its tars) sends its own copy instead and counts as synced.
  */
-export const pullAndArm = (
-	p: {
-		externalId: string;
-		rom: Rom;
-		layoutDir: string;
-		client: SavesClient;
-	},
-	deps: SaveSyncDeps,
+const adoptLegacy = (
+	s: SaveSession,
+	deps: SaveDeps,
+	units: ReadonlyArray<HostUnit>,
+	md5: ReadonlyMap<string, string>,
+) =>
+	Effect.gen(function* () {
+		if ((yield* deps.cache.get).adopted?.[s.externalId]) return;
+		const rows = yield* Effect.tryPromise(() => deps.client.saves(s.romId));
+		const slotted = new Set(rows.flatMap((r) => (r.slot ? [r.slot] : [])));
+		const legacy = rows.filter(
+			(r: RommSave) =>
+				!r.slot &&
+				(!r.emulator || r.emulator === s.emulator) &&
+				r.download_path &&
+				!slotted.has(r.file_name),
+		);
+		for (const r of legacy) {
+			const theirs = yield* Effect.tryPromise(() =>
+				deps.client.bytes(r.download_path ?? ""),
+			);
+			const unit = units.find(
+				(u) => u.name === r.file_name && u.kind !== "state",
+			);
+			const mine = unit ? yield* packed(s, unit, deps) : undefined;
+			if (unit && mine && sameSave(mine, theirs)) {
+				const row = yield* Effect.tryPromise(() =>
+					deps.client.putSave({
+						romId: s.romId,
+						emulator: s.emulator,
+						slot: r.file_name,
+						deviceId: deps.deviceId,
+						bytes: mine,
+					}),
+				);
+				yield* setAnchor(deps, s, r.file_name, {
+					stamp: stampOf(unit),
+					at: row.updated_at ?? new Date().toISOString(),
+					md5: row.content_hash ?? md5.get(keyOf(unit)) ?? "",
+				});
+			} else {
+				yield* Effect.tryPromise(() =>
+					deps.client.putSave({
+						romId: s.romId,
+						emulator: s.emulator,
+						slot: r.file_name,
+						bytes: theirs,
+					}),
+				);
+			}
+		}
+		yield* deps.cache
+			.update((c) => ({
+				...c,
+				adopted: { ...c.adopted, [s.externalId]: true },
+			}))
+			.pipe(Effect.ignore);
+	}).pipe(
+		Effect.catch((e) =>
+			Effect.logWarning(
+				`saves: older saves of ${s.title} stay as they are — ${String(e)}`,
+			),
+		),
+	);
+
+/** Before a launch: the server's newer saves come down, then the session is armed. */
+export const pullSaves = (
+	s: SaveSession,
+	deps: SaveDeps,
 ): Effect.Effect<void> =>
 	Effect.gen(function* () {
-		const config = yield* deps.config.pipe(
-			Effect.orElseSucceed(() => undefined),
+		let units = yield* unitsOf(s, deps);
+		let own = ownSaves(units);
+		let anchors = (yield* deps.cache.get).saveAnchors?.[s.externalId] ?? {};
+		let md5 = yield* hashes(
+			s,
+			own.filter((u) => anchors[u.name]?.stamp !== stampOf(u)),
+			deps,
 		);
-		if (!config) return;
-		const emulator = emulatorFor(config, p.rom, p.externalId);
-		if (!emulator) return;
-		const det = (yield* deps.detect).find((d) => d.id === emulator);
-		const spec = saveSpec(emulator, det, deps.env, p.layoutDir);
-		if (!spec) {
-			yield* Effect.logInfo(`saves: not synced for ${emulator} yet`);
-			return;
+		if (!(yield* deps.cache.get).adopted?.[s.externalId]) {
+			yield* adoptLegacy(s, deps, own, md5);
+			anchors = (yield* deps.cache.get).saveAnchors?.[s.externalId] ?? {};
 		}
-		const walk = deps.walk ?? realWalk;
-		const rows = yield* Effect.tryPromise(() => p.client.saves(p.rom.id)).pipe(
-			Effect.orElseSucceed((): RommSave[] => []),
+		const client = own.flatMap((u) => {
+			const r = report(
+				u,
+				s.romId,
+				s.emulator,
+				anchors[u.name],
+				md5.get(keyOf(u)),
+			);
+			return r ? [r] : [];
+		});
+		const plan = yield* Effect.tryPromise(() =>
+			deps.client.negotiate(deps.deviceId, client, [s.romId]),
 		);
-		const anchors = anchorsOf(yield* deps.cache.get, p.externalId);
-		const writable = new Set<string>();
-		const mine = ours(rows, emulator);
-		const names = mine.map((r) => r.file_name);
-		for (const row of mine) {
-			const local = readUnit(spec, row.file_name, walk, names);
-			const call = decidePull({
-				local: local?.hash,
-				remote: { hash: row.content_hash ?? undefined, id: row.id },
-				anchor: anchors[row.file_name],
-				adopt: spec.adopt,
+		const slots = plan.operations.map((o) => o.slot ?? o.file_name);
+		for (const op of plan.operations) {
+			const slot = op.slot ?? op.file_name;
+			const unit = own.find((u) => u.name === slot);
+			const action = guard(op.action, {
+				...(unit ? { unit } : {}),
+				...(anchors[slot] ? { anchor: anchors[slot] } : {}),
+				...(unit && md5.get(keyOf(unit)) ? { md5: md5.get(keyOf(unit)) } : {}),
+				serverHash: op.server_content_hash ?? null,
+				serverExists: op.save_id != null,
 			});
-			if (call === "conflict") {
-				yield* Effect.logWarning(
-					`saves: ${row.file_name} changed here and on the server since the last sync — keeping the local one; the server's copy is untouched`,
+			if (action === "conflict") {
+				yield* addConflict(
+					deps,
+					s,
+					slot,
+					"save",
+					op.server_updated_at ?? undefined,
+					unit ? new Date(unit.modified).toISOString() : undefined,
 				);
 				continue;
 			}
-			if (call === "nothing") {
-				if (
-					local &&
-					row.content_hash === local.hash &&
-					!anchors[row.file_name]
-				) {
-					yield* setAnchor(deps.cache, p.externalId, row.file_name, {
-						hash: local.hash,
-						remoteId: row.id,
+			if (action === "download" && op.save_id != null) {
+				const bytes = yield* Effect.tryPromise(() =>
+					deps.client.saveContent(op.save_id ?? 0, deps.deviceId),
+				);
+				const done = yield* restore(
+					s,
+					deps,
+					["save", "memcard"],
+					slot,
+					bytes,
+					slots,
+				);
+				if (done.ok) {
+					yield* setAnchor(deps, s, slot, {
+						stamp: done.stamp,
+						at: op.server_updated_at ?? new Date().toISOString(),
+						md5: op.server_content_hash ?? "",
+					});
+					deps.activity.add({
+						level: "info",
+						game: s.externalId,
+						text: `${s.title} — save restored from RomM`,
+					});
+				} else {
+					deps.activity.add({
+						level: "info",
+						game: s.externalId,
+						text: `${s.title} — RomM's save waits: ${done.note}`,
 					});
 				}
 				continue;
 			}
-			const place = local ?? placeFor(spec, row.file_name, names);
-			const dest = place?.dest;
-			if (!dest) {
-				if (spec.adopt) {
-					yield* Effect.logInfo(
-						`saves: ${row.file_name} has no place on this host yet — start the game once, and it is restored at the next launch`,
-					);
-				}
+			if (action === "upload" && unit) {
+				yield* upload(s, deps, unit, md5.get(keyOf(unit)) ?? "");
 				continue;
 			}
-			if (!row.download_path) continue;
-			// A folder the host has not shared is not the real one in here: a write would land in
-			// the sandbox and be gone with it. Only a granted folder takes a save.
-			const root =
-				spec.roots.find((r) => dest.startsWith(`${r.dir}/`))?.dir ??
-				dest.replace(/[\\/][^\\/]*$/, "");
-			if (deps.requestWrite && !writable.has(root)) {
-				if (yield* deps.requestWrite(root)) {
-					writable.add(root);
-				} else {
-					yield* Effect.logWarning(
-						`saves: ${row.file_name} waits on the server — asked the host for ${root}; allow it under Library → Sources and it is restored at the next launch`,
-					);
-					continue;
+			if (
+				action === "no_op" &&
+				unit &&
+				!anchors[slot] &&
+				op.server_updated_at
+			) {
+				const hash = md5.get(keyOf(unit));
+				if (hash && hash === op.server_content_hash) {
+					yield* setAnchor(deps, s, slot, {
+						stamp: stampOf(unit),
+						at: op.server_updated_at,
+						md5: hash,
+					});
 				}
 			}
-			const bytes = yield* Effect.tryPromise(() =>
-				p.client.bytes(row.download_path ?? ""),
-			).pipe(Effect.orElseSucceed(() => undefined));
-			if (!bytes) continue;
-			const hash = contentHash(bytes);
-			try {
-				writeUnit(
-					dest,
-					relOf(row.file_name).kind,
-					bytes,
-					place?.keep,
-					place?.mirror,
-				);
-			} catch (e) {
-				yield* Effect.logWarning(
-					`saves: couldn't place ${row.file_name} in ${root} — ${String(e)}`,
-				);
-				continue;
-			}
-			yield* setAnchor(deps.cache, p.externalId, row.file_name, {
-				hash,
-				remoteId: row.id,
-			});
-			yield* Effect.logInfo(`saves: restored ${row.file_name} from RomM`);
 		}
-		armed.set(p.externalId, {
-			externalId: p.externalId,
-			romId: p.rom.id,
-			emulator,
-			spec,
-			before: snapshot(spec, walk),
-			client: p.client,
+		yield* pullCards(s, deps, units);
+		yield* pullStates(s, deps, units);
+		units = yield* unitsOf(s, deps);
+		own = ownSaves(units);
+		md5 = new Map();
+		armed.set(s.externalId, {
+			session: s,
+			before: new Map(units.map((u) => [keyOf(u), stampOf(u)])),
+			startedAt: new Date(),
+		});
+		yield* Effect.tryPromise(() =>
+			deps.client.playing(deps.deviceId, s.romId, true),
+		).pipe(Effect.ignore);
+	}).pipe(
+		Effect.catch((e) =>
+			Effect.sync(() =>
+				deps.activity.add({
+					level: "warn",
+					game: s.externalId,
+					text: `${s.title} — saves didn't sync before the game: ${String(e)}`,
+				}),
+			),
+		),
+	);
+
+const upload = (
+	s: SaveSession,
+	deps: SaveDeps,
+	unit: HostUnit,
+	md5: string,
+	overwrite = false,
+) =>
+	Effect.gen(function* () {
+		const bytes = yield* packed(s, unit, deps);
+		const row = yield* Effect.tryPromise(() =>
+			deps.client.putSave({
+				romId: s.romId,
+				emulator: s.emulator,
+				slot: unit.name,
+				deviceId: deps.deviceId,
+				bytes,
+				overwrite,
+			}),
+		).pipe(Effect.result);
+		if (row._tag === "Failure") {
+			if (
+				status(row.failure.cause ?? row.failure) === 409 ||
+				status(row.failure) === 409
+			) {
+				yield* addConflict(
+					deps,
+					s,
+					unit.name,
+					"save",
+					undefined,
+					new Date(unit.modified).toISOString(),
+				);
+				return;
+			}
+			deps.activity.add({
+				level: "warn",
+				game: s.externalId,
+				text: `${s.title} — save didn't upload, it stays here: ${String(row.failure)}`,
+			});
+			return;
+		}
+		yield* setAnchor(deps, s, unit.name, {
+			stamp: stampOf(unit),
+			at: row.success.updated_at ?? new Date().toISOString(),
+			md5: row.success.content_hash ?? md5,
+		});
+		deps.activity.add({
+			level: "info",
+			game: s.externalId,
+			text: `${s.title} — save sent to RomM`,
 		});
 	});
 
-/** After `game.exited`: what the session changed goes to the server, unless the server moved. */
-export const pushAfterExit = (
+/** Shared memory cards: the server's newer version comes down when this host's is unchanged. */
+const pullCards = (
+	s: SaveSession,
+	deps: SaveDeps,
+	units: ReadonlyArray<HostUnit>,
+) =>
+	Effect.gen(function* () {
+		const shared = units.filter((u) => u.shared);
+		const cards = yield* Effect.tryPromise(() =>
+			deps.client.memoryCards(s.emulator),
+		);
+		const anchors = (yield* deps.cache.get).cardAnchors ?? {};
+		const names = new Set([
+			...shared.map((u) => u.name),
+			...cards.map((c) => c.name),
+		]);
+		for (const name of names) {
+			const card = cards.find((c) => c.name === name);
+			if (!card) continue;
+			const latest = (yield* Effect.tryPromise(() =>
+				deps.client.cardVersions(card.id),
+			))[0];
+			const local = shared.find((u) => u.name === name);
+			const key = cardKey(s, name);
+			const call = decideCardPull({
+				...(local ? { local: stampOf(local) } : {}),
+				...(latest ? { server: latest.id } : {}),
+				...(anchors[key] ? { anchor: anchors[key] } : {}),
+			});
+			if (call === "conflict") {
+				yield* addConflict(
+					deps,
+					s,
+					name,
+					"card",
+					latest?.created_at ?? undefined,
+				);
+				continue;
+			}
+			if (call !== "pull" || !latest) continue;
+			const zip = yield* Effect.tryPromise(() =>
+				deps.client.cardContent(card.id),
+			);
+			const inner = unzipFirst(zip);
+			if (!inner) continue;
+			const done = yield* restore(
+				s,
+				deps,
+				["memcard", "save"],
+				name,
+				inner.data,
+				[],
+			);
+			if (!done.ok) continue;
+			yield* deps.cache
+				.update((c) => ({
+					...c,
+					cardAnchors: {
+						...c.cardAnchors,
+						[key]: { version: latest.id, stamp: done.stamp },
+					},
+				}))
+				.pipe(Effect.ignore);
+			deps.activity.add({
+				level: "info",
+				game: s.externalId,
+				text: `${s.title} — memory card ${name} restored from RomM`,
+			});
+		}
+	}).pipe(
+		Effect.catch((e) =>
+			Effect.logWarning(`saves: memory cards didn't sync — ${String(e)}`),
+		),
+	);
+
+/** States: a server's state comes down only where this host has none of that name. */
+const pullStates = (
+	s: SaveSession,
+	deps: SaveDeps,
+	units: ReadonlyArray<HostUnit>,
+) =>
+	Effect.gen(function* () {
+		const here = new Set(
+			units.filter((u) => u.kind === "state").map((u) => u.name),
+		);
+		const rows = yield* Effect.tryPromise(() => deps.client.states(s.romId));
+		for (const r of rows) {
+			if (here.has(r.file_name) || (r.emulator && r.emulator !== s.emulator))
+				continue;
+			const bytes = yield* Effect.tryPromise(() =>
+				deps.client.stateContent(r.id),
+			);
+			yield* restore(s, deps, ["state"], r.file_name, bytes, []);
+		}
+	}).pipe(
+		Effect.catch((e) =>
+			Effect.logWarning(`saves: states didn't sync — ${String(e)}`),
+		),
+	);
+
+/** After `game.exited`: what the session changed goes up, and the play time is reported. */
+export const pushSaves = (
 	externalId: string,
-	deps: Pick<SaveSyncDeps, "cache" | "walk">,
+	deps: SaveDeps,
 ): Effect.Effect<void> =>
 	Effect.gen(function* () {
 		const a = armed.get(externalId);
 		if (!a) return;
 		armed.delete(externalId);
-		const walk = deps.walk ?? realWalk;
-		const { units, sharedTouched } = changedUnits(
-			a.spec,
-			a.before,
-			snapshot(a.spec, walk),
+		const s = a.session;
+		yield* Effect.tryPromise(() =>
+			deps.client.played({
+				deviceId: deps.deviceId,
+				romId: s.romId,
+				start: a.startedAt,
+				end: new Date(),
+			}),
+		).pipe(Effect.ignore);
+		yield* Effect.tryPromise(() =>
+			deps.client.playing(deps.deviceId, s.romId, false),
+		).pipe(Effect.ignore);
+		const units = yield* unitsOf(s, deps);
+		const changed = units.filter((u) => a.before.get(keyOf(u)) !== stampOf(u));
+		if (changed.length === 0) return;
+		const own = ownSaves(units);
+		const ownChanged = ownSaves(changed);
+		const anchors = (yield* deps.cache.get).saveAnchors?.[s.externalId] ?? {};
+		const md5 = yield* hashes(
+			s,
+			own.filter((u) => anchors[u.name]?.stamp !== stampOf(u)),
+			deps,
 		);
-		if (sharedTouched.length > 0) {
-			yield* Effect.logInfo(
-				`saves: ${sharedTouched.join(", ")} holds every game's data and stays on this host`,
-			);
-		}
-		if (units.length === 0) return;
-		const rows = yield* Effect.tryPromise(() => a.client.saves(a.romId)).pipe(
-			Effect.orElseSucceed((): RommSave[] | undefined => undefined),
-		);
-		if (!rows) {
-			yield* Effect.logWarning(
-				"saves: RomM didn't answer; this session's saves stay here until the next one",
-			);
-			return;
-		}
-		const anchors = anchorsOf(yield* deps.cache.get, externalId);
-		const mine = ours(rows, a.emulator);
-		const names = mine.map((r) => r.file_name);
-		const destOf = (root: SaveRoot, rel: string) =>
-			path.join(root.dir, ...rel.split("/"));
-		for (const unit of units) {
-			// The server row this folder is: its own name, or the row it took over.
-			const here = destOf(unit.root, unit.rel);
-			const name = names.includes(unit.fileName)
-				? unit.fileName
-				: (names.find((n) =>
-						homesOf(a.spec, n, names).some(
-							(h) => destOf(h.root, h.rel) === here,
-						),
-					) ?? unit.fileName);
-			const local = readUnit(a.spec, name, walk, names);
-			if (!local) continue;
-			const row = mine.find((r) => r.file_name === name);
-			const call = decidePush({
-				local: local.hash,
-				remote: row
-					? { hash: row.content_hash ?? undefined, id: row.id }
-					: undefined,
-				anchor: anchors[name],
+		if (ownChanged.length > 0) {
+			const client = own.flatMap((u) => {
+				// A save written at the game's first start that this host never synced is reported
+				// once it changed in a session: that is progress now.
+				const r = report(
+					{
+						...u,
+						written_at_start: ownChanged.includes(u)
+							? false
+							: u.written_at_start,
+					},
+					s.romId,
+					s.emulator,
+					anchors[u.name],
+					md5.get(keyOf(u)),
+				);
+				return r ? [r] : [];
 			});
-			if (call === "nothing") continue;
-			if (call === "conflict") {
-				yield* Effect.logWarning(
-					`saves: ${name} also changed on the server since the last sync — kept here, not uploaded`,
+			const plan = yield* Effect.tryPromise(() =>
+				deps.client.negotiate(deps.deviceId, client, [s.romId]),
+			);
+			for (const op of plan.operations) {
+				const slot = op.slot ?? op.file_name;
+				const unit = ownChanged.find((u) => u.name === slot);
+				if (!unit) continue;
+				const action = guard(op.action, {
+					unit,
+					...(anchors[slot] ? { anchor: anchors[slot] } : {}),
+					serverHash: op.server_content_hash ?? null,
+					serverExists: op.save_id != null,
+				});
+				if (action === "upload") {
+					yield* upload(s, deps, unit, md5.get(keyOf(unit)) ?? "");
+				} else if (action === "conflict" || action === "download") {
+					yield* addConflict(
+						deps,
+						s,
+						slot,
+						"save",
+						op.server_updated_at ?? undefined,
+						new Date(unit.modified).toISOString(),
+					);
+				}
+			}
+		}
+		yield* pushCards(
+			s,
+			deps,
+			changed.filter((u) => u.shared),
+		);
+		yield* pushStates(
+			s,
+			deps,
+			changed.filter((u) => u.kind === "state"),
+		);
+	}).pipe(
+		Effect.catch((e) =>
+			Effect.sync(() =>
+				deps.activity.add({
+					level: "warn",
+					game: externalId,
+					text: `saves didn't sync after the game; they stay here until the next one: ${String(e)}`,
+				}),
+			),
+		),
+	);
+
+const pushCards = (
+	s: SaveSession,
+	deps: SaveDeps,
+	changed: ReadonlyArray<HostUnit>,
+) =>
+	Effect.gen(function* () {
+		if (changed.length === 0) return;
+		const cards = yield* Effect.tryPromise(() =>
+			deps.client.memoryCards(s.emulator),
+		);
+		for (const unit of changed) {
+			const key = cardKey(s, unit.name);
+			const anchor = (yield* deps.cache.get).cardAnchors?.[key];
+			const card =
+				cards.find((c) => c.name === unit.name) ??
+				(yield* Effect.tryPromise(() =>
+					deps.client.createMemoryCard(s.emulator, unit.name),
+				));
+			const latest = (yield* Effect.tryPromise(() =>
+				deps.client.cardVersions(card.id),
+			))[0];
+			if (
+				decideCardPush({
+					...(latest ? { server: latest.id } : {}),
+					...(anchor ? { anchor } : {}),
+				}) === "conflict"
+			) {
+				yield* addConflict(
+					deps,
+					s,
+					unit.name,
+					"card",
+					latest?.created_at ?? undefined,
 				);
 				continue;
 			}
-			const saved = yield* Effect.tryPromise(() =>
-				row
-					? a.client.updateSave(row.id, name, local.bytes, local.hash)
-					: a.client.uploadSave(
-							a.romId,
-							a.emulator,
-							name,
-							local.bytes,
-							local.hash,
-						),
-			).pipe(Effect.orElseSucceed(() => undefined));
-			if (!saved) {
-				yield* Effect.logWarning(`saves: ${name} didn't upload; it stays here`);
-				continue;
-			}
-			yield* setAnchor(deps.cache, externalId, name, {
-				hash: local.hash,
-				remoteId: saved.id,
-			});
-			yield* Effect.logInfo(`saves: ${name} sent to RomM`);
+			yield* pushCard(s, deps, unit, card.id);
 		}
+	}).pipe(
+		Effect.catch((e) =>
+			Effect.logWarning(`saves: memory cards didn't upload — ${String(e)}`),
+		),
+	);
+
+const pushCard = (
+	s: SaveSession,
+	deps: SaveDeps,
+	unit: HostUnit,
+	cardId: number,
+) =>
+	Effect.gen(function* () {
+		const bytes = yield* packed(s, unit, deps);
+		const v = yield* Effect.tryPromise(() =>
+			deps.client.putCardVersion(cardId, zipOne(unit.name, bytes), unit.name),
+		);
+		yield* deps.cache
+			.update((c) => ({
+				...c,
+				cardAnchors: {
+					...c.cardAnchors,
+					[cardKey(s, unit.name)]: { version: v.id, stamp: stampOf(unit) },
+				},
+			}))
+			.pipe(Effect.ignore);
+		deps.activity.add({
+			level: "info",
+			game: s.externalId,
+			text: `${s.title} — memory card ${unit.name} sent to RomM`,
+		});
 	});
+
+const pushStates = (
+	s: SaveSession,
+	deps: SaveDeps,
+	changed: ReadonlyArray<HostUnit>,
+) =>
+	Effect.gen(function* () {
+		if (changed.length === 0) return;
+		const rows = yield* Effect.tryPromise(() => deps.client.states(s.romId));
+		for (const unit of changed) {
+			const bytes = yield* packed(s, unit, deps);
+			const row = rows.find((r) => r.file_name === unit.name);
+			yield* Effect.tryPromise(() =>
+				deps.client.putState(
+					{ romId: s.romId, emulator: s.emulator, name: unit.name, bytes },
+					row?.id,
+				),
+			);
+		}
+	}).pipe(
+		Effect.catch((e) =>
+			Effect.logWarning(`saves: states didn't upload — ${String(e)}`),
+		),
+	);
+
+/**
+ * The person's pick for a save both sides changed: `server` restores the server's newest copy
+ * (this host's is kept in the host's backups); `host` sends this host's as the newest version
+ * (the server's stays in its history).
+ */
+export const resolveConflict = (
+	c: Conflict,
+	keep: "server" | "host",
+	deps: SaveDeps,
+): Effect.Effect<void, Error> =>
+	Effect.gen(function* () {
+		const s: SaveSession = {
+			externalId: c.externalId,
+			title: c.title,
+			romId: c.romId,
+			server: c.server,
+			emulator: c.emulator,
+			platform: c.platform,
+			...(c.game ? { game: c.game } : {}),
+		};
+		const units = yield* unitsOf(s, deps);
+		const unit = units.find((u) => u.name === c.slot);
+		if (c.kind === "card") {
+			const card = (yield* Effect.tryPromise(() =>
+				deps.client.memoryCards(s.emulator),
+			)).find((x) => x.name === c.slot);
+			if (!card)
+				return yield* Effect.fail(
+					new Error("The card is no longer on the server."),
+				);
+			if (keep === "host") {
+				if (!unit)
+					return yield* Effect.fail(
+						new Error("The card is no longer on this host."),
+					);
+				yield* pushCard(s, deps, unit, card.id);
+			} else {
+				const latest = (yield* Effect.tryPromise(() =>
+					deps.client.cardVersions(card.id),
+				))[0];
+				const inner = unzipFirst(
+					yield* Effect.tryPromise(() => deps.client.cardContent(card.id)),
+				);
+				if (!latest || !inner)
+					return yield* Effect.fail(
+						new Error("The server's card didn't download."),
+					);
+				const done = yield* restore(
+					s,
+					deps,
+					["memcard", "save"],
+					c.slot,
+					inner.data,
+					[],
+				);
+				if (!done.ok) return yield* Effect.fail(new Error(done.note));
+				yield* deps.cache
+					.update((x) => ({
+						...x,
+						cardAnchors: {
+							...x.cardAnchors,
+							[cardKey(s, c.slot)]: { version: latest.id, stamp: done.stamp },
+						},
+					}))
+					.pipe(Effect.ignore);
+			}
+		} else if (keep === "host") {
+			if (!unit)
+				return yield* Effect.fail(
+					new Error("The save is no longer on this host."),
+				);
+			const md5 = (yield* hashes(s, [unit], deps)).get(keyOf(unit)) ?? "";
+			yield* upload(s, deps, unit, md5, true);
+		} else {
+			const newest = (yield* Effect.tryPromise(() =>
+				deps.client.slotHistory(s.romId, c.slot),
+			))[0];
+			if (!newest)
+				return yield* Effect.fail(
+					new Error("The server no longer has this save."),
+				);
+			const bytes = yield* Effect.tryPromise(() =>
+				deps.client.saveContent(newest.id, deps.deviceId),
+			);
+			const done = yield* restore(
+				s,
+				deps,
+				["save", "memcard"],
+				c.slot,
+				bytes,
+				[],
+			);
+			if (!done.ok) return yield* Effect.fail(new Error(done.note));
+			yield* setAnchor(deps, s, c.slot, {
+				stamp: done.stamp,
+				at: newest.updated_at ?? new Date().toISOString(),
+				md5: newest.content_hash ?? "",
+			});
+		}
+		yield* clearConflict(deps, c.id);
+		deps.activity.add({
+			level: "info",
+			game: c.externalId,
+			text: `${c.title} — kept ${keep === "host" ? "this host's" : "the server's"} save`,
+		});
+	}).pipe(
+		Effect.mapError((e) => (e instanceof Error ? e : new Error(String(e)))),
+	);
 
 /** Test seam. */
 export const _armedForTests = armed;

@@ -19,6 +19,7 @@ import {
 	layoutOf,
 	missing,
 } from "../domain/romm/layout.js";
+import type { Activity } from "./activity.js";
 import {
 	type CacheLike,
 	type DownloadHooks,
@@ -32,8 +33,9 @@ import {
 } from "./romm.js";
 
 export interface InstallDeps
-	extends Pick<HoldDeps, "config" | "client" | "fetchImpl"> {
+	extends Pick<HoldDeps, "config" | "client" | "fetchImpl" | "registry"> {
 	readonly cache: CacheLike;
+	readonly activity?: Activity;
 	readonly reporter: Pick<DownloadReporter, "set">;
 	/** Sync again, so the title's entry says what is on disk now. */
 	readonly resync: () => void;
@@ -123,7 +125,15 @@ export const makeInstall = (deps: InstallDeps): ServeUiInstall => {
 									"RomM didn't answer for this title. Check the server, then try again.",
 							}),
 					});
-			const layout = layoutOf(rom, t.r.root, markersFor(t.config, rom));
+			const registry = yield* deps.registry.pipe(
+				Effect.mapError(
+					() =>
+						new InstallRefused({
+							message: "The host didn't say which emulators it has. Try again.",
+						}),
+				),
+			);
+			const layout = layoutOf(rom, t.r.root, markersFor(registry, rom));
 			if (!layout) {
 				return yield* refuse(
 					`${title(rom)}'s file names aren't safe to write.`,
@@ -144,6 +154,11 @@ export const makeInstall = (deps: InstallDeps): ServeUiInstall => {
 				deps.reporter.set(rowOf(id, job, "failed", why(error)));
 			} else {
 				deps.reporter.set(rowOf(id, job, "done"));
+				deps.activity?.add({
+					level: "info",
+					game: id,
+					text: `downloaded ${layout.target}`,
+				});
 				deps.resync();
 			}
 		},

@@ -5,7 +5,7 @@
 
 import * as fs from "node:fs";
 import * as nodePath from "node:path";
-import type { Platform } from "./platforms.js";
+import type { Platform } from "@rom-manager/contract";
 
 /** A directory entry the walker sees. */
 export interface DirEnt {

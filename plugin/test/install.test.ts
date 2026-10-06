@@ -5,10 +5,12 @@ import * as path from "node:path";
 import type { DownloadRow } from "@punktfunk/plugin-kit";
 import { resolveConfig } from "@rom-manager/contract";
 import { Effect, Exit } from "effect";
+import type { RommClient } from "../src/domain/romm/client.js";
 import { type Rom, trimRom } from "../src/domain/romm/client.js";
 import type { Cache } from "../src/services/cache.js";
 import { type InstallDeps, makeInstall } from "../src/services/install.js";
 import { inFlight } from "../src/services/romm.js";
+import { registryWith } from "./registry.js";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "romm-install-"));
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -70,33 +72,35 @@ const setup = (
 			synced++;
 		},
 		freeBytes: () => opts.free,
-		client: () => ({
-			romDetail: async () => {
-				throw new Error("no detail");
-			},
-			download: async (
-				_p: string,
-				dest: string,
-				o: { signal?: AbortSignal; onBytes?: (n: number) => void } = {},
-			) => {
-				o.onBytes?.(1);
-				if (opts.gate) {
-					await Promise.race([
-						opts.gate,
-						new Promise((_, reject) =>
-							o.signal?.addEventListener("abort", () =>
-								reject(new Error("aborted")),
+		registry: Effect.succeed(registryWith()),
+		client: () =>
+			({
+				romDetail: async () => {
+					throw new Error("no detail");
+				},
+				download: async (
+					_p: string,
+					dest: string,
+					o: { signal?: AbortSignal; onBytes?: (n: number) => void } = {},
+				) => {
+					o.onBytes?.(1);
+					if (opts.gate) {
+						await Promise.race([
+							opts.gate,
+							new Promise((_, reject) =>
+								o.signal?.addEventListener("abort", () =>
+									reject(new Error("aborted")),
+								),
 							),
-						),
-					]);
-				}
-				fs.mkdirSync(path.dirname(dest), { recursive: true });
-				fs.writeFileSync(`${dest}.part`, "ab");
-				fs.renameSync(`${dest}.part`, dest);
-				fs.writeFileSync(dest, "abc");
-				o.onBytes?.(3);
-			},
-		}),
+						]);
+					}
+					fs.mkdirSync(path.dirname(dest), { recursive: true });
+					fs.writeFileSync(`${dest}.part`, "ab");
+					fs.renameSync(`${dest}.part`, dest);
+					fs.writeFileSync(dest, "abc");
+					o.onBytes?.(3);
+				},
+			}) as unknown as RommClient,
 	};
 	return { install: makeInstall(deps), rows, synced: () => synced };
 };

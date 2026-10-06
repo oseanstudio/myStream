@@ -1,7 +1,7 @@
-// The one HttpApi contract — HttpApiBuilder implements it server-side, AtomHttpApi
-// derives the UI's typed client + atoms from it. No hand-mirrored types anywhere.
+// The one HttpApi contract — HttpApiBuilder implements it server-side, AtomHttpApi derives the
+// UI's typed client + atoms from it. Resources, each with one writer: the page never sends the
+// config file back, so two pages can never undo each other's change.
 
-import { ProviderEntry } from "@punktfunk/plugin-kit/wire";
 import { Schema } from "effect";
 import {
 	HttpApi,
@@ -9,153 +9,239 @@ import {
 	HttpApiGroup,
 	HttpApiSchema,
 } from "effect/unstable/httpapi";
+import { EngineStatus, SyncReport } from "./domain.js";
 import {
-	DetectedEmulator,
-	EngineStatus,
-	Platform,
-	SyncReport,
-} from "./domain.js";
-import {
-	AccessFailed,
-	ConfigInvalid,
-	DetectFailed,
-	ScanFailed,
+	ActionFailed,
+	NotFound,
 	SyncFailed,
 	SyncInProgress,
 } from "./errors.js";
+import {
+	ActivityLine,
+	GamesPage,
+	GameView,
+	HomeView,
+	SettingsView,
+	SourceView,
+	SystemView,
+} from "./views.js";
 
-/** GET /api/config + PUT /api/config response: the authored raw shape, verbatim.
- *  The UI resolves it locally by decoding through the SHARED RomConfigSchema. */
-export const ConfigPayload = Schema.Struct({ raw: Schema.Unknown });
-export type ConfigPayload = typeof ConfigPayload.Type;
+const failed = ActionFailed.pipe(HttpApiSchema.status(400));
+const missing = NotFound.pipe(HttpApiSchema.status(404));
 
-/** GET /api/preview: the dry-run desired state (cached art only — no warming). */
-export const PreviewResult = Schema.Struct({
-	entries: Schema.Array(ProviderEntry),
-	report: SyncReport,
+/** A change to one game: hide it, or pick its emulator and arguments (`null` back to default). */
+export const GamePatch = Schema.Struct({
+	hidden: Schema.optional(Schema.Boolean),
+	emulator: Schema.optional(Schema.NullOr(Schema.String)),
+	extraArgs: Schema.optional(Schema.NullOr(Schema.String)),
+	title: Schema.optional(Schema.NullOr(Schema.String)),
 });
-export type PreviewResult = typeof PreviewResult.Type;
 
-/**
- * A candidate directory that is installed but unreadable by the plugin runner — on Windows the
- * runner is `NT AUTHORITY\LocalService`, which holds no ACE inside a user profile. Surfaced instead of a
- * silent "not detected".
- */
-export const BlockedPath = Schema.Struct({
-	path: Schema.String,
+/** A change to one system's emulator choice (`null` back to the host's best). */
+export const SystemPatch = Schema.Struct({
+	emulator: Schema.optional(Schema.NullOr(Schema.String)),
+	core: Schema.optional(Schema.NullOr(Schema.String)),
+	extraArgs: Schema.optional(Schema.NullOr(Schema.String)),
 });
-export type BlockedPath = typeof BlockedPath.Type;
 
-/** POST /api/access: folders the console asks the host to put before the operator. */
-export const AccessRequestPayload = Schema.Struct({
-	paths: Schema.Array(
-		Schema.Union([
-			Schema.String,
+/** A new source: a folder, or a server by its address. */
+export const SourceNew = Schema.Struct({
+	kind: Schema.Literals(["folder", "server"]),
+	/** The folder, or the server's address. */
+	value: Schema.String,
+	platform: Schema.optional(Schema.NullOr(Schema.String)),
+});
+
+export const SourcePatch = Schema.Struct({
+	enabled: Schema.optional(Schema.Boolean),
+	platform: Schema.optional(Schema.NullOr(Schema.String)),
+	downloadFolder: Schema.optional(Schema.NullOr(Schema.String)),
+	libraryFolder: Schema.optional(Schema.NullOr(Schema.String)),
+	saves: Schema.optional(Schema.Boolean),
+	/** A client API token pasted in; never read back. */
+	token: Schema.optional(Schema.String),
+});
+
+export const SettingsPatch = Schema.Struct({
+	watch: Schema.optional(Schema.Boolean),
+	custom: Schema.optional(
+		Schema.Array(
 			Schema.Struct({
-				path: Schema.String,
-				/** A folder the plugin writes into (a RomM download folder). */
-				write: Schema.optionalKey(Schema.Boolean),
+				id: Schema.String,
+				name: Schema.String,
+				template: Schema.String,
+				supportsArchives: Schema.Boolean,
 			}),
-		]),
+		),
 	),
 });
-export type AccessRequestPayload = typeof AccessRequestPayload.Type;
 
-/** One host decision for a requested folder. */
-export const AccessRequestOutcome = Schema.Struct({
-	path: Schema.String,
-	outcome: Schema.String,
+export const Resolve = Schema.Struct({
+	keep: Schema.Literals(["server", "host"]),
 });
-export type AccessRequestOutcome = typeof AccessRequestOutcome.Type;
 
-export const AccessRequestResult = Schema.Struct({
-	outcomes: Schema.Array(AccessRequestOutcome),
+export const TestResult = Schema.Struct({
+	ok: Schema.Boolean,
+	version: Schema.NullOr(Schema.String),
+	text: Schema.String,
 });
-export type AccessRequestResult = typeof AccessRequestResult.Type;
 
-export const EmulatorsPayload = Schema.Struct({
-	detected: Schema.Array(DetectedEmulator),
-	detectedAt: Schema.NullOr(Schema.Number),
-	blocked: Schema.Array(BlockedPath),
-	/**
-	 * Emulators the library needs and no copy provides, by id, with the host's answer to the
-	 * install this plugin asked for: `pending`, `granted`, `denied`, or `refused:<rule>`.
-	 */
-	requests: Schema.Record(Schema.String, Schema.String),
-});
-export type EmulatorsPayload = typeof EmulatorsPayload.Type;
+const id = { id: Schema.String };
 
 export const RomManagerApi = HttpApi.make("rom-manager")
 	.add(
-		HttpApiGroup.make("status").add(
-			HttpApiEndpoint.get("get", "/api/status", { success: EngineStatus }),
-		),
-	)
-	.add(
-		HttpApiGroup.make("config")
+		HttpApiGroup.make("home")
+			.add(HttpApiEndpoint.get("get", "/api/home", { success: HomeView }))
 			.add(
-				HttpApiEndpoint.get("get", "/api/config", { success: ConfigPayload }),
+				HttpApiEndpoint.get("activity", "/api/activity", {
+					query: { before: Schema.optional(Schema.String) },
+					success: Schema.Array(ActivityLine),
+				}),
 			)
 			.add(
-				HttpApiEndpoint.put("put", "/api/config", {
-					payload: Schema.Unknown,
-					success: ConfigPayload,
-					error: ConfigInvalid.pipe(HttpApiSchema.status(400)),
+				HttpApiEndpoint.get("status", "/api/status", { success: EngineStatus }),
+			)
+			.add(
+				HttpApiEndpoint.post("sync", "/api/sync", {
+					success: SyncReport,
+					error: [
+						SyncInProgress.pipe(HttpApiSchema.status(409)),
+						SyncFailed.pipe(HttpApiSchema.status(500)),
+					],
 				}),
 			),
 	)
 	.add(
-		HttpApiGroup.make("access").add(
-			HttpApiEndpoint.post("request", "/api/access", {
-				payload: AccessRequestPayload,
-				success: AccessRequestResult,
-				error: AccessFailed.pipe(HttpApiSchema.status(500)),
-			}),
-		),
+		HttpApiGroup.make("games")
+			.add(
+				HttpApiEndpoint.get("list", "/api/games", {
+					query: {
+						q: Schema.optional(Schema.String),
+						system: Schema.optional(Schema.String),
+						source: Schema.optional(Schema.String),
+						state: Schema.optional(Schema.String),
+						offset: Schema.optional(Schema.String),
+						limit: Schema.optional(Schema.String),
+					},
+					success: GamesPage,
+				}),
+			)
+			.add(
+				HttpApiEndpoint.get("get", "/api/games/:id", {
+					params: id,
+					success: GameView,
+					error: missing,
+				}),
+			)
+			.add(
+				HttpApiEndpoint.patch("patch", "/api/games/:id", {
+					params: id,
+					payload: GamePatch,
+					success: GameView,
+					error: [missing, failed],
+				}),
+			)
+			.add(
+				HttpApiEndpoint.post("resolve", "/api/conflicts/:id/resolve", {
+					params: id,
+					payload: Resolve,
+					error: [missing, failed],
+				}),
+			),
 	)
 	.add(
-		HttpApiGroup.make("library").add(
-			HttpApiEndpoint.get("preview", "/api/preview", {
-				success: PreviewResult,
-				error: ScanFailed.pipe(HttpApiSchema.status(500)),
-			}),
-		),
-	)
-	.add(
-		HttpApiGroup.make("catalog")
+		HttpApiGroup.make("systems")
+			.add(
+				HttpApiEndpoint.get("list", "/api/systems", {
+					success: Schema.Array(SystemView),
+					error: failed,
+				}),
+			)
 			.add(
 				HttpApiEndpoint.get("platforms", "/api/platforms", {
-					success: Schema.Array(Platform),
+					success: Schema.Array(
+						Schema.Struct({ id: Schema.String, name: Schema.String }),
+					),
+					error: failed,
 				}),
 			)
 			.add(
-				HttpApiEndpoint.get("emulators", "/api/emulators", {
-					success: EmulatorsPayload,
+				HttpApiEndpoint.patch("patch", "/api/systems/:id", {
+					params: id,
+					payload: SystemPatch,
+					success: SystemView,
+					error: [missing, failed],
 				}),
 			)
 			.add(
-				HttpApiEndpoint.post("detect", "/api/detect", {
-					success: EmulatorsPayload,
-					error: DetectFailed.pipe(HttpApiSchema.status(500)),
+				HttpApiEndpoint.post("install", "/api/systems/:id/install", {
+					params: id,
+					payload: Schema.Struct({ emulator: Schema.String }),
+					success: Schema.Struct({ outcome: Schema.String }),
+					error: [missing, failed],
 				}),
 			),
 	)
 	.add(
-		HttpApiGroup.make("sync").add(
-			HttpApiEndpoint.post("run", "/api/sync", {
-				success: SyncReport,
-				// Two declared errors, not one: a coalesced trigger (409) and a pass that actually
-				// failed (500). The latter used to be an undeclared defect, which is what made a
-				// refused sync undecodable to the UI.
-				error: [
-					SyncInProgress.pipe(HttpApiSchema.status(409)),
-					SyncFailed.pipe(HttpApiSchema.status(500)),
-				],
-			}),
-		),
+		HttpApiGroup.make("sources")
+			.add(
+				HttpApiEndpoint.get("list", "/api/sources", {
+					success: Schema.Array(SourceView),
+				}),
+			)
+			.add(
+				HttpApiEndpoint.post("add", "/api/sources", {
+					payload: SourceNew,
+					success: SourceView,
+					error: failed,
+				}),
+			)
+			.add(
+				HttpApiEndpoint.patch("patch", "/api/sources/:id", {
+					params: id,
+					payload: SourcePatch,
+					success: SourceView,
+					error: [missing, failed],
+				}),
+			)
+			.add(
+				HttpApiEndpoint.delete("remove", "/api/sources/:id", {
+					params: id,
+					error: missing,
+				}),
+			)
+			.add(
+				HttpApiEndpoint.post("test", "/api/sources/:id/test", {
+					params: id,
+					success: TestResult,
+					error: missing,
+				}),
+			)
+			.add(
+				HttpApiEndpoint.post("signIn", "/api/sources/:id/sign-in", {
+					params: id,
+					success: SourceView,
+					error: [missing, failed],
+				}),
+			),
+	)
+	.add(
+		HttpApiGroup.make("settings")
+			.add(
+				HttpApiEndpoint.get("get", "/api/settings", { success: SettingsView }),
+			)
+			.add(
+				HttpApiEndpoint.patch("patch", "/api/settings", {
+					payload: SettingsPatch,
+					success: SettingsView,
+					error: failed,
+				}),
+			),
 	);
 
-/** The SSE status feed — outside the HttpApi (no event-stream media type in httpapi).
- *  Frames: `event: status`, data = EngineStatus JSON. */
+/** The live feeds — outside the HttpApi (no event-stream media type in httpapi). */
 export const EVENTS_PATH = "/api/events";
 export const EVENTS_EVENT = "status";
+/** Each new activity line, `event: activity`. */
+export const ACTIVITY_PATH = "/api/events/activity";
+export const ACTIVITY_EVENT = "activity";

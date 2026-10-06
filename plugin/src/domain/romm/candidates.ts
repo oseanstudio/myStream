@@ -3,11 +3,10 @@
 // treats it like any local title, and the launch hold fetches the files the first time.
 import * as path from "node:path";
 import type { Skipped } from "@rom-manager/contract";
-import type { Platform } from "../platforms.js";
+import type { Registry } from "../registry.js";
 import type { RemoteTitle, RomCandidate } from "../scanner.js";
 import type { Rom } from "./client.js";
 import { isComplete, type Layout, layoutOf } from "./layout.js";
-import { platformIdForSlug } from "./platforms.js";
 
 const ARCHIVE_EXTS = new Set([".zip", ".7z"]);
 
@@ -53,29 +52,28 @@ export interface RommCandidates {
 	skipped: Skipped[];
 }
 
+/** The registry platform a RomM title is on, by its slug or its folder. */
+export const platformOfRom = (registry: Registry, rom: Rom) =>
+	registry.find(rom.platform_slug) ?? registry.find(rom.platform_fs_slug);
+
 /**
- * Every ROM of a server as a candidate. `platforms` is the resolved registry; a ROM on a system
- * it lacks, one RomM lost from its disk, or one whose file names are unsafe is reported, not
- * listed.
+ * Every ROM of a server as a candidate. A ROM on a system the registry lacks, one RomM lost from
+ * its disk, or one whose file names are unsafe is reported, not listed.
  */
 export const rommCandidates = (params: {
 	roms: ReadonlyArray<Rom>;
 	base: string;
 	serverKey: string;
 	root: string;
-	platforms: Map<string, Platform>;
+	registry: Registry;
 }): RommCandidates => {
-	const { roms, base, serverKey, root, platforms } = params;
+	const { roms, base, serverKey, root, registry } = params;
 	const candidates: RomCandidate[] = [];
 	const skipped: Skipped[] = [];
 	for (const rom of roms) {
 		const externalId = externalIdFor(serverKey, rom.id);
 		const name = title(rom);
-		const platformId = platformIdForSlug(
-			rom.platform_slug,
-			rom.platform_fs_slug,
-		);
-		const platform = platformId ? platforms.get(platformId) : undefined;
+		const platform = platformOfRom(registry, rom);
 		if (!platform) {
 			skipped.push({
 				external_id: externalId,

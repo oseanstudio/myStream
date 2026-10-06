@@ -1,6 +1,6 @@
-// The plugin entry — the default export the runner discovers. Everything is Effect
-// inside definePluginKit's async-main boundary (see @punktfunk/plugin-kit): migrate,
-// start the sync engine, serve the console UI, park until interruption.
+// The plugin entry — the default export the runner discovers. Everything is Effect inside
+// definePluginKit's async-main boundary (see @punktfunk/plugin-kit): migrate, start the sync
+// engine, serve the console UI, park until interruption.
 
 import * as os from "node:os";
 import {
@@ -11,27 +11,38 @@ import {
 	requestAccess,
 	serveUi,
 } from "@punktfunk/plugin-kit";
-import { Effect } from "effect";
+import { gameRoute } from "@rom-manager/contract";
+import { Effect, Schema } from "effect";
 import pkg from "../package.json" with { type: "json" };
-import { currentOs } from "./domain/quote.js";
+import { baseUrl, type RommClient, serverKey } from "./domain/romm/client.js";
 import { romLayer } from "./layer.js";
-import { migrateLegacyState } from "./migrate.js";
+import { migrateConfigIds, migrateLegacyState } from "./migrate.js";
+import { makeActivity } from "./services/activity.js";
 import { makeApi } from "./services/api.js";
 import { RomCache } from "./services/cache.js";
 import { RomConfig } from "./services/config.js";
 import { RomSync } from "./services/engine.js";
+import { makeHostEmulators } from "./services/host.js";
 import { makeInstall } from "./services/install.js";
+import { localHold } from "./services/local.js";
 import {
-	type PreparedCopy,
-	type PrepareHost,
-	prepareLocal,
-} from "./services/prepare.js";
-import { externalIdOfApp, rommHold } from "./services/romm.js";
-import { pushAfterExit } from "./services/saves.js";
+	externalIdOfApp,
+	resolveRomm,
+	rommHold,
+	type Source,
+} from "./services/romm.js";
+import { pushSaves, type SaveDeps } from "./services/saves.js";
+import { makeSignIns, patchServer } from "./services/sources.js";
 
 export const PLUGIN_NAME = "rom-manager";
 export const UI_TITLE = "ROM Manager";
 export const UI_ICON = "gamepad-2";
+
+/** This plugin's tab on a library entry's page: its emulator and arguments, and what it did. */
+const GameTab = Schema.Struct({
+	emulator: Schema.optionalKey(Schema.String),
+	extraArgs: Schema.optionalKey(Schema.String),
+});
 
 const plugin = definePluginKit({
 	name: PLUGIN_NAME,
@@ -39,55 +50,89 @@ const plugin = definePluginKit({
 	layer: romLayer,
 	main: Effect.gen(function* () {
 		yield* migrateLegacyState(PLUGIN_NAME);
+		yield* migrateConfigIds(PLUGIN_NAME);
 		const sync = yield* RomSync;
 		const config = yield* RomConfig;
 		const cache = yield* RomCache;
 		const host = yield* HostClient;
+		const stateDir = pluginStateDir(PLUGIN_NAME);
+		const activity = makeActivity(stateDir);
+		const emulators = makeHostEmulators(host);
 
 		// Headless sync first — the library reconciles even if the UI can't come up.
 		yield* sync.engine.start;
 
-		// Save sync around a RomM title's session: pulled in the launch hold, pushed at exit.
-		const saves = {
-			detect: sync.detect(false),
-			env: {
-				os: currentOs(),
-				home: os.homedir(),
-				...(process.env.APPDATA ? { appData: process.env.APPDATA } : {}),
-			},
-		};
+		/** This host as one of the server's devices, registered the first time it is needed. */
+		const deviceId = (source: Source, client: RommClient) =>
+			source.deviceId
+				? Effect.succeed(source.deviceId)
+				: Effect.gen(function* () {
+						const id = yield* Effect.tryPromise(() =>
+							client.registerDevice(
+								`punktfunk on ${os.hostname()}`,
+								pkg.version,
+							),
+						);
+						yield* patchServer(
+							config,
+							serverKey(baseUrl(source.url) ?? source.url),
+							{
+								deviceId: id,
+							},
+						).pipe(Effect.ignore);
+						return id;
+					});
+
+		const saveDeps = (externalId: string) =>
+			Effect.gen(function* () {
+				const t = yield* resolveRomm(externalId, {
+					config: config.load,
+					cache,
+				});
+				if (!t)
+					return yield* Effect.fail(
+						new Error("This title isn't on a RomM server."),
+					);
+				const id = yield* deviceId(t.source, t.client).pipe(
+					Effect.mapError(
+						(e) => new Error(`RomM didn't register this host — ${String(e)}`),
+					),
+				);
+				return {
+					host: emulators,
+					client: t.client,
+					deviceId: id,
+					cache,
+					stateDir,
+					activity,
+				} satisfies SaveDeps;
+			}).pipe(
+				Effect.mapError((e) => (e instanceof Error ? e : new Error(String(e)))),
+			);
+
+		// After the game: what it changed goes up, with its play time.
 		const off = host.facade.events.on("game.exited", (ev) => {
 			void Effect.runPromise(
 				Effect.gen(function* () {
 					const ids = (yield* cache.get).hostIds;
 					const externalId = externalIdOfApp(ev.game.app, ids);
-					if (externalId) yield* pushAfterExit(externalId, { cache });
-				}),
+					if (!externalId) return;
+					const deps = yield* saveDeps(externalId);
+					yield* pushSaves(externalId, deps);
+				}).pipe(Effect.ignore),
 			).catch((e) => console.warn(`saves: ${String(e)}`));
 		});
 		yield* Effect.addFinalizer(() => Effect.sync(off));
-
-		// The host makes the emulator ready: first-run answers, and firmware we staged.
-		const prepare: PrepareHost = (emulator, body) =>
-			host
-				.request(
-					"POST",
-					`/emulators/${encodeURIComponent(emulator)}/prepare`,
-					body,
-				)
-				.pipe(
-					Effect.map((v) => (Array.isArray(v) ? (v as PreparedCopy[]) : [])),
-				);
 
 		const requestWrite = (p: string) =>
 			requestAccess([{ path: p, write: true }], "ROM Manager: downloads").pipe(
 				Effect.provideService(HostClient, host),
 			);
-		// A RomM title installs on the host's ask; on a host that predates installs the reporter
-		// goes quiet and the launch hold downloads, as before.
 		const install = makeInstall({
 			config: config.load,
 			cache,
+			registry: sync.registry,
+			activity,
 			reporter: yield* downloadReporter(PLUGIN_NAME),
 			resync: () => {
 				void Effect.runPromise(sync.engine.sync("manual").pipe(Effect.ignore));
@@ -95,35 +140,110 @@ const plugin = definePluginKit({
 			requestWrite,
 		});
 
+		const holdDeps = {
+			config: config.load,
+			cache,
+			registry: sync.registry,
+			host: emulators,
+			activity,
+			stateDir,
+			deviceId,
+			emulatorOf: sync.emulatorOf,
+		};
+
+		const signIns = makeSignIns({ config, activity, version: pkg.version });
+
+		/** Our external id behind a library id the console names. */
+		const externalOf = (entryId: string) =>
+			cache.get.pipe(
+				Effect.map((c) => c.hostIds?.[entryId] ?? c.localIds?.[entryId]),
+			);
+		/** The game's sheet, which the console's tab links to. */
+		const page = (entryId: string) =>
+			externalOf(entryId).pipe(
+				Effect.map((id) => (id ? gameRoute(id) : undefined)),
+				Effect.orElseSucceed(() => undefined),
+			);
+
 		yield* serveUi({
 			title: UI_TITLE,
 			icon: UI_ICON,
 			staticDir: new URL("./ui/", import.meta.url),
-			api: makeApi({ sync, config, cache, host }),
+			api: makeApi({
+				sync,
+				config,
+				cache,
+				host,
+				emulators,
+				activity,
+				signIns,
+				saveDeps,
+			}),
 			install,
-			// Every launch gets its emulator ready; a RomM title's files download while the host
-			// holds its first launch.
+			game: {
+				schema: GameTab,
+				load: (entryId) =>
+					Effect.gen(function* () {
+						const id = yield* externalOf(entryId);
+						if (!id) return undefined;
+						const o = (yield* config.load).gameOverrides[id];
+						return {
+							...(o?.emulator ? { emulator: o.emulator } : {}),
+							...(o?.extraArgs ? { extraArgs: o.extraArgs } : {}),
+						};
+					}).pipe(Effect.orElseSucceed(() => undefined)),
+				save: (entryId, raw) =>
+					Effect.gen(function* () {
+						const value = raw as typeof GameTab.Type;
+						const id = yield* externalOf(entryId);
+						if (!id) return;
+						const file = yield* config.loadRaw;
+						const all = { ...(file?.gameOverrides ?? {}) };
+						const cur = { ...(all[id] ?? {}) } as Record<string, unknown>;
+						delete cur.emulator;
+						delete cur.extraArgs;
+						if (value.emulator) cur.emulator = value.emulator;
+						if (value.extraArgs) cur.extraArgs = value.extraArgs;
+						all[id] = cur as never;
+						yield* config.saveRaw({ ...file, gameOverrides: all });
+						yield* Effect.forkDetach(sync.engine.reconfigure);
+					}),
+				status: (entryId) =>
+					Effect.gen(function* () {
+						const id = yield* externalOf(entryId);
+						if (!id) return [];
+						const c = yield* cache.get;
+						const lines = activity
+							.list(undefined, 200)
+							.filter((l) => l.game === id)
+							.slice(0, 6)
+							.map((l) => ({ level: l.level, text: l.text }));
+						const conflicts = Object.values(c.conflicts ?? {}).filter(
+							(x) => x.externalId === id,
+						);
+						return [
+							...conflicts.map((x) => ({
+								level: "warn" as const,
+								text: `Its ${x.kind === "card" ? "memory card" : "save"} ${x.slot} changed here and on the server — pick one in ROM Manager`,
+							})),
+							...lines,
+						].slice(0, 8);
+					}).pipe(Effect.orElseSucceed(() => [])),
+				page,
+			},
+			// The host waits for a title's download itself; the hold readies firmware, add-ons and
+			// saves, and never fails the launch.
 			holds: {
 				"game.launching": (game) =>
-					prepareLocal(game.app, { config: config.load, cache, prepare }).pipe(
-						Effect.andThen(
-							rommHold(game.app, {
-								config: config.load,
-								cache,
-								saves,
-								prepare,
-								stateDir: pluginStateDir(PLUGIN_NAME),
-								requestWrite: (p) =>
-									requestAccess(
-										[{ path: p, write: true }],
-										"ROM Manager: saves",
-									).pipe(
-										Effect.provideService(HostClient, host),
-										Effect.map((rows) =>
-											rows.some((r) => r.outcome === "granted"),
-										),
-									),
-							}),
+					localHold(game.app, holdDeps).pipe(
+						Effect.andThen(rommHold(game.app, holdDeps)),
+						Effect.catch((e) =>
+							Effect.sync(() =>
+								activity.add({
+									level: "warn",
+									text: `before the game: ${e.message}`,
+								}),
+							),
 						),
 					),
 			},

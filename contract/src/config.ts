@@ -16,10 +16,14 @@ const withDefault = <S extends Schema.Top>(schema: S, value: S["Encoded"]) =>
 		}),
 	);
 
-/** A ROM root: a directory paired with the platform its files belong to (design §5). */
+/**
+ * A folder of games. With `platform`, every game in it is that system's; without, it is a library
+ * folder whose subfolders are named for their systems (`psx`, `gc`, `snes`), as RomM and ES-DE lay
+ * them out, with `bios/<system>` beside them for firmware.
+ */
 export const RomRoot = Schema.Struct({
 	dir: Schema.String,
-	platform: Schema.String,
+	platform: Schema.optionalKey(Schema.String),
 	excludes: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 export type RomRoot = typeof RomRoot.Type;
@@ -65,7 +69,6 @@ export const SyncOptions = Schema.Struct({
 	]),
 	warnEntries: withDefault(Schema.Number, 2000),
 	maxEntries: withDefault(Schema.Number, 5000),
-	closeOnEnd: withDefault(Schema.Boolean, false),
 });
 export type SyncOptions = typeof SyncOptions.Type;
 
@@ -77,7 +80,10 @@ export const RommSource = Schema.Struct({
 	kind: Schema.Literal("romm"),
 	/** `https://romm.example.lan` */
 	url: Schema.String,
-	/** A RomM client API token (`rmm_…`) with the roms.read, platforms.read and firmware.read scopes. */
+	/**
+	 * The token the device sign-in brought, or a client API token (`rmm_…`) pasted in. Never sent
+	 * to the page.
+	 */
 	token: Schema.String,
 	downloadFolder: Schema.optionalKey(Schema.String),
 	/**
@@ -88,6 +94,10 @@ export const RommSource = Schema.Struct({
 	enabled: withDefault(Schema.Boolean, true),
 	/** Keep a game's saves on the server: pulled before it starts, pushed when it exits. */
 	saves: withDefault(Schema.Boolean, true),
+	/** This host as one of the server's devices: what its saves are synced as. */
+	deviceId: Schema.optionalKey(Schema.String),
+	/** The account the sign-in was approved by, for the page to name. */
+	user: Schema.optionalKey(Schema.String),
 });
 export type RommSource = typeof RommSource.Type;
 

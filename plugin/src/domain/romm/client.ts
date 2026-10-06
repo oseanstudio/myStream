@@ -93,12 +93,107 @@ export const RommFirmware = Schema.Struct({
 	id: Schema.Number,
 	file_name: Schema.String,
 	file_size_bytes: Schema.Number,
+	md5_hash: maybe(Schema.String),
+	is_verified: maybe(Schema.Boolean),
+	missing_from_fs: maybe(Schema.Boolean),
 });
 export type RommFirmware = typeof RommFirmware.Type;
 const trimFirmware = Schema.decodeUnknownSync(RommFirmware);
 
+/** What `/api/sync/negotiate` tells a device to do with one save. */
+export const SyncOperation = Schema.Struct({
+	action: Schema.Literals(["upload", "download", "conflict", "no_op"]),
+	rom_id: Schema.Number,
+	save_id: maybe(Schema.Number),
+	file_name: Schema.String,
+	slot: maybe(Schema.String),
+	emulator: maybe(Schema.String),
+	reason: Schema.String,
+	server_updated_at: maybe(Schema.String),
+	server_content_hash: maybe(Schema.String),
+});
+export type SyncOperation = typeof SyncOperation.Type;
+const trimOps = Schema.decodeUnknownSync(
+	Schema.Struct({
+		session_id: Schema.Number,
+		operations: Schema.Array(SyncOperation),
+	}),
+);
+
+/** A save as this device holds it, for `/api/sync/negotiate`. */
+export interface ClientSave {
+	readonly rom_id: number;
+	readonly file_name: string;
+	readonly slot: string;
+	readonly emulator: string;
+	readonly content_hash: string;
+	/** ISO 8601. */
+	readonly updated_at: string;
+	readonly file_size_bytes: number;
+}
+
+export const RommCard = Schema.Struct({
+	id: Schema.Number,
+	emulator: Schema.String,
+	name: Schema.String,
+	updated_at: maybe(Schema.String),
+});
+export type RommCard = typeof RommCard.Type;
+const trimCard = Schema.decodeUnknownSync(RommCard);
+
+export const RommCardVersion = Schema.Struct({
+	id: Schema.Number,
+	file_name: Schema.String,
+	file_size_bytes: maybe(Schema.Number),
+	created_at: maybe(Schema.String),
+});
+export type RommCardVersion = typeof RommCardVersion.Type;
+const trimCardVersion = Schema.decodeUnknownSync(RommCardVersion);
+
+export const RommState = Schema.Struct({
+	id: Schema.Number,
+	rom_id: Schema.Number,
+	file_name: Schema.String,
+	file_size_bytes: maybe(Schema.Number),
+	emulator: maybe(Schema.String),
+	updated_at: maybe(Schema.String),
+	download_path: maybe(Schema.String),
+});
+export type RommState = typeof RommState.Type;
+const trimState = Schema.decodeUnknownSync(RommState);
+
+/** The device-code sign-in RomM starts: show the code, let the person approve it in RomM. */
+export interface DeviceCode {
+	readonly device_code: string;
+	readonly user_code: string;
+	readonly verification_path_complete: string;
+	readonly expires_in: number;
+	readonly interval: number;
+}
+
+/** Everything this plugin asks a RomM sign-in for. */
+export const SCOPES = [
+	"me.read",
+	"roms.read",
+	"platforms.read",
+	"firmware.read",
+	"assets.read",
+	"assets.write",
+	"devices.read",
+	"devices.write",
+	"roms.user.read",
+	"roms.user.write",
+] as const;
+
 /** A failure worth one plain line in the plugin's log. */
-export class RommError extends Error {}
+export class RommError extends Error {
+	constructor(
+		message: string,
+		readonly status?: number,
+	) {
+		super(message);
+	}
+}
 
 export type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 
@@ -122,8 +217,10 @@ export const serverKey = (base: string): string =>
 
 const why = (status: number): string =>
 	status === 401 || status === 403
-		? "RomM refused the token. It needs the roms.read and platforms.read scopes."
-		: `RomM answered HTTP ${status}.`;
+		? "RomM didn't accept this host's sign-in. Sign in again under Sources."
+		: status === 409
+			? "RomM has a newer copy than this host last saw."
+			: `RomM answered HTTP ${status}.`;
 
 export const makeClient = (
 	base: string,
@@ -155,7 +252,7 @@ export const makeClient = (
 				`RomM redirected to ${res.headers.get("location") ?? "another address"}. Use that address in the settings.`,
 			);
 		}
-		if (!res.ok) throw new RommError(why(res.status));
+		if (!res.ok) throw new RommError(why(res.status), res.status);
 		return res;
 	};
 	const get = (
@@ -178,16 +275,232 @@ export const makeClient = (
 		return trimSave(await res.json());
 	};
 
-	const json = async <T>(p: string): Promise<T> => {
-		const res = await get(p);
+	const parse = async <T>(res: Response, p: string): Promise<T> => {
 		const buf = await res.arrayBuffer();
 		if (buf.byteLength > MAX_JSON_BYTES) {
 			throw new RommError(`RomM's answer to ${p} is too large.`);
 		}
-		return JSON.parse(new TextDecoder().decode(buf)) as T;
+		const text = new TextDecoder().decode(buf);
+		return (text === "" ? null : JSON.parse(text)) as T;
+	};
+	const json = async <T>(p: string): Promise<T> => parse<T>(await get(p), p);
+	const post = async <T>(
+		method: string,
+		p: string,
+		body: unknown,
+	): Promise<T> =>
+		parse<T>(
+			await send(
+				method,
+				p,
+				{ "content-type": "application/json" },
+				true,
+				JSON.stringify(body),
+			),
+			p,
+		);
+	const multipart = async (
+		method: "POST" | "PUT",
+		p: string,
+		field: string,
+		fileName: string,
+		bytes: Uint8Array,
+	): Promise<unknown> => {
+		const form = new FormData();
+		form.append(field, new File([bytes], fileName));
+		return parse(await send(method, p, {}, false, form), p);
 	};
 
 	return {
+		/** The server's version, and whether it answers at all. */
+		heartbeat: () =>
+			json<{ SYSTEM?: { VERSION?: string } }>("/api/heartbeat").then(
+				(h) => h?.SYSTEM?.VERSION ?? "",
+			),
+
+		/** The account the token belongs to. */
+		me: () =>
+			json<{ username?: string }>("/api/users/me").then(
+				(u) => u?.username ?? "",
+			),
+
+		/** This host as one of the server's devices; `name` is what RomM shows. */
+		registerDevice: async (name: string, version: string): Promise<string> => {
+			const d = await post<{ device_id?: string; id?: string }>(
+				"POST",
+				"/api/devices",
+				{
+					name,
+					platform: process.platform,
+					client: "punktfunk",
+					client_version: version,
+					sync_mode: "api",
+					allow_existing: true,
+				},
+			);
+			const id = d?.device_id ?? d?.id;
+			if (!id) throw new RommError("RomM didn't register this host.");
+			return id;
+		},
+
+		/** What this device should do with each save of `romIds`. */
+		negotiate: async (
+			deviceId: string,
+			saves: ReadonlyArray<ClientSave>,
+			romIds: ReadonlyArray<number>,
+		) =>
+			trimOps(
+				await post("POST", "/api/sync/negotiate", {
+					device_id: deviceId,
+					saves,
+					rom_ids: romIds,
+				}),
+			),
+
+		/** One save's bytes, recorded as this device's copy of it. */
+		saveContent: async (id: number, deviceId: string): Promise<Uint8Array> =>
+			new Uint8Array(
+				await (
+					await get(
+						`/api/saves/${id}/content?${new URLSearchParams({ device_id: deviceId, optimistic: "true" })}`,
+						{},
+						false,
+					)
+				).arrayBuffer(),
+			),
+
+		/**
+		 * A new version of a save in its slot. RomM refuses it (409) when the slot moved since this
+		 * device last synced it; older versions stay as history, the last ten kept.
+		 */
+		putSave: async (p: {
+			romId: number;
+			emulator: string;
+			slot: string;
+			/** Absent: a server copy no device synced (a save taken into its slot). */
+			deviceId?: string;
+			bytes: Uint8Array;
+			/** The person chose this host's copy over a newer one on the server. */
+			overwrite?: boolean;
+		}): Promise<RommSave> =>
+			trimSave(
+				await multipart(
+					"POST",
+					`/api/saves?${new URLSearchParams({
+						rom_id: String(p.romId),
+						emulator: p.emulator,
+						slot: p.slot,
+						...(p.deviceId ? { device_id: p.deviceId } : {}),
+						autocleanup: "true",
+						autocleanup_limit: "10",
+						...(p.overwrite ? { overwrite: "true" } : {}),
+					})}`,
+					"saveFile",
+					p.slot,
+					p.bytes,
+				),
+			),
+
+		/** Every save of a slot, newest first: the history a restore picks from. */
+		slotHistory: async (romId: number, slot: string): Promise<RommSave[]> =>
+			(
+				await json<unknown[]>(
+					`/api/saves?${new URLSearchParams({ rom_id: String(romId), slot })}`,
+				)
+			)
+				.map((s) => trimSave(s))
+				.sort((a, b) => (b.updated_at ?? "").localeCompare(a.updated_at ?? "")),
+
+		memoryCards: async (emulator: string): Promise<RommCard[]> =>
+			(
+				await json<unknown[]>(
+					`/api/memory-cards?emulator=${encodeURIComponent(emulator)}`,
+				)
+			).map((c) => trimCard(c)),
+		createMemoryCard: async (
+			emulator: string,
+			name: string,
+		): Promise<RommCard> =>
+			trimCard(await post("POST", "/api/memory-cards", { emulator, name })),
+		cardVersions: async (id: number): Promise<RommCardVersion[]> =>
+			(await json<unknown[]>(`/api/memory-cards/${id}/versions`))
+				.map((v) => trimCardVersion(v))
+				.sort((a, b) => b.id - a.id),
+		/** The card's latest version, a zip with the image in it. */
+		cardContent: async (id: number): Promise<Uint8Array> =>
+			new Uint8Array(
+				await (
+					await get(`/api/memory-cards/${id}/content`, {}, false)
+				).arrayBuffer(),
+			),
+		/** A new version of the card, zipped as RomM wants it. */
+		putCardVersion: async (id: number, zip: Uint8Array, name: string) =>
+			trimCardVersion(
+				await multipart(
+					"POST",
+					`/api/memory-cards/${id}/versions`,
+					"cardFile",
+					`${name}.zip`,
+					zip,
+				),
+			),
+
+		states: async (romId: number): Promise<RommState[]> =>
+			(await json<unknown[]>(`/api/states?rom_id=${romId}`)).map((s) =>
+				trimState(s),
+			),
+		putState: async (
+			p: { romId: number; emulator: string; name: string; bytes: Uint8Array },
+			id?: number,
+		): Promise<RommState> =>
+			trimState(
+				await multipart(
+					id === undefined ? "POST" : "PUT",
+					id === undefined
+						? `/api/states?${new URLSearchParams({ rom_id: String(p.romId), emulator: p.emulator })}`
+						: `/api/states/${id}`,
+					"stateFile",
+					p.name,
+					p.bytes,
+				),
+			),
+		stateContent: async (id: number): Promise<Uint8Array> =>
+			new Uint8Array(
+				await (await get(`/api/states/${id}/content`, {}, false)).arrayBuffer(),
+			),
+
+		/** A finished session: its play time, and the title's last played. */
+		played: async (p: {
+			deviceId: string;
+			romId: number;
+			start: Date;
+			end: Date;
+		}): Promise<void> => {
+			await post("POST", "/api/play-sessions", {
+				device_id: p.deviceId,
+				sessions: [
+					{
+						rom_id: p.romId,
+						start_time: p.start.toISOString(),
+						end_time: p.end.toISOString(),
+						duration_ms: Math.max(0, p.end.getTime() - p.start.getTime()),
+					},
+				],
+			});
+			await post(
+				"PUT",
+				`/api/roms/${p.romId}/props?update_last_played=true`,
+				{},
+			);
+		},
+		/** Now playing, for RomM's activity view; `false` when the game ended. */
+		playing: async (deviceId: string, romId: number, on: boolean) => {
+			await post(on ? "POST" : "DELETE", "/api/activity/heartbeat", {
+				rom_id: romId,
+				device_id: deviceId,
+			});
+		},
+
 		platforms: () => json<RommPlatform[]>("/api/platforms"),
 
 		/** One ROM with its files. */
@@ -322,3 +635,72 @@ export const makeClient = (
 };
 
 export type RommClient = ReturnType<typeof makeClient>;
+
+/**
+ * RomM's device-code sign-in, before there is a token: `start` gives the code the person approves
+ * in RomM; `poll` answers the token once they have, `undefined` while it waits.
+ */
+export const deviceSignIn = (base: string, fetchImpl: Fetch = fetch) => {
+	const call = async (p: string, body: unknown): Promise<Response> =>
+		fetchImpl(`${base}${p}`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify(body),
+			redirect: "manual",
+			signal: AbortSignal.timeout(TIMEOUT_MS),
+		});
+	return {
+		start: async (
+			name: string,
+			version: string,
+			deviceKey: string,
+		): Promise<DeviceCode> => {
+			const res = await call("/api/auth/device/init", {
+				client_device_identifier: deviceKey,
+				name,
+				client: "punktfunk",
+				platform: process.platform,
+				client_version: version,
+				requested_scopes: [...SCOPES],
+			});
+			if (res.status === 404) {
+				throw new RommError(
+					"This RomM has no device sign-in. Paste a client API token instead.",
+					404,
+				);
+			}
+			if (!res.ok) throw new RommError(why(res.status), res.status);
+			return (await res.json()) as DeviceCode;
+		},
+		poll: async (
+			deviceCode: string,
+		): Promise<{ token: string; deviceId: string } | undefined> => {
+			const res = await call("/api/auth/device/token", {
+				device_code: deviceCode,
+			});
+			// Pending and slow-down answer 4xx with a reason; only a token ends the wait.
+			if (!res.ok) {
+				const body = (await res.json().catch(() => ({}))) as {
+					detail?: unknown;
+				};
+				const detail = JSON.stringify(body.detail ?? "");
+				if (/expired|denied/i.test(detail)) {
+					throw new RommError(
+						/denied/i.test(detail)
+							? "The sign-in was turned down in RomM."
+							: "The sign-in code expired. Start again.",
+						res.status,
+					);
+				}
+				return undefined;
+			}
+			const t = (await res.json()) as {
+				access_token?: string;
+				device_id?: string;
+			};
+			return t.access_token && t.device_id
+				? { token: t.access_token, deviceId: t.device_id }
+				: undefined;
+		},
+	};
+};

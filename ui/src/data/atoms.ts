@@ -1,158 +1,147 @@
-// Every atom the pages subscribe to. Queries invalidate via reactivity keys; the
-// mutation constants below document which keys each mutation must pass at call time
-// (AtomHttpApi invalidation is per-call: `set({ ..., reactivityKeys: [...KEYS] })`).
+// Every atom the pages read, and the actions they take. Each query carries the `live` key: a
+// finished sync, a new activity line or any action refreshes what is on screen.
 
+import { useAtomSet } from "@effect/atom-react";
 import { sseAtom } from "@punktfunk/plugin-kit/react";
-import { EngineStatus, EVENTS_EVENT, EVENTS_PATH } from "@rom-manager/contract";
-import { AsyncResult, Atom } from "effect/unstable/reactivity";
-import { installedMockStatusStream } from "@/mocks/register";
+import {
+	ACTIVITY_EVENT,
+	ACTIVITY_PATH,
+	ActivityLine,
+	EngineStatus,
+	EVENTS_EVENT,
+	EVENTS_PATH,
+} from "@rom-manager/contract";
+import { toast } from "@unom/ui/toast";
+import { Cause, Exit } from "effect";
+import { AsyncResult, Atom, Reactivity } from "effect/unstable/reactivity";
+import { useCallback } from "react";
+import { errorText } from "@/lib/errors";
 import { apiModeAtom } from "@/mocks/scenario";
 import { Api, prefix } from "./client";
 
-// ── Queries ────────────────────────────────────────────────────────────────────
+export const LIVE = ["live"] as const;
 
-export const statusAtom = Api.query("status", "get", {
-	reactivityKeys: ["status"],
+// ── Queries ──
+
+export const homeAtom = Api.query("home", "get", { reactivityKeys: LIVE });
+export const activityAtom = Api.query("home", "activity", {
+	query: {},
+	reactivityKeys: LIVE,
 });
-
-export const configAtom = Api.query("config", "get", {
-	reactivityKeys: ["config"],
+export const systemsAtom = Api.query("systems", "list", {
+	reactivityKeys: LIVE,
 });
-
-export const previewAtom = Api.query("library", "preview", {
-	reactivityKeys: ["preview"],
-});
-
-export const platformsAtom = Api.query("catalog", "platforms", {
-	reactivityKeys: ["catalog"],
+export const platformsAtom = Api.query("systems", "platforms", {
 	timeToLive: "5 minutes",
 });
-
-export const emulatorsAtom = Api.query("catalog", "emulators", {
-	reactivityKeys: ["emulators"],
+export const sourcesAtom = Api.query("sources", "list", {
+	reactivityKeys: LIVE,
+});
+export const settingsAtom = Api.query("settings", "get", {
+	reactivityKeys: LIVE,
 });
 
-// ── Mutations + the keys they invalidate ───────────────────────────────────────
+export interface GamesFilter {
+	readonly q?: string;
+	readonly system?: string;
+	readonly source?: string;
+	readonly state?: string;
+	readonly limit: number;
+}
 
-export const saveConfig = Api.mutation("config", "put");
-/** A config save changes the desired state everywhere derived from it. */
-export const SAVE_CONFIG_KEYS = ["config", "preview", "status"] as const;
+/** One query per filter; the key is the filter as JSON so equal filters share an atom. */
+export const gamesAtom = Atom.family((key: string) => {
+	const f = JSON.parse(key) as GamesFilter;
+	return Api.query("games", "list", {
+		query: {
+			...(f.q ? { q: f.q } : {}),
+			...(f.system ? { system: f.system } : {}),
+			...(f.source ? { source: f.source } : {}),
+			...(f.state ? { state: f.state } : {}),
+			limit: String(f.limit),
+		},
+		reactivityKeys: LIVE,
+	});
+});
 
-export const runSync = Api.mutation("sync", "run");
-export const RUN_SYNC_KEYS = ["status", "preview"] as const;
+export const gameAtom = Atom.family((id: string) =>
+	Api.query("games", "get", { params: { id }, reactivityKeys: LIVE }),
+);
 
-export const runDetect = Api.mutation("catalog", "detect");
-export const RUN_DETECT_KEYS = ["emulators", "status"] as const;
+// ── Actions ──
 
-/** Folder requests do not mutate this plugin's views; the host stores the decision. */
-export const requestAccess = Api.mutation("access", "request");
+export const runSync = Api.mutation("home", "sync");
+export const patchGame = Api.mutation("games", "patch");
+export const resolveConflict = Api.mutation("games", "resolve");
+export const patchSystem = Api.mutation("systems", "patch");
+export const askInstall = Api.mutation("systems", "install");
+export const addSource = Api.mutation("sources", "add");
+export const patchSource = Api.mutation("sources", "patch");
+export const removeSource = Api.mutation("sources", "remove");
+export const testSource = Api.mutation("sources", "test");
+export const signIn = Api.mutation("sources", "signIn");
+export const patchSettings = Api.mutation("settings", "patch");
 
-// ── Live status (SSE with polling fallback) ────────────────────────────────────
+/**
+ * An action that refreshes the page when it lands and says what did not happen when it fails.
+ * Resolves to the answer, or `undefined` after a failure.
+ */
+export const useAction = <Arg extends object, A, E>(
+	fn: Atom.AtomResultFn<Arg & { readonly reactivityKeys?: unknown }, A, E>,
+	failure: string,
+) => {
+	const run = useAtomSet(fn, { mode: "promiseExit" });
+	return useCallback(
+		async (arg: Arg): Promise<A | undefined> => {
+			const exit = await run({ ...arg, reactivityKeys: LIVE });
+			if (Exit.isSuccess(exit)) return exit.value;
+			toast.error(failure, {
+				description: errorText(Cause.squash(exit.cause)),
+			});
+			return undefined;
+		},
+		[run, failure],
+	);
+};
 
-/** The real SSE feed. Only mounted in live mode (the mock branch never `get`s it). */
-const liveStatusStream = sseAtom({
+// ── Live feeds ──
+
+const statusFeed = sseAtom({
 	url: `${prefix}${EVENTS_PATH}`,
 	event: EVENTS_EVENT,
 	schema: EngineStatus,
 });
+const activityFeed = sseAtom({
+	url: `${prefix}${ACTIVITY_PATH}`,
+	event: ACTIVITY_EVENT,
+	schema: ActivityLine,
+});
 
-/**
- * The status frame stream, mode-independent: SSE in live mode, the fixture ticker in
- * mock mode. `undefined` until the first frame arrives.
- */
-export const statusStreamAtom: Atom.Atom<EngineStatus | undefined> = Atom.make(
-	(get) => {
-		if (get(apiModeAtom) === "mock") {
-			const mock = installedMockStatusStream();
-			return mock === undefined ? undefined : get(mock);
-		}
-		return get(liveStatusStream);
-	},
+const invalidate = Api.runtime.fn((_: undefined) =>
+	Reactivity.invalidate(LIVE),
 );
 
-/**
- * What pages actually render: the freshest engine status — the latest SSE frame once
- * one has arrived, the plain GET /api/status result before that (and as error/skeleton
- * source, since the SSE stream never fails).
- */
-export const liveStatusAtom: Atom.Atom<Atom.Type<typeof statusAtom>> =
-	Atom.make((get) => {
-		const frame = get(statusStreamAtom);
-		if (frame !== undefined) {
-			return AsyncResult.success<EngineStatus, Atom.Failure<typeof statusAtom>>(
-				frame,
-			);
-		}
-		return get(statusAtom);
+/** Mounted by the shell: refreshes the `live` queries when a sync ends or an activity line lands. */
+export const liveAtom = Atom.make((get) => {
+	if (get(apiModeAtom) === "mock") return null;
+	let syncing: boolean | undefined;
+	get.subscribe(statusFeed, (s) => {
+		if (s === undefined) return;
+		if (syncing === true && !s.syncing) get.set(invalidate, undefined);
+		syncing = s.syncing;
 	});
-
-// ── Status transitions → activity feed ─────────────────────────────────────────
-
-export type StatusEvent = {
-	readonly id: string;
-	readonly at: number;
-	readonly text: string;
-	readonly level: "info" | "warn" | "error";
-};
-
-const EVENT_LIMIT = 50;
-
-/**
- * Folds the status frame stream into a bounded activity list for the Overview feed —
- * client-side only, no history endpoint: connect, sync start/finish (with the report's
- * count), report warnings, detection runs.
- */
-export const statusEventsAtom: Atom.Atom<ReadonlyArray<StatusEvent>> =
-	Atom.make((get) => {
-		let prev: EngineStatus | undefined;
-		let items: ReadonlyArray<StatusEvent> = [];
-		let seq = 0;
-		get.subscribe(
-			statusStreamAtom,
-			(frame) => {
-				if (frame === undefined) return;
-				const next: Array<StatusEvent> = [];
-				const push = (text: string, level: StatusEvent["level"] = "info") =>
-					next.push({ id: `ev-${seq++}`, at: Date.now(), text, level });
-
-				if (prev === undefined) {
-					const n = frame.rootsConfigured;
-					push(`Engine connected — ${n} ROM ${n === 1 ? "source" : "sources"}`);
-					if (frame.syncing) push("Sync running");
-				} else {
-					if (!prev.syncing && frame.syncing) push("Sync started");
-					if (prev.syncing && !frame.syncing) {
-						const report = frame.lastReport;
-						if (report === null) {
-							push("Sync finished");
-						} else {
-							push(
-								`Reconciled ${report.included} ${report.included === 1 ? "title" : "titles"}`,
-							);
-							for (const warning of report.warnings) push(warning, "warn");
-							if (report.overWarn) {
-								push(
-									`Library is over the warning threshold (${report.included} entries)`,
-									"warn",
-								);
-							}
-						}
-					}
-					if (
-						frame.detectedAt !== null &&
-						frame.detectedAt !== prev.detectedAt
-					) {
-						push("Emulator detection finished");
-					}
-				}
-
-				prev = frame;
-				if (next.length > 0) {
-					items = [...items, ...next].slice(-EVENT_LIMIT);
-					get.setSelf(items);
-				}
-			},
-			{ immediate: true },
-		);
-		return items;
+	get.subscribe(activityFeed, (line) => {
+		if (line !== undefined) get.set(invalidate, undefined);
 	});
+	return null;
+});
+
+/** Whether a sync runs: the live feed once it speaks, Home's answer before. */
+export const syncingAtom = Atom.make((get) => {
+	if (get(apiModeAtom) === "live") {
+		const frame = get(statusFeed);
+		if (frame !== undefined) return frame.syncing;
+	}
+	const home = get(homeAtom);
+	return AsyncResult.isSuccess(home) && home.value.syncing;
+});

@@ -1,45 +1,40 @@
-// The app frame: kit router (flat routes, console deep-link bridge) inside the shared
-// PluginShell chrome. Pages own their data; the shell owns navigation + the toaster.
+// The app frame: the plugin's own router inside the shared PluginShell chrome. Pages own their
+// data; the shell owns navigation, the toaster and the live feeds.
 
-import { createPluginRouter, useIsEmbedded } from "@punktfunk/plugin-kit/react";
+import { useAtomMount } from "@effect/atom-react";
+import { useIsEmbedded } from "@punktfunk/plugin-kit/react";
 import {
 	PluginShell,
 	type PluginShellNavItem,
 } from "@unom/app-ui/plugin-shell";
-import {
-	FolderOpen,
-	Gamepad2,
-	LayoutDashboard,
-	Library,
-	Settings2,
-} from "lucide-react";
+import { Cpu, FolderOpen, Gamepad2, House, Settings2 } from "lucide-react";
 import type { FC } from "react";
-import { EmulatorsPage } from "@/pages/emulators";
-import { LibraryPage } from "@/pages/library";
-import { OverviewPage } from "@/pages/overview";
+import { liveAtom } from "@/data/atoms";
+import { GamePage } from "@/pages/game";
+import { GamesPage } from "@/pages/games";
+import { HomePage } from "@/pages/home";
 import { SettingsPage } from "@/pages/settings";
 import { SourcesPage } from "@/pages/sources";
-import { type PageProps, ROUTES, type Route } from "@/routes";
-
-const { usePluginRoute } = createPluginRouter(ROUTES, "overview");
+import { SystemsPage } from "@/pages/systems";
+import { gameOf, type Page, type PageProps, useRoute } from "@/routes";
 
 const NAV: ReadonlyArray<PluginShellNavItem> = [
-	{ id: "overview", label: "Overview", icon: LayoutDashboard },
-	{ id: "library", label: "Library", icon: Library },
+	{ id: "home", label: "Home", icon: House },
+	{ id: "games", label: "Games", icon: Gamepad2 },
+	{ id: "systems", label: "Systems", icon: Cpu },
 	{ id: "sources", label: "Sources", icon: FolderOpen },
-	{ id: "emulators", label: "Emulators", icon: Gamepad2 },
 	{ id: "settings", label: "Settings", icon: Settings2 },
 ];
 
-const PAGES: Record<Route, FC<PageProps>> = {
-	overview: OverviewPage,
-	library: LibraryPage,
+const PAGES: Record<Page, FC<PageProps>> = {
+	home: HomePage,
+	games: GamesPage,
+	systems: SystemsPage,
 	sources: SourcesPage,
-	emulators: EmulatorsPage,
 	settings: SettingsPage,
 };
 
-/** Only shown in a standalone tab — embedded in the console, the console is the chrome. */
+/** Only in a standalone tab; embedded, the console is the chrome. */
 const StandaloneHeader = () => (
 	<div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
 		<Gamepad2 className="size-4 text-primary" />
@@ -48,17 +43,23 @@ const StandaloneHeader = () => (
 );
 
 export const App = () => {
-	const { route, navigate } = usePluginRoute();
+	const { route, navigate } = useRoute();
 	const embedded = useIsEmbedded();
-	const Page = PAGES[route];
+	useAtomMount(liveAtom);
+	const game = gameOf(route);
+	const Page = game === undefined ? PAGES[route as Page] : undefined;
 	return (
 		<PluginShell
 			nav={NAV}
-			active={route}
-			onNavigate={(id) => navigate(id as Route)}
+			active={game === undefined ? route : "games"}
+			onNavigate={(id) => navigate(id as Page)}
 			standaloneHeader={embedded ? undefined : <StandaloneHeader />}
 		>
-			<Page navigate={navigate} />
+			{Page ? (
+				<Page navigate={navigate} />
+			) : (
+				<GamePage id={game ?? ""} navigate={navigate} />
+			)}
 		</PluginShell>
 	);
 };

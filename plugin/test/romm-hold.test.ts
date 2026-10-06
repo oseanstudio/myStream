@@ -4,76 +4,152 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { resolveConfig } from "@rom-manager/contract";
 import { Effect } from "effect";
-import { type Rom, trimRom } from "../src/domain/romm/client.js";
+import {
+	type Rom,
+	type RommClient,
+	trimRom,
+} from "../src/domain/romm/client.js";
+import { makeActivity } from "../src/services/activity.js";
 import type { Cache } from "../src/services/cache.js";
+import type { HostEmulators } from "../src/services/host.js";
 import { externalIdOfApp, hostIdsOf, rommHold } from "../src/services/romm.js";
+import { registryWith } from "./registry.js";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "romm-hold-"));
-afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
+const state = fs.mkdtempSync(path.join(os.tmpdir(), "romm-state-"));
+afterAll(() => {
+	fs.rmSync(root, { recursive: true, force: true });
+	fs.rmSync(state, { recursive: true, force: true });
+});
 
-const disc = (id: number, name: string) => ({
+const file = (id: number, rel: string, category: string) => ({
 	id,
-	file_name: name,
+	file_name: rel.split("/").pop() ?? rel,
 	file_size_bytes: 3,
-	full_path: `psx/Game/${name}`,
-	category: "game",
+	full_path: `switch/Zelda/${rel}`,
+	category,
 });
 
-const game: Rom = trimRom({
+const zelda: Rom = trimRom({
 	id: 5,
-	name: "Game",
-	fs_name: "Game",
-	fs_name_no_ext: "Game",
-	full_path: "psx/Game",
+	name: "Zelda",
+	fs_name: "Zelda",
+	fs_name_no_ext: "Zelda",
+	full_path: "switch/Zelda",
 	platform_id: 1,
-	platform_slug: "psx",
-	platform_fs_slug: "psx",
-	files: [disc(11, "Disc 1.chd"), disc(12, "Disc 2.chd")],
+	platform_slug: "switch",
+	platform_fs_slug: "switch",
+	files: [
+		file(11, "base/Zelda.nsp", "game"),
+		file(12, "update/Zelda v3.nsp", "update"),
+		file(13, "dlc/Zelda DLC.nsp", "dlc"),
+		file(14, "manual.pdf", "manual"),
+	],
 });
 
-const config = Effect.succeed(
-	resolveConfig({
-		sources: [
-			{
-				kind: "romm",
-				url: "https://romm.lan",
-				token: "rmm_x",
-				downloadFolder: root,
-			},
-		],
-	}),
-);
+const config = (saves: boolean) =>
+	Effect.succeed(
+		resolveConfig({
+			sources: [
+				{
+					kind: "romm",
+					url: "https://romm.lan",
+					token: "rmm_x",
+					downloadFolder: root,
+					deviceId: "dev-1",
+					saves,
+				},
+			],
+		}),
+	);
 
-const cacheWith = (roms: Rom[], hostIds?: Record<string, string>) => {
-	const value: Cache = {
+const cacheOf = (roms: Rom[]) => {
+	let value: Cache = {
 		romm: { "romm.lan": { at: 1, base: "https://romm.lan", roms } },
-		...(hostIds ? { hostIds } : {}),
+		hostIds: { "custom:5": "romm/romm.lan/5" },
 	};
-	return { get: Effect.succeed(value), update: () => Effect.void };
+	return {
+		get: Effect.sync(() => value),
+		update: (f: (c: Cache) => Cache) => Effect.sync(() => (value = f(value))),
+	};
 };
 
-const fakeClient = (asked: string[], detail?: Rom) => () => ({
-	romDetail: async (id: number) => {
-		asked.push(`detail ${id}`);
-		if (!detail) throw new Error("no detail");
-		return detail;
-	},
-	download: async (p: string, dest: string) => {
-		asked.push(p);
+const setup = (saves = false) => {
+	const calls: string[] = [];
+	// The files are here: the host waited for the download before the hold.
+	for (const f of zelda.files ?? []) {
+		const dest = path.join(
+			root,
+			"switch",
+			"5",
+			f.full_path.replace("switch/Zelda/", ""),
+		);
 		fs.mkdirSync(path.dirname(dest), { recursive: true });
 		fs.writeFileSync(dest, "abc");
-	},
-});
-
-const run = (app: string, deps: Parameters<typeof rommHold>[1]) =>
-	Effect.runPromise(rommHold(app, deps));
+	}
+	const client = {
+		romDetail: async () => zelda,
+		firmware: async () => [
+			{ id: 1, file_name: "prod.keys", file_size_bytes: 3 },
+			{
+				id: 2,
+				file_name: "gone.keys",
+				file_size_bytes: 3,
+				missing_from_fs: true,
+			},
+			{ id: 3, file_name: "../evil", file_size_bytes: 3 },
+		],
+		download: async (p: string, dest: string) => {
+			calls.push(`download ${p}`);
+			fs.mkdirSync(path.dirname(dest), { recursive: true });
+			fs.writeFileSync(dest, "key");
+		},
+		negotiate: async () => {
+			calls.push("negotiate");
+			return { session_id: 1, operations: [] };
+		},
+		saves: async () => [],
+		memoryCards: async () => [],
+		states: async () => [],
+		playing: async () => {},
+	} as unknown as RommClient;
+	const host = {
+		installContent: (
+			_e: string,
+			body: { kind: string; files: ReadonlyArray<string> },
+		) => {
+			calls.push(
+				`install ${body.kind} ${body.files.map((f) => path.basename(f)).join(",")}`,
+			);
+			return Effect.succeed(body.files.map(() => ({ outcome: "applied" })));
+		},
+		units: () => Effect.succeed([]),
+		exportUnits: () => Effect.succeed([]),
+	} as unknown as HostEmulators;
+	const cache = cacheOf([zelda]);
+	const activity = makeActivity(undefined);
+	return {
+		calls,
+		activity,
+		deps: {
+			config: config(saves),
+			cache,
+			registry: Effect.succeed(registryWith("ryujinx")),
+			client: () => client,
+			host,
+			activity,
+			stateDir: state,
+			deviceId: () => Effect.succeed("dev-1"),
+			emulatorOf: () => Effect.succeed("ryujinx" as string | undefined),
+		},
+	};
+};
 
 describe("the launch hold", () => {
 	test("reads our external id out of the host's game id", () => {
 		expect(externalIdOfApp("rom-manager:romm/romm.lan/5")).toBe(
 			"romm/romm.lan/5",
 		);
-		expect(externalIdOfApp("romm/romm.lan/5")).toBe("romm/romm.lan/5");
 		expect(
 			externalIdOfApp("rom-manager:snes/Chrono Trigger.sfc"),
 		).toBeUndefined();
@@ -90,70 +166,37 @@ describe("the launch hold", () => {
 		expect(ids).toEqual({ "custom:8718e33f247d": "romm/romm.lan/5" });
 		expect(externalIdOfApp("custom:8718e33f247d", ids)).toBe("romm/romm.lan/5");
 		expect(externalIdOfApp("custom:aaaa", ids)).toBeUndefined();
-		expect(externalIdOfApp("custom:8718e33f247d")).toBeUndefined();
 	});
 
-	test("another plugin's launch is not ours: nothing happens", async () => {
-		const asked: string[] = [];
-		await run("steam:570", {
-			config,
-			cache: cacheWith([game]),
-			client: fakeClient(asked),
-		});
-		expect(asked).toEqual([]);
+	test("stages the system's firmware, and installs the update and DLC once", async () => {
+		const s = setup();
+		await Effect.runPromise(rommHold("custom:5", s.deps));
+		expect(s.calls).toEqual([
+			"download /api/firmware/1/content/prod.keys",
+			"install update Zelda v3.nsp",
+			"install dlc Zelda DLC.nsp",
+		]);
+		expect(fs.readdirSync(path.join(state, "firmware", "switch"))).toEqual([
+			"prod.keys",
+		]);
+		// Again: the firmware is there and the add-ons are in.
+		s.calls.length = 0;
+		await Effect.runPromise(rommHold("custom:5", s.deps));
+		expect(s.calls).toEqual([]);
 	});
 
-	test("fetches only what is missing, by file id, then writes the playlist", async () => {
-		const dir = path.join(root, "psx", "5");
-		fs.mkdirSync(dir, { recursive: true });
-		fs.writeFileSync(path.join(dir, "Disc 1.chd"), "abc");
-		const asked: string[] = [];
-		await run("rom-manager:romm/romm.lan/5", {
-			config,
-			cache: cacheWith([game]),
-			client: fakeClient(asked),
-		});
-		expect(asked).toEqual(["/api/roms/12/files/content/Disc%202.chd"]);
-		expect(fs.readFileSync(path.join(dir, "Game.m3u"), "utf8")).toBe(
-			"Disc 1.chd\nDisc 2.chd\n",
-		);
+	test("syncs saves only where the source keeps them and the emulator's saves are known", async () => {
+		const s = setup(true);
+		await Effect.runPromise(rommHold("custom:5", s.deps));
+		expect(s.calls).toContain("negotiate");
+		const quiet = setup(false);
+		await Effect.runPromise(rommHold("custom:5", quiet.deps));
+		expect(quiet.calls).not.toContain("negotiate");
 	});
 
-	test("a complete title plays without the server", async () => {
-		const asked: string[] = [];
-		await run("rom-manager:romm/romm.lan/5", {
-			config,
-			cache: cacheWith([game]),
-			client: fakeClient(asked),
-		});
-		expect(asked).toEqual([]);
-	});
-
-	test("a title the cache lacks is asked for; a server no longer configured is refused", async () => {
-		const asked: string[] = [];
-		await run("rom-manager:romm/romm.lan/6", {
-			config,
-			cache: cacheWith([]),
-			client: fakeClient(asked, { ...game, id: 6 }),
-		});
-		expect(asked[0]).toBe("detail 6");
-		await expect(
-			run("rom-manager:romm/other.lan/6", {
-				config,
-				cache: cacheWith([]),
-				client: fakeClient([]),
-			}),
-		).rejects.toThrow("no longer configured");
-	});
-
-	test("a launch the host names by its own id downloads the title", async () => {
-		fs.rmSync(path.join(root, "psx", "5"), { recursive: true, force: true });
-		const asked: string[] = [];
-		await run("custom:8718e33f247d", {
-			config,
-			cache: cacheWith([game], { "custom:8718e33f247d": "romm/romm.lan/5" }),
-			client: fakeClient(asked),
-		});
-		expect(asked.length).toBeGreaterThan(0);
+	test("a title that isn't ours returns at once", async () => {
+		const s = setup();
+		await Effect.runPromise(rommHold("steam:570", s.deps));
+		expect(s.calls).toEqual([]);
 	});
 });

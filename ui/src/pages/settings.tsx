@@ -1,140 +1,149 @@
-// Settings — subscribes the config draft (raw edits, resolved display values) +
-// liveStatusAtom (the Files paths); mutates saveConfig via the sticky SaveBar.
+// Settings: what is left once folders, servers and systems carry their own choices — folder
+// watching, and the operator's own emulators under Advanced. The rest is `config.json` only.
 
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
-import type { RawConfig } from "@rom-manager/contract";
+import type { SettingsView } from "@rom-manager/contract";
 import { SettingsGroup, SettingsRow } from "@unom/app-ui/settings";
-import { CodeBlock } from "@unom/ui/code-block";
-import { InputNumber } from "@unom/ui/form/input-number";
+import { Button } from "@unom/ui/button";
+import { InputText } from "@unom/ui/form/input-text";
 import { Switch } from "@unom/ui/form/switch";
 import { Skeleton } from "@unom/ui/skeleton";
+import { Plus, Trash2 } from "lucide-react";
+import { useState } from "react";
 import { Gate } from "@/components/gate";
-import { SaveBar } from "@/components/save-bar";
-import { configAtom, liveStatusAtom, statusAtom } from "@/data/atoms";
-import { useConfigDraft } from "@/data/drafts";
+import { patchSettings, settingsAtom, useAction } from "@/data/atoms";
 import type { PageProps } from "@/routes";
 
-type SyncRaw = NonNullable<RawConfig["sync"]>;
+type Custom = SettingsView["custom"][number];
 
-const PageSkeleton = () => (
-	<div className="space-y-6">
-		<Skeleton className="h-52" />
-		<Skeleton className="h-72" />
-		<Skeleton className="h-40" />
-	</div>
-);
+const blank = (): Custom => ({
+	id: "",
+	name: "",
+	template: "",
+	supportsArchives: false,
+});
+
+/** The operator's own emulators; saved together, since a template may lean on another row. */
+const CustomEmulators = ({ initial }: { initial: ReadonlyArray<Custom> }) => {
+	const save = useAction(patchSettings, "Couldn't save the emulators.");
+	const [rows, setRows] = useState<Custom[]>([...initial]);
+	const dirty = JSON.stringify(rows) !== JSON.stringify(initial);
+	const set = (i: number, patch: Partial<Custom>) =>
+		setRows((r) => r.map((x, n) => (n === i ? { ...x, ...patch } : x)));
+	const valid = rows.every(
+		(r) => /^[a-z0-9][a-z0-9-]*$/.test(r.id) && r.name && r.template,
+	);
+	return (
+		<SettingsGroup
+			title="Your own emulators"
+			description="An emulator Punktfunk doesn't know, run by its command: the program first, {rom} where the game goes. Extra arguments follow. Pick it for a system under Systems."
+			footer={
+				<div className="flex gap-2">
+					<Button
+						variant="outline"
+						size="sm"
+						onClick={() => setRows((r) => [...r, blank()])}
+					>
+						<Plus className="size-4" />
+						Add
+					</Button>
+					<Button
+						size="sm"
+						disabled={!dirty || !valid}
+						onClick={() => void save({ payload: { custom: rows } })}
+					>
+						Save
+					</Button>
+				</div>
+			}
+		>
+			{rows.length === 0 ? (
+				<p className="py-2 text-sm text-muted-foreground">None.</p>
+			) : (
+				rows.map((r, i) => (
+					<div key={i} className="flex flex-wrap items-center gap-2 py-2">
+						<InputText
+							value={r.id}
+							onChange={(e) => set(i, { id: e.target.value })}
+							placeholder="id"
+							className="w-32 font-mono"
+							aria-label="Id"
+						/>
+						<InputText
+							value={r.name}
+							onChange={(e) => set(i, { name: e.target.value })}
+							placeholder="Name"
+							className="w-40"
+							aria-label="Name"
+						/>
+						<InputText
+							value={r.template}
+							onChange={(e) => set(i, { template: e.target.value })}
+							placeholder="/opt/emu/run --fullscreen {rom}"
+							className="min-w-64 flex-1 font-mono"
+							aria-label="Command"
+						/>
+						<label className="flex items-center gap-2 text-sm">
+							<Switch
+								checked={r.supportsArchives}
+								onCheckedChange={(c) =>
+									set(i, { supportsArchives: c === true })
+								}
+							/>
+							zip/7z
+						</label>
+						<Button
+							variant="ghost"
+							size="icon"
+							aria-label="Remove"
+							onClick={() => setRows((x) => x.filter((_, n) => n !== i))}
+						>
+							<Trash2 className="size-4" />
+						</Button>
+					</div>
+				))
+			)}
+		</SettingsGroup>
+	);
+};
 
 export const SettingsPage = (_: PageProps) => {
-	const config = useAtomValue(configAtom);
-	const retry = useAtomRefresh(configAtom);
-	const status = useAtomValue(liveStatusAtom);
-	const retryStatus = useAtomRefresh(statusAtom);
-	const draft = useConfigDraft();
-	const { resolved } = draft;
-
-	const patchSync = (patch: Partial<SyncRaw>) =>
-		draft.patch({ sync: { ...(draft.draft.sync ?? {}), ...patch } });
-
+	const result = useAtomValue(settingsAtom);
+	const retry = useAtomRefresh(settingsAtom);
+	const patch = useAction(patchSettings, "Couldn't change the setting.");
 	return (
-		<Gate result={config} skeleton={<PageSkeleton />} retry={retry}>
-			{() => (
+		<Gate
+			result={result}
+			skeleton={<Skeleton className="h-64" />}
+			retry={retry}
+		>
+			{(s) => (
 				<div className="space-y-6">
-					<SettingsGroup
-						title="Sync"
-						description="When and how the scanner reconciles your folders into the library."
-					>
+					<SettingsGroup title="Library">
 						<SettingsRow
 							label="Watch folders"
-							description="React to file changes immediately (polling stays on as the fallback)."
+							description="Sync when a game is added or removed in a folder, not only on the schedule."
 						>
 							<Switch
-								checked={resolved?.sync.watch ?? true}
-								onCheckedChange={(checked) =>
-									patchSync({ watch: checked === true })
-								}
-							/>
-						</SettingsRow>
-						<SettingsRow
-							label="Poll interval"
-							description="Minutes between full re-scans."
-						>
-							<InputNumber
-								className="w-28"
-								min={1}
-								value={resolved?.sync.pollMinutes ?? 15}
-								onChange={(pollMinutes) => patchSync({ pollMinutes })}
-							/>
-						</SettingsRow>
-						<SettingsRow
-							label="Debounce"
-							description="Milliseconds to wait after a file event before re-scanning."
-						>
-							<InputNumber
-								className="w-28"
-								min={0}
-								step={100}
-								value={resolved?.sync.debounceMs ?? 2000}
-								onChange={(debounceMs) => patchSync({ debounceMs })}
-							/>
-						</SettingsRow>
-						<SettingsRow
-							label="Warn threshold"
-							description="Warn when the library grows past this many entries."
-						>
-							<InputNumber
-								className="w-28"
-								min={1}
-								value={resolved?.sync.warnEntries ?? 2000}
-								onChange={(warnEntries) => patchSync({ warnEntries })}
-							/>
-						</SettingsRow>
-						<SettingsRow
-							label="Max entries"
-							description="Hard cap — entries beyond it are truncated."
-						>
-							<InputNumber
-								className="w-28"
-								min={1}
-								value={resolved?.sync.maxEntries ?? 5000}
-								onChange={(maxEntries) => patchSync({ maxEntries })}
-							/>
-						</SettingsRow>
-						<SettingsRow
-							label="Close game on stream end"
-							description="Stop the emulator when the streaming session ends."
-						>
-							<Switch
-								checked={resolved?.sync.closeOnEnd ?? false}
-								onCheckedChange={(checked) =>
-									patchSync({ closeOnEnd: checked === true })
+								checked={s.watch}
+								onCheckedChange={(c) =>
+									void patch({ payload: { watch: c === true } })
 								}
 							/>
 						</SettingsRow>
 					</SettingsGroup>
-
+					<CustomEmulators key={JSON.stringify(s.custom)} initial={s.custom} />
 					<SettingsGroup
 						title="Files"
-						description="Where this plugin keeps its state on the host."
+						description="Polling, debounce and the library limits are set in the config file."
 					>
-						<Gate
-							result={status}
-							skeleton={<Skeleton className="h-20" />}
-							retry={retryStatus}
-						>
-							{(s) => (
-								<CodeBlock copy>
-									{`dir:    ${s.paths.dir}\nconfig: ${s.paths.config}\ncache:  ${s.paths.cache}`}
-								</CodeBlock>
-							)}
-						</Gate>
+						<SettingsRow label="Config">
+							<code className="text-sm">{s.paths.config}</code>
+						</SettingsRow>
+						<SettingsRow label="Cache">
+							<code className="text-sm">{s.paths.cache}</code>
+						</SettingsRow>
 					</SettingsGroup>
-
-					<SaveBar
-						dirty={draft.dirty}
-						saving={draft.saving}
-						onSave={draft.save}
-						onDiscard={draft.discard}
-					/>
 				</div>
 			)}
 		</Gate>

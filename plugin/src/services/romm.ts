@@ -1,13 +1,15 @@
 // The RomM side of a sync and a launch. `scanRomm` lists every configured server as candidates,
-// falling back to the last list a server gave when it is unreachable. `rommHold` runs while the
-// host holds a launch: it fetches whatever of the title's files are missing, from the cached ROM
-// when the server is away, and lets an oversized download finish in the background.
+// falling back to the last list a server gave when it is unreachable. Downloads run through the
+// host's install interface; by the time a launch is held its files are here, and the hold stages
+// the platform's firmware, installs the title's add-ons and brings its saves down.
 import * as fs from "node:fs";
+import * as path from "node:path";
 import type { Config, Skipped } from "@rom-manager/contract";
 import { Effect, Result } from "effect";
-import { resolvePlatforms } from "../domain/platforms.js";
+import type { Registry } from "../domain/registry.js";
 import {
 	externalIdFor,
+	platformOfRom,
 	romIdOf,
 	rommCandidates,
 	title,
@@ -20,20 +22,19 @@ import {
 	type RommClient,
 	serverKey,
 } from "../domain/romm/client.js";
-import { stageFirmware } from "../domain/romm/firmware.js";
 import {
-	isComplete,
+	ADDON_KINDS,
 	type Layout,
 	layoutOf,
 	missing,
 	writePlaylist,
 } from "../domain/romm/layout.js";
 import { localCopies } from "../domain/romm/link.js";
-import { platformIdForSlug } from "../domain/romm/platforms.js";
 import type { RomCandidate } from "../domain/scanner.js";
+import type { Activity } from "./activity.js";
 import type { Cache } from "./cache.js";
-import { type PrepareHost, prepareEmulator } from "./prepare.js";
-import { emulatorFor, pullAndArm, type SaveSyncDeps } from "./saves.js";
+import type { HostEmulators } from "./host.js";
+import { pullSaves, type SaveDeps } from "./saves.js";
 
 /** The slice of the cache store the RomM side touches. */
 export interface CacheLike {
@@ -50,17 +51,19 @@ export interface RommScan {
 	lines: string[];
 }
 
+export type Source = Config["sources"][number];
+
 /** A source with everything a scan needs, or why it is not scanned. */
-const ready = (
-	source: Config["sources"][number],
+export const ready = (
+	source: Source,
 ): { base: string; key: string; root: string; token: string } | string => {
 	if (!source.enabled) return "";
 	const base = baseUrl(source.url);
 	if (!base || !source.token.trim()) {
-		return `romm ${source.url || "(no address)"}: needs a server address and a client API token`;
+		return `${source.url || "A RomM server"} isn't signed in yet. Sign in under Sources.`;
 	}
 	if (!source.downloadFolder?.trim()) {
-		return `romm ${base}: choose a download folder before its titles are listed`;
+		return `${base}: choose where its games download before they are listed.`;
 	}
 	return {
 		base,
@@ -76,6 +79,7 @@ const DETAILS_AT_ONCE = 4;
 export const scanRomm = (
 	config: Config,
 	cache: CacheLike,
+	registry: Registry,
 	fetchImpl?: Fetch,
 	local: ReadonlyArray<RomCandidate> = [],
 ): Effect.Effect<RommScan> =>
@@ -86,8 +90,6 @@ export const scanRomm = (
 			skipped: [],
 			lines: [],
 		};
-		if (config.sources.length === 0) return out;
-		const platforms = resolvePlatforms(config.platforms);
 		for (const source of config.sources) {
 			const r = ready(source);
 			if (typeof r === "string") {
@@ -97,11 +99,16 @@ export const scanRomm = (
 			const client = makeClient(r.base, r.token, fetchImpl);
 			const fetched = yield* Effect.tryPromise({
 				try: async () => {
+					const version = await client.heartbeat().catch(() => "");
 					const list = await client.platforms();
 					const ids = list
-						.filter((p) => platformIdForSlug(p.slug, p.fs_slug) !== undefined)
+						.filter(
+							(p) =>
+								registry.find(p.slug) !== undefined ||
+								registry.find(p.fs_slug) !== undefined,
+						)
 						.map((p) => p.id);
-					return client.roms(ids);
+					return { version, roms: await client.roms(ids) };
 				},
 				catch: (e) => e,
 			}).pipe(Effect.result);
@@ -110,12 +117,12 @@ export const scanRomm = (
 			if (Result.isSuccess(fetched)) {
 				// A title on disk here needs no file list; one that is a single file neither. The rest
 				// ask for theirs once, and keep it until RomM says the title changed.
-				const onDisk = localCopies(fetched.success, out.local);
+				const onDisk = localCopies(fetched.success.roms, out.local, registry);
 				const before = new Map(
 					((yield* cache.get).romm?.[r.key]?.roms ?? []).map((x) => [x.id, x]),
 				);
-				const filled = yield* Effect.forEach(
-					fetched.success,
+				roms = yield* Effect.forEach(
+					fetched.success.roms,
 					(rom) => {
 						if (onDisk.has(rom.id) || rom.has_simple_single_file === true) {
 							return Effect.succeed(rom);
@@ -133,28 +140,51 @@ export const scanRomm = (
 					},
 					{ concurrency: DETAILS_AT_ONCE },
 				);
-				roms = filled;
 				yield* cache
 					.update((c) => ({
 						...c,
 						romm: {
 							...c.romm,
-							[r.key]: { at: Date.now(), base: r.base, roms: [...roms] },
+							[r.key]: {
+								at: Date.now(),
+								base: r.base,
+								roms: [...roms],
+								...(fetched.success.version
+									? { version: fetched.success.version }
+									: {}),
+							},
 						},
 					}))
 					.pipe(Effect.ignore);
 			} else {
 				const last = (yield* cache.get).romm?.[r.key];
 				roms = last?.roms ?? [];
+				const error = String(fetched.failure);
+				yield* cache
+					.update((c) => ({
+						...c,
+						romm: {
+							...c.romm,
+							[r.key]: {
+								at: last?.at ?? 0,
+								base: r.base,
+								roms: [...roms],
+								...(last?.version ? { version: last.version } : {}),
+								error,
+								failedAt: Date.now(),
+							},
+						},
+					}))
+					.pipe(Effect.ignore);
 				out.lines.push(
-					`romm ${r.base}: ${String(fetched.failure)} — ${
+					`romm ${r.base}: ${error} — ${
 						last
 							? `listing the ${roms.length} titles it gave last time`
 							: "nothing listed yet"
 					}`,
 				);
 			}
-			const copies = localCopies(roms, out.local);
+			const copies = localCopies(roms, out.local, registry);
 			out.local = out.local.map((c) => {
 				const rom = roms.find((x) => copies.get(x.id) === c);
 				return rom
@@ -175,7 +205,7 @@ export const scanRomm = (
 				base: r.base,
 				serverKey: r.key,
 				root: r.root,
-				platforms,
+				registry,
 			});
 			out.candidates.push(...built.candidates);
 			out.skipped.push(...built.skipped);
@@ -217,7 +247,20 @@ export const hostIdsOf = (
 		}),
 	);
 
-/** A title's download under way. A launch, an install click, a pause and a cancel reach the same one. */
+/** The host's ids for our local titles no server lists. */
+export const localIdsOf = (
+	rows: ReadonlyArray<{ id: string; external_id?: string }>,
+	links: Readonly<Record<string, unknown>> = {},
+): Record<string, string> =>
+	Object.fromEntries(
+		rows.flatMap((r) =>
+			r.external_id && !romIdOf(r.external_id) && !links[r.external_id]
+				? [[`custom:${r.id}`, r.external_id]]
+				: [],
+		),
+	);
+
+/** A title's download under way. An install click, a pause and a cancel reach the same one. */
 export interface Job {
 	done: Promise<void>;
 	readonly abort: AbortController;
@@ -310,11 +353,10 @@ export const startDownload = (
 			},
 		)
 		.finally(() => inFlight.delete(id));
-	// Past the hold nobody awaits it; an unhandled rejection would end the plugin.
+	// Nobody may await it; an unhandled rejection would end the plugin.
 	job.done.catch((e) => {
-		if (!job.stop) {
+		if (!job.stop)
 			console.warn(`romm: ${title(rom)} did not download — ${String(e)}`);
-		}
 	});
 	inFlight.set(id, job);
 	return job;
@@ -323,32 +365,29 @@ export const startDownload = (
 export interface HoldDeps {
 	readonly config: Effect.Effect<Config, unknown>;
 	readonly cache: CacheLike;
+	readonly registry: Effect.Effect<Registry, unknown>;
 	readonly fetchImpl?: Fetch;
 	/** Test seam: the client for a server. */
-	readonly client?: (
-		base: string,
-		token: string,
-	) => Pick<RommClient, "download" | "romDetail"> &
-		Partial<Pick<RommClient, "firmware">>;
-	/** Save sync around the session; absent in tests that only download. */
-	readonly saves?: Pick<SaveSyncDeps, "detect" | "env" | "walk">;
-	/** Ask the host to let this plugin write into a folder; true when it may already. */
-	readonly requestWrite?: (path: string) => Effect.Effect<boolean>;
-	/** Ask the host to make the emulator ready; absent in tests that only download. */
-	readonly prepare?: PrepareHost;
-	/**
-	 * This plugin's state directory as it sees it. RomM's firmware is staged under
-	 * `firmware/<platform>` there, and named to the host by that relative path: the sandbox
-	 * mounts the directory somewhere the host does not.
-	 */
-	readonly stateDir?: string;
+	readonly client?: (base: string, token: string) => RommClient;
+	readonly host: HostEmulators;
+	readonly activity: Activity;
+	/** This plugin's state folder as it sees it; firmware is staged in `firmware/<platform>`. */
+	readonly stateDir: string;
+	/** The RomM device this host is, for a server; registered on first use. */
+	readonly deviceId: (
+		source: Source,
+		client: RommClient,
+	) => Effect.Effect<string, unknown>;
+	/** The emulator a title launches with, as the reconcile decides it. */
+	readonly emulatorOf: (
+		externalId: string,
+		platform: string,
+	) => Effect.Effect<string | undefined>;
 }
 
 /** A folder game's launch file is the one its platform's marker names (`code/*.rpx`). */
-export const markersFor = (config: Config, rom: Rom) =>
-	resolvePlatforms(config.platforms).get(
-		platformIdForSlug(rom.platform_slug, rom.platform_fs_slug) ?? "",
-	)?.folder?.markers;
+export const markersFor = (registry: Registry, rom: Rom) =>
+	platformOfRom(registry, rom)?.folder?.markers;
 
 /**
  * What one of our RomM titles needs: its server's settings, its cached record and a client.
@@ -373,141 +412,249 @@ export const resolveRomm = (
 		const r = source
 			? ready(source)
 			: "this RomM server is no longer configured";
-		if (typeof r === "string") {
+		if (typeof r === "string" || !source) {
 			return yield* Effect.fail(
-				new Error(r || "this RomM source is switched off"),
+				new Error(
+					(typeof r === "string" && r) || "this RomM source is switched off",
+				),
 			);
 		}
 		const cached = (yield* deps.cache.get).romm?.[r.key]?.roms.find(
 			(rom) => rom.id === ref.romId,
 		);
-		const client = (deps.client ?? makeClient)(r.base, r.token, deps.fetchImpl);
+		const client = (
+			deps.client ?? ((b, t) => makeClient(b, t, deps.fetchImpl))
+		)(r.base, r.token);
 		return { ref, config, source, r, cached, client };
 	});
 
+/** Firmware RomM keeps for the platform, staged for the host, files it lost left out. */
+const stageFirmware = (client: RommClient, platformId: number, dir: string) =>
+	Effect.tryPromise(async () => {
+		const files = (await client.firmware(platformId)).filter(
+			(f) =>
+				!f.missing_from_fs &&
+				f.file_name !== "" &&
+				!/[\\/]/.test(f.file_name) &&
+				!f.file_name.startsWith("."),
+		);
+		if (files.length === 0) return 0;
+		fs.mkdirSync(dir, { recursive: true });
+		for (const f of files) {
+			const dest = path.join(dir, f.file_name);
+			try {
+				if (fs.statSync(dest).size === f.file_size_bytes) continue;
+			} catch {}
+			await client.download(
+				`/api/firmware/${f.id}/content/${encodeURIComponent(f.file_name)}`,
+				dest,
+			);
+		}
+		return files.length;
+	});
+
+/** Files of `bios/<platform>` in a library folder, staged for the host like a server's. */
+export const stageLocalBios = (
+	biosDirs: ReadonlyArray<string>,
+	dir: string,
+) => {
+	let n = 0;
+	for (const from of biosDirs) {
+		let names: string[] = [];
+		try {
+			names = fs.readdirSync(from);
+		} catch {
+			continue;
+		}
+		for (const name of names) {
+			const src = path.join(from, name);
+			try {
+				if (!fs.statSync(src).isFile()) continue;
+				fs.mkdirSync(dir, { recursive: true });
+				const dest = path.join(dir, name);
+				if (
+					!fs.existsSync(dest) ||
+					fs.statSync(dest).size !== fs.statSync(src).size
+				) {
+					fs.copyFileSync(src, dest);
+				}
+				n++;
+			} catch {}
+		}
+	}
+	return n;
+};
+
 /**
- * The `game.launching` hold. Not ours, or already complete on disk: returns at once. Otherwise the
- * files download while the host waits; past the hold they keep going, so the next launch finds
- * the game ready.
+ * A title's add-ons handed to its emulator once each: `files` are absolute paths by kind. What
+ * the emulator can't take is said once, in the activity.
+ */
+export const installAddons = (
+	p: {
+		externalId: string;
+		title: string;
+		emulator: string;
+		platform: string;
+		files: Readonly<
+			Partial<Record<(typeof ADDON_KINDS)[number], ReadonlyArray<string>>>
+		>;
+	},
+	deps: Pick<HoldDeps, "host" | "cache" | "activity" | "registry">,
+) =>
+	Effect.gen(function* () {
+		const registry = yield* deps.registry;
+		const can = registry.emulators.get(p.emulator)?.content?.[p.platform] ?? [];
+		const done = (yield* deps.cache.get).addons ?? {};
+		for (const kind of ADDON_KINDS) {
+			const all = p.files[kind] ?? [];
+			const key = (f: string) => {
+				let size = 0;
+				try {
+					size = fs.statSync(f).size;
+				} catch {}
+				return `${p.emulator}/${f}@${size}`;
+			};
+			const todo = all.filter((f) => done[key(f)] === undefined);
+			if (todo.length === 0) continue;
+			if (!can.includes(kind)) {
+				yield* deps.cache
+					.update((c) => ({
+						...c,
+						addons: {
+							...c.addons,
+							...Object.fromEntries(todo.map((f) => [key(f), 0])),
+						},
+					}))
+					.pipe(Effect.ignore);
+				deps.activity.add({
+					level: "warn",
+					game: p.externalId,
+					text: `${p.title} — its ${kind === "dlc" ? "DLC" : "update"} downloaded; this emulator installs it itself`,
+				});
+				continue;
+			}
+			const steps = yield* deps.host.installContent(p.emulator, {
+				platform: p.platform,
+				kind,
+				files: todo,
+			});
+			const failed = steps.filter((s) => s.outcome === "failed");
+			yield* deps.cache
+				.update((c) => ({
+					...c,
+					addons: {
+						...c.addons,
+						...Object.fromEntries(todo.map((f) => [key(f), Date.now()])),
+					},
+				}))
+				.pipe(Effect.ignore);
+			deps.activity.add({
+				level: failed.length > 0 ? "warn" : "info",
+				game: p.externalId,
+				text:
+					failed.length > 0
+						? `${p.title} — ${failed.length} add-on${failed.length > 1 ? "s" : ""} didn't install: ${failed[0]?.note ?? ""}`
+						: `${p.title} — ${kind === "dlc" ? "DLC" : "update"} installed`,
+			});
+		}
+	}).pipe(
+		Effect.catch((e) =>
+			Effect.logWarning(`add-ons: ${p.title} — ${String(e)}`),
+		),
+	);
+
+/**
+ * The `game.launching` hold for a RomM title (or a local copy of one). Not ours: returns at once.
+ * Firmware, add-ons and saves are made ready; a launch never fails on any of them.
  */
 export const rommHold = (
 	app: string | null | undefined,
 	deps: HoldDeps,
 ): Effect.Effect<void, Error> =>
 	Effect.gen(function* () {
-		const externalId = externalIdOfApp(app, (yield* deps.cache.get).hostIds);
+		const c0 = yield* deps.cache.get;
+		const externalId = externalIdOfApp(app, c0.hostIds);
 		if (!externalId) return;
 		const t = yield* resolveRomm(externalId, deps);
 		if (!t) return;
-		const { ref, config, source, r, cached, client } = t;
-		const markersOf = (rom: Rom) => markersFor(config, rom);
-		// The emulator made ready, then saves, so both are there when the game starts; neither
-		// blocks the launch. The server's firmware is staged first, for the host to put in place.
-		const prepare = deps.prepare;
-		const readyEmulator = (rom: Rom) =>
-			prepare
-				? Effect.gen(function* () {
-						const emulator = emulatorFor(config, rom, externalId);
-						if (!emulator) return;
-						const rel = `firmware/${rom.platform_fs_slug || rom.platform_slug}`;
-						const stateDir = deps.stateDir;
-						const staged =
-							stateDir && "firmware" in client
-								? yield* Effect.tryPromise(() =>
-										stageFirmware(
-											client as RommClient,
-											rom.platform_id,
-											`${stateDir}/${rel}`,
-										),
-									).pipe(
-										Effect.catch((e) =>
-											Effect.logWarning(
-												`firmware: RomM's firmware didn't download — ${String(e)}`,
-											).pipe(Effect.as(false)),
-										),
-									)
-								: false;
-						yield* prepareEmulator(prepare, emulator, {
-							platform: rom.platform_slug,
-							...(staged ? { firmware_dir: rel } : {}),
-						});
-					})
-				: Effect.void;
-		const syncSaves = (rom: Rom, layoutDir: string) =>
-			readyEmulator(rom).pipe(
-				Effect.andThen(
-					deps.saves && source?.saves && "saves" in client
-						? pullAndArm(
-								{ externalId, rom, layoutDir, client: client as RommClient },
-								{
-									config: deps.config,
-									cache: deps.cache,
-									...deps.saves,
-									...(deps.requestWrite
-										? { requestWrite: deps.requestWrite }
-										: {}),
-								},
-							)
-						: Effect.void,
-				),
-			);
-		// A copy on this host's own disk: nothing to fetch, only its saves travel.
-		const copy = Object.values((yield* deps.cache.get).links ?? {}).find(
+		const { ref, source, r, cached, client } = t;
+		const registry = yield* deps.registry.pipe(
+			Effect.mapError((e) => new Error(String(e))),
+		);
+		const rom =
+			cached ??
+			(yield* Effect.tryPromise({
+				try: () => client.romDetail(ref.romId),
+				catch: (e) =>
+					new Error(`RomM didn't answer for this title — ${String(e)}`),
+			}));
+		const platform = platformOfRom(registry, rom);
+		if (!platform) return;
+		const copy = Object.values(c0.links ?? {}).find(
 			(l) => l.remote === externalId,
 		);
-		if (copy) {
-			const rom =
-				cached ??
-				(yield* Effect.tryPromise({
-					try: () => client.romDetail(ref.romId),
-					catch: (e) =>
-						new Error(`RomM didn't answer for this title — ${String(e)}`),
-				}));
-			yield* syncSaves(rom, copy.dir);
-			return;
+		const layout = copy
+			? undefined
+			: layoutOf(rom, r.root, platform.folder?.markers);
+		if (layout && missing(layout).length > 0) {
+			deps.activity.add({
+				level: "warn",
+				game: externalId,
+				text: `${title(rom)} — started before its files finished downloading`,
+			});
 		}
-		// Complete on disk: no server needed, so a title plays through an outage.
-		if (cached) {
-			const l = layoutOf(cached, r.root, markersOf(cached));
-			if (l && isComplete(l)) {
-				yield* syncSaves(cached, l.dir);
-				return;
-			}
-		}
-		const rom = cached?.files?.length
-			? cached
-			: yield* Effect.tryPromise({
-					try: () => client.romDetail(ref.romId),
-					catch: (e) =>
-						new Error(`RomM didn't answer for this title — ${String(e)}`),
-				});
-		const layout = layoutOf(rom, r.root, markersOf(rom));
-		if (!layout) {
-			return yield* Effect.fail(
-				new Error(`${title(rom)}: its file names aren't safe to write`),
+		const emulator = yield* deps.emulatorOf(externalId, platform.id);
+		if (!emulator) return;
+		const staged = yield* stageFirmware(
+			client,
+			rom.platform_id,
+			path.join(deps.stateDir, "firmware", platform.id),
+		).pipe(Effect.orElseSucceed(() => 0));
+		if (staged > 0)
+			yield* Effect.logDebug(
+				`firmware: ${staged} file(s) staged for ${platform.id}`,
+			);
+		if (layout?.addons) {
+			yield* installAddons(
+				{
+					externalId,
+					title: title(rom),
+					emulator,
+					platform: platform.id,
+					files: Object.fromEntries(
+						Object.entries(layout.addons).map(([k, rels]) => [
+							k,
+							(rels ?? []).map((rel) => path.join(layout.dir, rel)),
+						]),
+					),
+				},
+				deps,
 			);
 		}
-		if (isComplete(layout)) {
-			yield* syncSaves(rom, layout.dir);
-			return;
-		}
-		try {
-			fs.mkdirSync(layout.dir, { recursive: true });
-		} catch (e) {
-			return yield* Effect.fail(
-				new Error(
-					`Couldn't create ${layout.dir} — ${String(e)}. Allow ROM Manager to write to the download folder.`,
-				),
-			);
-		}
-		const id = externalIdFor(r.key, rom.id);
-		if (!inFlight.has(id)) {
-			yield* Effect.logInfo(`romm: downloading ${title(rom)}`);
-		}
-		const job = startDownload(id, client, rom, layout);
-		yield* Effect.tryPromise({
-			try: () => job.done,
-			catch: (e) => new Error(`${title(rom)} didn't download — ${String(e)}`),
-		});
-		yield* syncSaves(rom, layout.dir);
+		if (!source.saves) return;
+		const deviceId = yield* deps
+			.deviceId(source, client)
+			.pipe(Effect.orElseSucceed(() => undefined));
+		if (!deviceId) return;
+		const saveDeps: SaveDeps = {
+			host: deps.host,
+			client,
+			deviceId,
+			cache: deps.cache,
+			stateDir: deps.stateDir,
+			activity: deps.activity,
+		};
+		if (!registry.emulators.get(emulator)?.saves?.includes(platform.id)) return;
+		yield* pullSaves(
+			{
+				externalId,
+				title: title(rom),
+				romId: rom.id,
+				server: r.key,
+				emulator,
+				platform: platform.id,
+				...(copy ? { game: copy.dir } : layout ? { game: layout.dir } : {}),
+			},
+			saveDeps,
+		);
 	});

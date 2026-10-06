@@ -3,11 +3,10 @@
 // cli.ts) does the I/O (scan, detect) and hands the results here.
 
 import type { ProviderEntry } from "@punktfunk/plugin-kit/wire";
-import type { Config, GameOverride } from "@rom-manager/contract";
-import { type DetectedEmulator, resolveEmulators } from "./emulators.js";
+import type { Config, GameOverride, Platform } from "@rom-manager/contract";
+import type { DetectedEmulator } from "./emulators.js";
 import { type EffectiveLaunch, resolveLaunch } from "./launch.js";
-import { type Platform, resolvePlatforms } from "./platforms.js";
-import type { Os } from "./quote.js";
+import { idSpelling, type Registry } from "./registry.js";
 import type { RomCandidate } from "./scanner.js";
 import {
 	dedupeKey,
@@ -59,6 +58,8 @@ export interface DesiredResult {
 	missingCores: string[];
 	/** Local titles a RomM server lists too: our external id → RomM's, and the folder on disk. */
 	links: Record<string, { remote: string; dir: string }>;
+	/** Each listed or skipped title's system and folder, by external id. */
+	titles: Record<string, { platform: string; dir: string; source: string }>;
 }
 
 /** Last path segment, for either separator — the host may be Windows and the paths are its own. */
@@ -84,6 +85,7 @@ export const effectiveLaunch = (
 const rootOrdinals = (config: Config): Map<string, Map<string, number>> => {
 	const perPlatform = new Map<string, string[]>();
 	for (const r of config.roots) {
+		if (!r.platform) continue;
 		const list = perPlatform.get(r.platform) ?? [];
 		if (!list.includes(r.dir)) list.push(r.dir);
 		perPlatform.set(r.platform, list);
@@ -98,28 +100,31 @@ const rootOrdinals = (config: Config): Map<string, Map<string, number>> => {
 
 /**
  * The stable `external_id` for a candidate: `<platform>/<relpath>`, with a `<root-ordinal>/` segment
- * inserted only when the platform has multiple roots (design §4).
+ * inserted only when the platform has multiple roots. A platform ROM Manager once called otherwise
+ * keeps that spelling (`ps1/…`), so a title keeps its host id, stats and art.
  */
 const externalIdFor = (
 	candidate: RomCandidate,
 	ordinals: Map<string, Map<string, number>>,
 ): string => {
 	const ord = ordinals.get(candidate.platform)?.get(candidate.rootDir);
+	const id = idSpelling(candidate.platform);
 	return ord === undefined
-		? `${candidate.platform}/${candidate.relPath}`
-		: `${candidate.platform}/${ord}/${candidate.relPath}`;
+		? `${id}/${candidate.relPath}`
+		: `${id}/${ord}/${candidate.relPath}`;
 };
 
 /** Enumerate the titles a scan yields after excludes and optional region dedupe. Pure and cheap. */
 export const enumerateTitles = (
 	config: Config,
 	scan: RomCandidate[],
+	registry: Registry,
 ): {
 	survivors: EnumeratedTitle[];
 	skipped: Skipped[];
 	excluded: { external_id: string; title: string }[];
 } => {
-	const platforms = resolvePlatforms(config.platforms);
+	const platforms = registry.platforms;
 	const ordinals = rootOrdinals(config);
 	const skipped: Skipped[] = [];
 	const excluded: { external_id: string; title: string }[] = [];
@@ -204,17 +209,21 @@ export const computeDesired = (params: {
 	config: Config;
 	scan: RomCandidate[];
 	detected: DetectedEmulator[];
-	os: Os;
+	registry: Registry;
 	/** Titles a source dropped before the scan (a RomM system nothing here plays), for the report. */
 	skipped?: Skipped[];
 }): DesiredResult => {
-	const { config, scan, detected, os } = params;
-	const defs = resolveEmulators(config.emulators);
+	const { config, scan, detected, registry } = params;
+	const custom = new Map((config.emulators ?? []).map((e) => [e.id, e]));
 	const detectedMap = new Map<string, DetectedEmulator>(
 		detected.map((d) => [d.id, d]),
 	);
 
-	const { survivors, skipped, excluded } = enumerateTitles(config, scan);
+	const { survivors, skipped, excluded } = enumerateTitles(
+		config,
+		scan,
+		registry,
+	);
 	skipped.unshift(...(params.skipped ?? []));
 	const warnings: string[] = [];
 
@@ -224,17 +233,12 @@ export const computeDesired = (params: {
 	// user), and one of them anywhere in the payload refuses the entire reconcile — so honouring
 	// this option would cost the operator their whole library rather than one feature. Say so once,
 	// here, where the warning rides the sync report the UI already renders.
-	if (config.sync.closeOnEnd) {
-		warnings.push(
-			"sync.closeOnEnd is ignored: closing the emulator at stream end needs a `prep` command, " +
-				"which only the operator's admin token may publish. Entries are synced without it.",
-		);
-	}
 	const missing = new Set<string>();
 	const missingCores = new Set<string>();
 	for (const p of survivors) {
 		const launch = effectiveLaunch(p.platform, config, p.override);
-		if (!detectedMap.has(launch.emulator) && defs.has(launch.emulator)) {
+		const emu = registry.emulators.get(launch.emulator);
+		if (!detectedMap.has(launch.emulator) && emu?.offered) {
 			missing.add(launch.emulator);
 		}
 		const ra = detectedMap.get(launch.emulator);
@@ -251,8 +255,9 @@ export const computeDesired = (params: {
 			candidate: p.candidate,
 			launch,
 			detected: detectedMap,
-			defs,
-			os,
+			archives: (id) => registry.emulators.get(id)?.archives === true,
+			custom,
+			catalog: (id) => registry.emulators.has(id),
 		});
 		const remote = p.candidate.remote;
 		const title = p.override?.title ?? remote?.title ?? p.parsed.displayTitle;
@@ -272,12 +277,11 @@ export const computeDesired = (params: {
 		} = {
 			external_id: p.externalId,
 			title,
-			// The entry names a template in THIS package's manifest and the values for it. The
-			// host checks each value and builds the argv; no command line exists on our side, and
-			// `kind: "command"` is refused from a plugin outright — that is the operator's field.
+			// The entry names an emulator and a game (or the `custom` template); the host checks
+			// each value and builds the argv. No command line exists on our side.
 			launch: {
-				kind: "exec",
-				value: resolution.plan.template,
+				kind: resolution.plan.kind,
+				value: resolution.plan.value,
 				args: [...resolution.plan.args],
 			},
 			// Library metadata (host GameMeta, flat on the wire): the two fields a ROM
@@ -307,15 +311,15 @@ export const computeDesired = (params: {
 		// host spawns is a wrapper that exits, and without a hint the host has nothing left to watch
 		// — so "end the session when the game exits" and "end the game when the session ends" both
 		// go quiet. For a ROM the playing process IS the emulator, so its binary is the signal.
-		const emu = detectedMap.get(launch.emulator);
+		const copy = detectedMap.get(launch.emulator);
 		const detect: {
 			install_dir?: string;
 			exe?: string;
 			process_name?: string;
 		} = { install_dir: p.candidate.gameDir };
-		if (emu?.exePath) {
-			detect.exe = emu.exePath;
-			detect.process_name = baseName(emu.exePath);
+		if (copy && !copy.exe.startsWith("flatpak run ")) {
+			detect.exe = copy.exe;
+			detect.process_name = baseName(copy.exe);
 		}
 		entry.detect = detect;
 
@@ -342,6 +346,16 @@ export const computeDesired = (params: {
 	// Keep the two in lockstep past the cap: a command for a tile the host was never given would be
 	// an answer to a question it can never ask.
 	const kept = new Set(entries.map((e) => e.external_id));
+	const titles: DesiredResult["titles"] = {};
+	for (const p of survivors) {
+		titles[p.externalId] = {
+			platform: p.platform.id,
+			dir: p.candidate.gameDir,
+			source: p.candidate.remote
+				? (p.externalId.split("/")[1] ?? "")
+				: p.candidate.rootDir,
+		};
+	}
 	const links: Record<string, { remote: string; dir: string }> = {};
 	for (const p of survivors) {
 		if (p.candidate.linked && kept.has(p.externalId)) {
@@ -355,6 +369,7 @@ export const computeDesired = (params: {
 	return {
 		entries,
 		links,
+		titles,
 		missing: [...missing].sort(),
 		missingCores: [...missingCores].sort(),
 		report: {
