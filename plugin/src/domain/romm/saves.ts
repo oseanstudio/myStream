@@ -7,6 +7,12 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import type { DetectedEmulator } from "../emulators.js";
 import type { Os } from "../quote.js";
+import {
+	edenRoots,
+	type ReadFile,
+	realRead,
+	ryujinxRoots,
+} from "./switch-saves.js";
 
 /** One folder to watch. `files`: each file is a save. `folders`: each top-level folder is one. */
 export interface SaveRoot {
@@ -18,12 +24,32 @@ export interface SaveRoot {
 	readonly depth?: number;
 	/** `folders` only: the paths inside a save folder that are the save; the rest is never touched. */
 	readonly keep?: RegExp;
+	/** Folders that are not named for their save (Switch): what a unit is called, and where a name goes. */
+	readonly naming?: UnitNaming;
+	/** The folder under the root that keeps a copy of the unit's data (a working copy), rewritten with a restore. */
+	readonly mirror?: (rel: string) => string | undefined;
+}
+
+export interface UnitNaming {
+	/** The unit's name without `.tar` for the folder `rel` under the root, or `undefined` when it is no save. */
+	nameOf(rel: string): string | undefined;
+	/**
+	 * The folder under the root a server name belongs in, or `undefined` when this host has no place
+	 * for it (yet). `all` are the server's names for the title, for a host that takes one over.
+	 */
+	relOf(name: string, all: ReadonlyArray<string>): string | undefined;
 }
 
 export interface SaveSpec {
 	readonly roots: ReadonlyArray<SaveRoot>;
 	/** Relative paths (`/`-separated) that hold every game's data at once: never synced. */
 	readonly shared: ReadonlyArray<RegExp>;
+	/**
+	 * A save this host has never synced is replaced by the server's, the local one kept as `.bak`.
+	 * For an emulator that writes a save the first time a game starts, so a fresh install would
+	 * otherwise sit in conflict with the server for good.
+	 */
+	readonly adopt?: boolean;
 }
 
 export interface SaveEnv {
@@ -31,6 +57,8 @@ export interface SaveEnv {
 	readonly home: string;
 	readonly appData?: string;
 	readonly documents?: string;
+	/** Reads a file for the profile and index lookups of Switch emulators; the real disk when absent. */
+	readonly readFile?: ReadFile;
 }
 
 /** The emulator's own directory, when it was found as a program on disk. */
@@ -258,6 +286,39 @@ export const saveSpec = (
 				),
 				shared: [],
 			};
+		case "eden":
+			return {
+				roots: edenRoots(
+					pick(
+						P.join(h, ".var/app/dev.eden_emu.eden/data/eden"),
+						P.join(h, ".local/share/eden"),
+						["user"],
+						[P.join(appData, "eden")],
+					),
+					env.readFile ?? realRead,
+					P.join,
+				),
+				shared: [],
+				adopt: true,
+			};
+		case "ryujinx":
+			return {
+				roots: ryujinxRoots(
+					pick(
+						P.join(
+							h,
+							`.var/app/${det?.appId ?? "io.github.ryubing.Ryujinx"}/config/Ryujinx`,
+						),
+						P.join(h, ".config/Ryujinx"),
+						["portable"],
+						[P.join(appData, "Ryujinx")],
+					),
+					env.readFile ?? realRead,
+					P.join,
+				),
+				shared: [],
+				adopt: true,
+			};
 		default:
 			return undefined;
 	}
@@ -343,6 +404,7 @@ export const relOf = (
 export const homesOf = (
 	spec: SaveSpec,
 	fileName: string,
+	all: ReadonlyArray<string> = [],
 ): { root: SaveRoot; rel: string; kind: "file" | "folder" }[] => {
 	const { rel, kind } = relOf(fileName);
 	const shaped = spec.roots.filter(
@@ -353,16 +415,26 @@ export const homesOf = (
 	return roots
 		.map((root) => ({
 			root,
-			rel: root.under ? rel.slice(root.under.length + 1) : rel,
+			rel: root.naming
+				? root.naming.relOf(
+						fileName.replace(/\.tar$/, ""),
+						all.map((n) => n.replace(/\.tar$/, "")),
+					)
+				: root.under
+					? rel.slice(root.under.length + 1)
+					: rel,
 			kind,
 		}))
-		.filter(({ root, rel: at }) => {
-			const parts = at.split("/");
-			return (
-				(kind === "file" || !root.depth || parts.length === root.depth) &&
-				parts.every((x) => x && x !== "." && x !== "..")
-			);
-		});
+		.filter(
+			(h): h is { root: SaveRoot; rel: string; kind: "file" | "folder" } => {
+				if (h.rel === undefined) return false;
+				const parts = h.rel.split("/");
+				return (
+					(kind === "file" || !h.root.depth || parts.length === h.root.depth) &&
+					parts.every((x) => x && x !== "." && x !== "..")
+				);
+			},
+		);
 };
 
 /**
@@ -394,14 +466,15 @@ export const changedUnits = (
 			if (parts.length <= depth) continue; // a loose file in a folder root is not a save
 			if (root.keep && !root.keep.test(parts.slice(depth).join("/"))) continue;
 			const top = parts.slice(0, depth).join("/");
+			const named = root.naming?.nameOf(top);
+			if (root.naming && !named) continue;
 			units.set(`${root.dir}:${top}`, {
 				root,
 				rel: top,
 				kind: "folder",
-				fileName: fileNameOf(
-					root.under ? `${root.under}/${top}` : top,
-					"folder",
-				),
+				fileName: named
+					? `${named}.tar`
+					: fileNameOf(root.under ? `${root.under}/${top}` : top, "folder"),
 			});
 		} else {
 			units.set(`${root.dir}:${rel}`, {
@@ -530,11 +603,14 @@ export const decidePull = (p: {
 	local?: string;
 	remote?: { hash?: string | null; id: number };
 	anchor?: Anchor;
+	/** A local copy this host never synced gives way to the server's. */
+	adopt?: boolean;
 }): "pull" | "conflict" | "nothing" => {
 	const { local, remote, anchor } = p;
 	if (!remote) return "nothing";
 	if (local === undefined) return "pull";
 	if (remote.hash && remote.hash === local) return "nothing";
+	if (!anchor && p.adopt) return "pull";
 	const remoteMoved = anchor
 		? remote.id !== anchor.remoteId ||
 			(remote.hash ? remote.hash !== anchor.hash : false)

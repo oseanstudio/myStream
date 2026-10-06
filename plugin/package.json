@@ -587,6 +587,19 @@
 				"exe": "flatpak",
 				"args": [
 					"run",
+					"io.github.ryubing.Ryujinx",
+					"{rom}",
+					"{extra}"
+				],
+				"params": {
+					"rom": "path",
+					"extra": "args"
+				}
+			},
+			"ryujinx-flatpak-2": {
+				"exe": "flatpak",
+				"args": [
+					"run",
 					"org.ryujinx.Ryujinx",
 					"{rom}",
 					"{extra}"

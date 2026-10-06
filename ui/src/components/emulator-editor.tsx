@@ -118,8 +118,9 @@ export const EmulatorEditor = ({
 						{existing ? `Edit ${existing.name}` : "Add a custom emulator"}
 					</DialogTitle>
 					<DialogDescription>
-						Reusing a built-in id replaces that emulator's definition on this
-						host.
+						Reusing a built-in id replaces its name and command on this host.
+						The paths below are tried first; the built-in's own paths still
+						follow.
 					</DialogDescription>
 				</DialogHeader>
 
@@ -158,7 +159,7 @@ export const EmulatorEditor = ({
 					</Field>
 					<Field
 						label="Detect on Linux"
-						hint="Comma-separated: a PATH name, an absolute path, or flatpak:<app-id>."
+						hint="Comma-separated: a PATH name, an absolute path (a portable copy), or flatpak:<app-id>."
 					>
 						<InputText
 							value={linux}

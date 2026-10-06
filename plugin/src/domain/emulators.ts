@@ -154,7 +154,13 @@ export const EMULATORS: EmulatorDef[] = [
 		id: "ryujinx",
 		name: "Ryujinx (Switch)",
 		detect: {
-			linux: ["Ryujinx", "ryujinx", "flatpak:org.ryujinx.Ryujinx"],
+			// Ryubing's Flatpak replaced the original, which left Flathub; old installs still launch.
+			linux: [
+				"Ryujinx",
+				"ryujinx",
+				"flatpak:io.github.ryubing.Ryujinx",
+				"flatpak:org.ryujinx.Ryujinx",
+			],
 			// Ships as a portable archive, so there is no install path — only conventions. `%APPDATA%`
 			// is where its DATA lives and so where people extract it; the other two are the next most
 			// common. A copy anywhere else needs a `custom-*` entry.
@@ -173,8 +179,15 @@ export const EMULATORS: EmulatorDef[] = [
 		name: "Eden (Switch)",
 		detect: {
 			linux: ["eden", "flatpak:dev.eden_emu.eden"],
-			// A portable archive with no install convention yet; a copy needs a `custom-*` entry.
-			windows: [],
+			// The Windows build is a zip that is extracted anywhere; these are where it usually
+			// lands. `%APPDATA%\eden` is also where its DATA lives, as for Ryujinx. A copy
+			// elsewhere takes an Add emulator entry with its path.
+			windows: [
+				"%APPDATA%\\eden\\eden.exe",
+				"%LOCALAPPDATA%\\eden\\eden.exe",
+				"%USERPROFILE%\\eden\\eden.exe",
+				"C:\\eden\\eden.exe",
+			],
 		},
 		template: "{exe} -f -g {rom}",
 		supportsArchives: false,
@@ -294,12 +307,52 @@ const BY_ID = new Map(EMULATORS.map((e) => [e.id, e]));
 export const emulatorById = (id: string): EmulatorDef | undefined =>
 	BY_ID.get(id);
 
-/** Merge built-in emulators with operator-defined ones (config `emulators[]`, `custom-*` templates). */
+/** The Flatpak app ids the registry names for `def`, in its order. */
+export const flatpakIds = (def: Pick<EmulatorDef, "detect">): string[] =>
+	def.detect.linux
+		.concat(def.detect.windows ?? [])
+		.filter((c) => c.startsWith("flatpak:"))
+		.map((c) => c.slice("flatpak:".length));
+
+/** The `exec` template running Flatpak `appId`: `<id>-flatpak` for the first, `-flatpak-<n>` after. */
+export const flatpakTemplate = (
+	def: Pick<EmulatorDef, "id" | "detect">,
+	appId: string | null | undefined,
+): string => {
+	const n = appId ? flatpakIds(def).indexOf(appId) : 0;
+	return n > 0 ? `${def.id}-flatpak-${n + 1}` : `${def.id}-flatpak`;
+};
+
+const withBuiltinPaths = (a: ReadonlyArray<string>, b: ReadonlyArray<string>) =>
+	[...a, ...b].filter((p, i, all) => all.indexOf(p) === i);
+
+/**
+ * Merge built-in emulators with operator-defined ones (config `emulators[]`, `custom-*`
+ * templates). An entry reusing a built-in's id replaces its name and command, but its detection
+ * paths come first and the built-in's follow: an entry that only adds the path of a portable copy
+ * must not make an installed one vanish.
+ */
 export const resolveEmulators = (
 	overrides?: ReadonlyArray<EmulatorDef>,
 ): Map<string, EmulatorDef> => {
 	const merged = new Map(BY_ID);
-	for (const e of overrides ?? []) merged.set(e.id, e);
+	for (const e of overrides ?? []) {
+		const own = BY_ID.get(e.id);
+		const coresDir = e.coresDir ?? own?.coresDir;
+		merged.set(
+			e.id,
+			own
+				? {
+						...e,
+						detect: {
+							linux: withBuiltinPaths(e.detect.linux, own.detect.linux),
+							windows: withBuiltinPaths(e.detect.windows, own.detect.windows),
+						},
+						...(coresDir ? { coresDir } : {}),
+					}
+				: e,
+		);
+	}
 	return merged;
 };
 

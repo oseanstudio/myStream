@@ -10,6 +10,7 @@ import {
 	type DetectedEmulator,
 	type EmulatorDef,
 	emulatorById,
+	flatpakTemplate,
 	pathTemplate,
 } from "./emulators.js";
 import type { Platform } from "./platforms.js";
@@ -191,7 +192,13 @@ export const resolveLaunch = (params: {
 		ok: true,
 		plan: {
 			template: flatpak
-				? `${launch.emulator}-flatpak`
+				? flatpakTemplate(
+						emulatorById(launch.emulator) ?? {
+							id: launch.emulator,
+							detect: { linux: [], windows: [] },
+						},
+						det.appId,
+					)
 				: named && cmd
 					? pathTemplate(launch.emulator, cmd)
 					: launch.emulator,

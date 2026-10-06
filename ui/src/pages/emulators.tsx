@@ -278,6 +278,13 @@ const DetectedList = ({
 									{requestText(emulators.requests[row.id])}
 								</p>
 							) : null}
+							{row.detected === undefined &&
+							!requestText(emulators.requests[row.id]) ? (
+								<p className="mt-0.5 text-xs text-muted-foreground">
+									Not found. A portable copy? Use Add emulator with this id and
+									the path to its program.
+								</p>
+							) : null}
 							{row.id === "retroarch"
 								? Object.entries(emulators.requests)
 										.filter(([key]) => key.startsWith("core:"))
