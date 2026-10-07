@@ -45,5 +45,17 @@
 		"@biomejs/biome": "^2.5.2",
 		"@types/bun": "^1.3.0",
 		"typescript": "^5.9.3"
+	},
+	"punktfunk": {
+		"schema": 1,
+		"id": "rockstar",
+		"reads": [
+			"%ProgramFiles%/Rockstar Games"
+		],
+		"network": false,
+		"registry": [
+			"HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
+			"HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall"
+		]
 	}
 }
