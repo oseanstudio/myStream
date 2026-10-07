@@ -18,6 +18,7 @@ import { makeCacheStore, pluginInfoLayer } from "@punktfunk/plugin-kit";
 import {
 	confinedJoin,
 	defineLibraryPlugin,
+	dirAccess,
 	fetchJson,
 	isDir,
 	readJsonCapped,
@@ -269,11 +270,19 @@ export const plugin = defineLibraryPlugin({
 
 	launchers: launcherEntries,
 
+	// The play task lives in the game's folder. One outside Program Files is shut to this
+	// sandbox until the operator allows it, so each such folder is asked for.
+	wants: (_cfg) => installPaths().filter((p) => dirAccess(p) === "denied"),
+
 	// A game is installed or removed by Galaxy writing the registry, which no filesystem watch can
 	// see; the kit's poll is the only trigger. Watch the install roots we know about so a manifest
 	// rewrite (an update changing the play task) still lands promptly.
-	watchDirs: (_cfg) =>
-		regSubKeys(GAMES_KEY)
-			.map((id) => regQueryValue(`${GAMES_KEY}\\${id}`, "PATH"))
-			.filter((p): p is string => !!p && isDir(p)),
+	watchDirs: (_cfg) => installPaths().filter(isDir),
 });
+
+/** Every install folder Galaxy's registry names. */
+function installPaths(): string[] {
+	return regSubKeys(GAMES_KEY)
+		.map((id) => regQueryValue(`${GAMES_KEY}\\${id}`, "PATH"))
+		.filter((p): p is string => !!p);
+}
