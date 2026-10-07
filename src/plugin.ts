@@ -5,6 +5,7 @@
 import * as path from "node:path";
 import {
 	defineLibraryPlugin,
+	dirAccess,
 	isDir,
 	isFile,
 	MAX_MANIFEST_BYTES,
@@ -385,8 +386,10 @@ export const plugin = defineLibraryPlugin({
 			if (process.platform !== "win32") return out;
 			for (const p of readProductDb(productDbPath(cfg))) {
 				const entry = toEntry(p);
-				// A product whose folder is gone (moved drive, manual delete) gets no tile.
-				if (!entry || !isDir(entry.detect.install_dir)) continue;
+				// A product whose folder is gone (moved drive, manual delete) gets no tile. One this
+				// sandbox may not read stays: the host launches it and watches its folder itself.
+				if (!entry || dirAccess(entry.detect.install_dir) === "missing")
+					continue;
 				if (!gameFor(p)) {
 					yield* Effect.logDebug(
 						`unknown Battle.net product ${entry.external_id}: launching with the db code as-is`,
