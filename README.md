@@ -39,18 +39,18 @@ knows when the game exits. Art is the game's still cover (or its cover) from itc
 
 This store never had a built-in host scanner, so the kit's `parity` verb has no baseline here.
 
-## Windows: grant the runner read access
+## Windows: allow the itch folders
 
-The plugin runner is `NT AUTHORITY\LocalService`, which cannot read another user's profile — and
-that is where the itch app keeps its database. Once, as the user who runs the itch app:
+The itch app keeps its database in your profile, which the plugin's sandbox cannot read until you
+allow it. The plugin asks: **Library → Game sources** shows the request, and **Allow** is all it
+takes. Or, from an elevated Command Prompt, as the user who runs the itch app:
 
 ```
-icacls "%AppData%\itch\db" /grant "NT AUTHORITY\LocalService":(OI)(CI)R
+punktfunk-host plugins grant itch "%AppData%\itch"
 ```
 
-The itch app's default install location, `%AppData%\itch\apps`, sits in the same profile, and the
-scan checks each executable exists. Grant that too, or grant `%AppData%\itch` once to cover both.
-Until then `detect` reports absent and nothing syncs.
+That covers the database and the default install location, `%AppData%\itch\apps`; the scan checks
+each executable exists. Until then `detect` reports absent and nothing syncs.
 
 ## Commands
 
