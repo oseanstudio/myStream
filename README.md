@@ -36,11 +36,11 @@ Windows only. On any other host it starts, says so once, and idles.
 3. **Let the plugin write RTSS's profiles.** Once, from an elevated PowerShell:
 
    ```powershell
-   icacls "C:\Program Files (x86)\RivaTuner Statistics Server\Profiles" /grant "*S-1-5-19:(OI)(CI)M"
+   icacls "C:\Program Files (x86)\RivaTuner Statistics Server\Profiles" /grant "*S-1-5-19:(OI)(CI)M" "*S-1-15-2-1251237843-3372458582-2949526732-893382375-1396029850-1946794802-2851191480:(OI)(CI)M"
    ```
 
-   `*S-1-5-19` is `NT AUTHORITY\LocalService`, the account every plugin runs as; the SID form
-   works on any Windows language. The console can't do this step: it never gives a plugin write
+   `*S-1-5-19` is `NT AUTHORITY\LocalService`, the account every plugin runs as, and the second SID
+   is this plugin's own sandbox; a write needs both. The SID forms work on any Windows language. The console can't do this step: it never gives a plugin write
    access inside Program Files.
 4. **Start the stream, then the game.** A game that was already running keeps the limit it
    started with.
@@ -59,7 +59,7 @@ ok    Windows host
 ok    RTSS in C:\Program Files (x86)\RivaTuner Statistics Server
 ok    Global profile or its template present
 FAIL  Profiles folder writable by the plugin runner
-        → from an elevated PowerShell: icacls "C:\Program Files (x86)\RivaTuner Statistics Server\Profiles" /grant "*S-1-5-19:(OI)(CI)M"
+        → from an elevated PowerShell: icacls "C:\Program Files (x86)\RivaTuner Statistics Server\Profiles" /grant "*S-1-5-19:(OI)(CI)M" "*S-1-15-2-1251237843-3372458582-2949526732-893382375-1396029850-1946794802-2851191480:(OI)(CI)M"
 ok    RTSS running
 ```
 

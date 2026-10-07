@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { setupChecks } from "../src/checks.js";
+import { packageSid, setupChecks } from "../src/checks.js";
 import { globalProfile, globalTemplate } from "../src/limiter.js";
 
 test("names a missing RTSS and an unwritable Profiles folder, with the grant to paste", () => {
@@ -23,8 +23,15 @@ test("names a missing RTSS and an unwritable Profiles folder, with the grant to 
 	fs.writeFileSync(globalTemplate(dir), "[Framerate]\r\nLimit=0\r\n");
 	expect(failed(true)).toEqual([]);
 
+	// The runner's account and this plugin's AppContainer package: inside it, a write needs both.
 	const [write] = failed(false);
 	expect(write?.remedy).toBe(
-		`from an elevated PowerShell: icacls "${path.join(dir, "Profiles")}" /grant "*S-1-5-19:(OI)(CI)M"`,
+		`from an elevated PowerShell: icacls "${path.join(dir, "Profiles")}" /grant "*S-1-5-19:(OI)(CI)M" "*${packageSid()}:(OI)(CI)M"`,
+	);
+});
+
+test("the package SID is the one Windows derives for punktfunk.plugin.rtss", () => {
+	expect(packageSid()).toBe(
+		"S-1-15-2-1251237843-3372458582-2949526732-893382375-1396029850-1946794802-2851191480",
 	);
 });
