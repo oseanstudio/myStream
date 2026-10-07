@@ -35,17 +35,19 @@ The title and publisher come from the machine's Uninstall entry for the game (th
 the game's folder name, climbing past `bin`, `x64`, `Binaries\Win64` and the like. No art: covers
 for games no store describes are the job of a separate cover source.
 
-## Letting the host read your Game Bar list
+## Letting the plugin read your Game Bar list
 
-The plugin runs under the host's plugin runner, `NT AUTHORITY\LocalService`, which has no right to
-your user hive. Until you grant it once, the scan lists nothing and the log names the user and this
-command. In PowerShell, **signed in as the user who plays**:
+Game Bar keeps its list in your user hive, which the plugin's sandbox has no right to. Until you
+grant it once, the scan lists nothing and the log names the user and this command. In PowerShell,
+**signed in as the user who plays**:
 
 ```powershell
-$k = 'HKCU:\System\GameConfigStore'; $acl = Get-Acl $k; $acl.AddAccessRule((New-Object System.Security.AccessControl.RegistryAccessRule('NT AUTHORITY\LocalService', 'ReadKey', 'ContainerInherit', 'None', 'Allow'))); Set-Acl $k $acl
+$k = 'HKCU:\System\GameConfigStore'; $acl = Get-Acl $k; foreach ($s in 'S-1-5-19', 'S-1-15-2-3593280428-80996862-2813949412-194956687-4179918304-3245065330-1308965609') { $acl.AddAccessRule((New-Object System.Security.AccessControl.RegistryAccessRule((New-Object System.Security.Principal.SecurityIdentifier $s), 'ReadKey', 'ContainerInherit', 'None', 'Allow'))) }; Set-Acl $k $acl
 ```
 
-That adds one inheritable read-only entry on Game Bar's key and nothing else in your profile. The
+The two SIDs are the host's plugin runner (`NT AUTHORITY\LocalService`) and this plugin's own
+sandbox; Windows lets the plugin read only what both may. That adds two inheritable read-only entries
+on Game Bar's key and nothing else in your profile. The
 hive is only loaded while you are signed in, which on a streaming host you are.
 
 ## How a game starts
@@ -76,8 +78,8 @@ bun install
 bun run typecheck && bun test && bun run build
 ```
 
-The registry read is one `powershell.exe` run that prints JSON; `reg.exe` prints in the console's
-OEM code page, which garbles non-ASCII paths. Everything after the read is pure and tested with real
+The registry is read in-process through advapi32: the plugin's sandbox refuses to start PowerShell,
+and `reg.exe` prints in the console's OEM code page, which garbles non-ASCII paths. Everything after the read is pure and tested with real
 Game Bar data, so the tests run without Windows.
 
 ## License

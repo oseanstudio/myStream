@@ -6,10 +6,11 @@ import {
 	appFor,
 	type Dump,
 	externalId,
+	GRANT_COMMAND,
 	gameDir,
 	gamesFrom,
 	launcherOwned,
-	parseDump,
+	packageSid,
 	toEntry,
 	validExe,
 } from "../src/plugin.js";
@@ -76,6 +77,28 @@ describe("launcherOwned", () => {
 			launcherOwned("D:\\Games\\Hollow Knight\\hollow_knight.exe", spy),
 		).toBe(false);
 		expect(listed).toEqual(["D:\\Games\\Hollow Knight", "D:\\Games"]);
+	});
+
+	test("a marker in a folder that may not be listed still claims the exe", () => {
+		// Battle.net locks its game folders; inside the AppContainer a listing is denied, while a
+		// stat of the marker's name says it is there.
+		const denied = () => [];
+		const exists = (p: string) =>
+			p === "C:\\Program Files (x86)\\Cold War\\.build.info";
+		expect(
+			launcherOwned(
+				"C:\\Program Files (x86)\\Cold War\\BlackOpsColdWar.exe",
+				denied,
+				exists,
+			),
+		).toBe(true);
+		expect(
+			launcherOwned(
+				"D:\\Games\\Hollow Knight\\hollow_knight.exe",
+				denied,
+				exists,
+			),
+		).toBe(false);
 	});
 });
 
@@ -171,26 +194,16 @@ test("validExe matches the host's check", () => {
 	expect(validExe("C:\\Games\\a\nb.exe")).toBe(false);
 });
 
-describe("parseDump", () => {
-	test("reads what the PowerShell script prints", () => {
-		const out = JSON.stringify({
-			exes: ["C:\\Games\\Jürgen\\a.exe", "", 3],
-			denied: ["HOST\\jürgen"],
-			apps: [
-				{ name: " Game ", publisher: null, dir: "C:\\Games", icon: null },
-				null,
-			],
-		});
-		expect(parseDump(out)).toEqual({
-			exes: ["C:\\Games\\Jürgen\\a.exe"],
-			denied: ["HOST\\jürgen"],
-			apps: [app({ name: "Game", dir: "C:\\Games" }), app({})],
-		});
+describe("the grant a user runs", () => {
+	test("names the AppContainer SID Windows derives from the plugin's id", () => {
+		// Read off a real box: the ACE converge placed for battlenet's package.
+		expect(packageSid("battlenet")).toBe(
+			"S-1-15-2-1859614994-2626986764-1213587770-3023529736-1874735235-1711020470-433443758",
+		);
 	});
 
-	test("anything else is no read at all", () => {
-		expect(parseDump("")).toBeUndefined();
-		expect(parseDump("null")).toBeUndefined();
-		expect(parseDump("Zugriff verweigert")).toBeUndefined();
+	test("admits the runner's account and this plugin's package", () => {
+		expect(GRANT_COMMAND).toContain("'S-1-5-19'");
+		expect(GRANT_COMMAND).toContain(`'${packageSid("windows-games")}'`);
 	});
 });

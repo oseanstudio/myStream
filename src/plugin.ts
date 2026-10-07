@@ -5,17 +5,25 @@
 // runs it, so nothing else can be launched through this source.
 //
 // Windows only: `detect` is false and `scan` is `[]` anywhere else.
-import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import * as fs from "node:fs";
 import * as path from "node:path";
 import {
 	defineLibraryPlugin,
 	fileAccess,
 	listDir,
-	spawnAgainIfKilled,
 } from "@punktfunk/plugin-kit/library";
 import type { ProviderEntry } from "@punktfunk/plugin-kit/wire";
 import { Effect, Schema } from "effect";
+import {
+	available,
+	ERROR_ACCESS_DENIED,
+	HKEY_LOCAL_MACHINE,
+	HKEY_USERS,
+	stringValue,
+	subKeys,
+	withKey,
+} from "./registry.js";
 
 const win = path.win32;
 
@@ -37,94 +45,58 @@ export interface Dump {
 	readonly apps: readonly App[];
 }
 
-/**
- * Everything the scan needs, as UTF-8 JSON. `reg.exe` prints in the OEM code page, which garbles
- * a path like `C:\Users\Jürgen\…` past matching the one the host reads.
- */
-const READ_SCRIPT = String.raw`
-[Console]::OutputEncoding = [Text.Encoding]::UTF8
-$exes = @(); $denied = @(); $apps = @()
-$hku = [Microsoft.Win32.Registry]::Users
-foreach ($sid in ($hku.GetSubKeyNames() -match '^S-1-5-21-[0-9-]+$')) {
-  try { $k = $hku.OpenSubKey("$sid\System\GameConfigStore\Children") } catch {
-    try { $denied += (New-Object Security.Principal.SecurityIdentifier $sid).Translate([Security.Principal.NTAccount]).Value } catch { $denied += $sid }
-    continue
-  }
-  if (-not $k) { continue }
-  foreach ($n in $k.GetSubKeyNames()) {
-    $c = $k.OpenSubKey($n)
-    if ($c) { $v = $c.GetValue('MatchedExeFullPath'); if ($v) { $exes += [string]$v } }
-  }
-}
-$hklm = [Microsoft.Win32.Registry]::LocalMachine
-foreach ($root in 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall', 'SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall') {
-  $r = $hklm.OpenSubKey($root)
-  if (-not $r) { continue }
-  foreach ($n in $r.GetSubKeyNames()) {
-    $e = $r.OpenSubKey($n)
-    if ($e) { $apps += @{ name = $e.GetValue('DisplayName'); publisher = $e.GetValue('Publisher'); dir = $e.GetValue('InstallLocation'); icon = $e.GetValue('DisplayIcon') } }
-  }
-}
-@{ exes = $exes; denied = $denied; apps = $apps } | ConvertTo-Json -Compress -Depth 3
-`;
+const text = (v: string | undefined): string | undefined =>
+	v !== undefined && v.trim() !== "" ? v.trim() : undefined;
 
-const text = (v: unknown): string | undefined =>
-	typeof v === "string" && v.trim() !== "" ? v.trim() : undefined;
-const strings = (v: unknown): string[] =>
-	Array.isArray(v) ? v.flatMap((s) => text(s) ?? []) : [];
+/** Both views of the uninstall list; a 32-bit installer writes under `WOW6432Node`. */
+const UNINSTALL_KEYS = [
+	"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
+	"SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
+];
+const PROFILES = "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList";
 
-/** The script's JSON, or `undefined` when it is not the shape the script prints. */
-export const parseDump = (stdout: string): Dump | undefined => {
-	let raw: unknown;
-	try {
-		raw = JSON.parse(stdout);
-	} catch {
-		return undefined;
-	}
-	if (typeof raw !== "object" || raw === null) return undefined;
-	const o = raw as Record<string, unknown>;
-	const apps = Array.isArray(o.apps) ? o.apps : [];
-	return {
-		exes: strings(o.exes),
-		denied: strings(o.denied),
-		apps: apps.map((a) => {
-			const r = (typeof a === "object" && a !== null ? a : {}) as Record<
-				string,
-				unknown
-			>;
-			return {
-				name: text(r.name),
-				publisher: text(r.publisher),
-				dir: text(r.dir),
-				icon: text(r.icon),
-			};
-		}),
-	};
+/** A user's name for a warning: their profile folder's, else the SID itself. */
+const userName = (sid: string): string => {
+	const read = withKey(HKEY_LOCAL_MACHINE, PROFILES, (k) =>
+		stringValue(k, sid, "ProfileImagePath"),
+	);
+	const home = "value" in read ? text(read.value) : undefined;
+	return home ? win.basename(home) : sid;
 };
 
+/**
+ * Every signed-in user's Game Bar list and every uninstall entry, from the registry itself.
+ * `undefined` only when the registry cannot be read at all.
+ */
 export const readDump = (): Dump | undefined => {
-	// Bun on Windows kills the first timed spawn after an idle loop; retry once rather than read
-	// "no games", which would reconcile the library empty.
-	const r = spawnAgainIfKilled(() =>
-		spawnSync(
-			"powershell.exe",
-			[
-				"-NoProfile",
-				"-NonInteractive",
-				"-EncodedCommand",
-				Buffer.from(READ_SCRIPT, "utf16le").toString("base64"),
-			],
-			{
-				encoding: "utf8",
-				windowsHide: true,
-				timeout: 60_000,
-				maxBuffer: 16 * 1024 * 1024,
-			},
-		),
-	);
-	return r.status === 0 && typeof r.stdout === "string"
-		? parseDump(r.stdout)
-		: undefined;
+	if (!available()) return undefined;
+	const exes: string[] = [];
+	const denied: string[] = [];
+	for (const sid of subKeys(HKEY_USERS)) {
+		if (!/^S-1-5-21-[0-9-]+$/.test(sid)) continue;
+		const read = withKey(
+			HKEY_USERS,
+			`${sid}\\System\\GameConfigStore\\Children`,
+			(k) =>
+				subKeys(k).flatMap(
+					(child) => text(stringValue(k, child, "MatchedExeFullPath")) ?? [],
+				),
+		);
+		if ("value" in read) exes.push(...read.value);
+		else if (read.error === ERROR_ACCESS_DENIED) denied.push(userName(sid));
+	}
+	const apps = UNINSTALL_KEYS.flatMap((root) => {
+		const read = withKey(HKEY_LOCAL_MACHINE, root, (k) =>
+			subKeys(k).map((n) => ({
+				name: text(stringValue(k, n, "DisplayName")),
+				publisher: text(stringValue(k, n, "Publisher")),
+				dir: text(stringValue(k, n, "InstallLocation")),
+				icon: text(stringValue(k, n, "DisplayIcon")),
+			})),
+		);
+		return "value" in read ? read.value : [];
+	});
+	return { exes, denied, apps };
 };
 
 /** The host's own check: a drive-rooted `.exe` with no quote or control character. */
@@ -157,6 +129,26 @@ const LAUNCHER_DIRS = new Set([
 const LAUNCHER_MARKER =
 	/^(?:\.egstore|\.build\.info|\.itch|fuel\.json|goggame-\d+\.info|__installer)$/i;
 
+/** The markers above with a fixed name, which a stat finds where a listing is denied. */
+const FIXED_MARKERS = [
+	".egstore",
+	".build.info",
+	".itch",
+	"fuel.json",
+	"__installer",
+];
+
+/** Is `p` there? A stat this sandbox is denied still says it exists; a missing name says not. */
+const present = (p: string): boolean => {
+	try {
+		fs.statSync(p);
+		return true;
+	} catch (e) {
+		const code = (e as NodeJS.ErrnoException).code;
+		return code === "EPERM" || code === "EACCES";
+	}
+};
+
 /**
  * Is `exe` in a launcher's install? That title reaches the library through the launcher's own
  * plugin, with the id, art and launch that plugin gives it. The drive root is never listed.
@@ -164,6 +156,7 @@ const LAUNCHER_MARKER =
 export const launcherOwned = (
 	exe: string,
 	list: (dir: string) => string[] = listDir,
+	exists: (p: string) => boolean = present,
 ): boolean => {
 	if (
 		win
@@ -180,6 +173,8 @@ export const launcherOwned = (
 		dir = win.dirname(dir)
 	) {
 		if (list(dir).some((n) => LAUNCHER_MARKER.test(n))) return true;
+		// A launcher that locks its folder (Battle.net) hides the listing, not the marker.
+		if (FIXED_MARKERS.some((m) => exists(win.join(dir, m)))) return true;
 	}
 	return false;
 };
@@ -286,9 +281,28 @@ export const gamesFrom = (
 	return out;
 };
 
-/** The one-time grant a user runs so the runner (LocalService) can read their Game Bar list. */
+/**
+ * The SID Windows gives the AppContainer named `punktfunk.plugin.<id>`: SHA-256 of the name in
+ * UTF-16, its first 28 bytes as seven little-endian sub-authorities.
+ */
+export const packageSid = (id: string): string => {
+	const hash = createHash("sha256")
+		.update(Buffer.from(`punktfunk.plugin.${id}`.toLowerCase(), "utf16le"))
+		.digest();
+	const parts = Array.from({ length: 7 }, (_, i) => hash.readUInt32LE(i * 4));
+	return `S-1-15-2-${parts.join("-")}`;
+};
+
+/**
+ * The one-time grant a user runs so this plugin can read their Game Bar list: the runner's
+ * account and this plugin's own package both need it inside the AppContainer.
+ */
 export const GRANT_COMMAND =
-	"$k = 'HKCU:\\System\\GameConfigStore'; $acl = Get-Acl $k; $acl.AddAccessRule((New-Object System.Security.AccessControl.RegistryAccessRule('NT AUTHORITY\\LocalService', 'ReadKey', 'ContainerInherit', 'None', 'Allow'))); Set-Acl $k $acl";
+	"$k = 'HKCU:\\System\\GameConfigStore'; $acl = Get-Acl $k; " +
+	`foreach ($s in 'S-1-5-19', '${packageSid("windows-games")}') { ` +
+	"$acl.AddAccessRule((New-Object System.Security.AccessControl.RegistryAccessRule(" +
+	"(New-Object System.Security.Principal.SecurityIdentifier $s), 'ReadKey', 'ContainerInherit', " +
+	"'None', 'Allow'))) }; Set-Acl $k $acl";
 
 /** Each denied hive is named once per runner process, not on every poll. */
 const warned = new Set<string>();
@@ -310,7 +324,7 @@ export const plugin = defineLibraryPlugin({
 			const dump = readDump();
 			if (!dump) {
 				yield* Effect.logWarning(
-					"Game Bar list did not read: powershell.exe exited with an error or printed no JSON",
+					"Game Bar list did not read: advapi32 did not load",
 				);
 				return [];
 			}
