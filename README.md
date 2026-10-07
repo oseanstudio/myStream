@@ -32,17 +32,18 @@ then the games sync without covers and the log names the command.
 
 ## Letting the host read your hive
 
-The plugin runs under the host's plugin runner, `NT AUTHORITY\LocalService`. That account reads
-`HKLM` freely but has no right to your user hive, so games a per-user Ubisoft Connect installed
-stay invisible until you grant it read access once. In PowerShell, **as the user who installs
+The plugin runs in its own sandbox under the host's plugin runner. It reads `HKLM` freely but has no
+right to your user hive, so games a per-user Ubisoft Connect installed stay invisible until you grant
+it read access once. In PowerShell, **as the user who installs
 Ubisoft games**:
 
 ```powershell
-$k = 'HKCU:\SOFTWARE\Ubisoft\Launcher'; $acl = Get-Acl $k; $acl.AddAccessRule((New-Object System.Security.AccessControl.RegistryAccessRule('NT AUTHORITY\LocalService', 'ReadKey', 'ContainerInherit', 'None', 'Allow'))); Set-Acl $k $acl
+$k = 'HKCU:\SOFTWARE\Ubisoft\Launcher'; $acl = Get-Acl $k; foreach ($s in 'S-1-5-19', 'S-1-15-2-759459035-614500287-4096540242-2240005479-3733271821-3489008226-728592858') { $acl.AddAccessRule((New-Object System.Security.AccessControl.RegistryAccessRule((New-Object System.Security.Principal.SecurityIdentifier $s), 'ReadKey', 'ContainerInherit', 'None', 'Allow'))) }; Set-Acl $k $acl
 ```
 
-That adds one inheritable read-only entry on `Ubisoft\Launcher` and everything below it — nothing
-else in your profile becomes readable. The hive is only loaded while you are signed in, which on a
+The two SIDs are the runner (`NT AUTHORITY\LocalService`) and this plugin's own sandbox; Windows lets
+the plugin read only what both may. That adds two inheritable read-only entries on
+`Ubisoft\Launcher` and everything below it — nothing else in your profile becomes readable. The hive is only loaded while you are signed in, which on a
 streaming host you are. To check what the runner would see, `punktfunk-plugin-ubisoft scan
 --preview` run as yourself lists the same games through `HKCU`.
 
