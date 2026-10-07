@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { parseApps, titleId, toEntries } from "../src/plugin.js";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { titleId, toApp, toEntries } from "../src/plugin.js";
 
 describe("title ids", () => {
 	test("the id an uninstall entry names, by the host's rule", () => {
@@ -22,42 +25,39 @@ describe("title ids", () => {
 });
 
 describe("entries", () => {
-	const apps = parseApps(
-		JSON.stringify([
-			{
-				name: "Rockstar Games Launcher",
-				uninstall: '"C:\\R\\Launcher\\uninstall.exe" -uninstall=launcher',
-				dir: '"C:\\R\\Launcher"',
-			},
-			{
-				name: "Red Dead Redemption 2",
-				uninstall: '"C:\\R\\Launcher\\Launcher.exe" -uninstall=rdr2',
-				dir: "D:\\Games\\RDR2",
-			},
-			{
-				name: "Grand Theft Auto V",
-				uninstall: '"C:\\R\\Launcher\\Launcher.exe" -uninstall=gta5',
-				dir: "D:\\Games\\Gone",
-			},
-			{
-				name: "Something new",
-				uninstall: '"C:\\R\\Launcher\\Launcher.exe" -uninstall=gta6',
-				dir: "D:\\Games\\GTA6",
-			},
-			{ name: "Notepad++", uninstall: "C:\\npp\\uninstall.exe" },
-			null,
-		]),
-	);
+	const apps = [
+		toApp(
+			"Rockstar Games Launcher",
+			'"C:\\R\\Launcher\\uninstall.exe" -uninstall=launcher',
+			'"C:\\R\\Launcher"',
+		),
+		toApp(
+			"Red Dead Redemption 2",
+			'"C:\\R\\Launcher\\Launcher.exe" -uninstall=rdr2',
+			"D:\\Games\\RDR2",
+		),
+		toApp(
+			"Grand Theft Auto V",
+			'"C:\\R\\Launcher\\Launcher.exe" -uninstall=gta5',
+			"D:\\Games\\Gone",
+		),
+		toApp(
+			"Something new",
+			'"C:\\R\\Launcher\\Launcher.exe" -uninstall=gta6',
+			"D:\\Games\\GTA6",
+		),
+		toApp("Notepad++", "C:\\npp\\uninstall.exe"),
+		toApp(),
+	];
 
-	test("the launcher's JSON reads, quotes stripped from folders", () => {
-		expect(apps?.[0]?.dir).toBe("C:\\R\\Launcher");
-		expect(parseApps("not json")).toBeUndefined();
-		expect(parseApps("{}")).toBeUndefined();
+	test("an entry's values are trimmed, quotes stripped from its folder", () => {
+		expect(apps[0]?.dir).toBe("C:\\R\\Launcher");
+		expect(toApp("  Name ", " ", undefined)).toEqual({ name: "Name" });
 	});
 
 	test("known titles whose folder exists; not the launcher, not an unknown id", () => {
 		const present = new Set(["D:\\Games\\RDR2", "D:\\Games\\GTA6"]);
-		expect(toEntries(apps ?? [], (p) => present.has(p))).toEqual([
+		expect(toEntries(apps, (p) => present.has(p))).toEqual([
 			{
 				external_id: "rdr2",
 				title: "Red Dead Redemption 2",
@@ -66,5 +66,28 @@ describe("entries", () => {
 				platform: "PC",
 			},
 		]);
+	});
+
+	test("a title whose folder may not be read stays; one that is gone does not", () => {
+		// A folder outside Program Files is denied inside the plugin's AppContainer. A parent
+		// with no permissions denies the same way here.
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), "pf-rockstar-"));
+		const locked = path.join(root, "locked");
+		const game = path.join(locked, "RDR2");
+		fs.mkdirSync(game, { recursive: true });
+		fs.chmodSync(locked, 0o000);
+		try {
+			const titles = toEntries([
+				toApp("RDR2", '"C:\\R\\Launcher.exe" -uninstall=rdr2', game),
+				toApp(
+					"GTA V",
+					'"C:\\R\\Launcher.exe" -uninstall=gta5',
+					path.join(root, "gone"),
+				),
+			]);
+			expect(titles.map((t) => t.external_id)).toEqual(["rdr2"]);
+		} finally {
+			fs.chmodSync(locked, 0o700);
+		}
 	});
 });
