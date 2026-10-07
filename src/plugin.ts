@@ -13,8 +13,8 @@ import * as path from "node:path";
 import {
 	confinedJoin,
 	defineLibraryPlugin,
+	dirAccess,
 	fileAccess,
-	grantCommand,
 	isDir,
 	listDir,
 	parseRegQuery,
@@ -305,7 +305,10 @@ const installRoots = (): string[] => [
 		.map((sid) => `HKEY_USERS\\${sid}\\${INSTALLS}`),
 ];
 
-/** Every install any hive lists whose directory still exists, one entry per game id. */
+/**
+ * Every install any hive lists whose directory still exists, one entry per game id. A directory
+ * this sandbox may not read still exists: the host launches the game and watches it itself.
+ */
 const installed = (): UbisoftEntry[] =>
 	dedupeById(
 		installRoots().flatMap((root) =>
@@ -317,7 +320,9 @@ const installed = (): UbisoftEntry[] =>
 						values(`${root}\\${id}`),
 						values(`${UNINSTALL_KEY}\\Uplay Install ${id}`),
 					);
-					return entry && isDir(entry.detect.install_dir) ? [entry] : [];
+					return entry && dirAccess(entry.detect.install_dir) !== "missing"
+						? [entry]
+						: [];
 				}),
 		),
 	);
@@ -361,13 +366,13 @@ export const plugin = defineLibraryPlugin({
 			const files = configurationFiles();
 			const file = files.find((f) => fileAccess(f) === "ok");
 			if (!file) {
-				// Connect usually keeps the cache in the user's profile, which LocalService cannot
+				// Connect usually keeps the cache in the user's profile, which this plugin cannot
 				// read. The games still sync; only their covers wait for the grant.
 				const denied = files.find((f) => fileAccess(f) === "denied");
 				if (denied) {
 					yield* Effect.logWarning(
 						`Ubisoft covers need read access to ${denied}. Grant it once, from an ` +
-							`elevated prompt: ${grantCommand(denied) ?? "(no grant applies on this platform)"}`,
+							`elevated prompt: punktfunk-host plugins grant ubisoft "${path.win32.dirname(denied)}"`,
 					);
 				}
 				return games;
@@ -379,6 +384,9 @@ export const plugin = defineLibraryPlugin({
 		}),
 
 	// Installs and removals happen in the registry, which no filesystem watch sees; the kit's poll
-	// covers those. Watching the install dirs makes an update or a manual delete land promptly.
-	watchDirs: () => installed().map((e) => e.detect.install_dir),
+	// covers those. Watching the readable install dirs makes an update or a delete land promptly.
+	watchDirs: () =>
+		installed()
+			.map((e) => e.detect.install_dir)
+			.filter(isDir),
 });
