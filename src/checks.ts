@@ -1,5 +1,6 @@
 // The setup ladder, shared by `doctor` and the runner's startup log: same checks, same words.
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
@@ -10,9 +11,24 @@ export interface Check {
 	readonly remedy: string;
 }
 
-/** The runner's account is LocalService; the SID form resolves on every Windows language. */
+/**
+ * The SID Windows gives this plugin's AppContainer, `punktfunk.plugin.rtss`: SHA-256 of the name
+ * in UTF-16, its first 28 bytes as seven little-endian sub-authorities.
+ */
+export const packageSid = (): string => {
+	const hash = createHash("sha256")
+		.update(Buffer.from("punktfunk.plugin.rtss", "utf16le"))
+		.digest();
+	const parts = Array.from({ length: 7 }, (_, i) => hash.readUInt32LE(i * 4));
+	return `S-1-15-2-${parts.join("-")}`;
+};
+
+/**
+ * Inside its AppContainer the plugin writes only where its runner's account (LocalService) and
+ * its own package both may; the SID forms resolve on every Windows language.
+ */
 export const grantCommand = (dir: string): string =>
-	`icacls "${dir}" /grant "*S-1-5-19:(OI)(CI)M"`;
+	`icacls "${dir}" /grant "*S-1-5-19:(OI)(CI)M" "*${packageSid()}:(OI)(CI)M"`;
 
 /** A real write as THIS process: open the profile, or create beside it while it is not there yet. */
 export const writable = (file: string): boolean => {
@@ -61,7 +77,10 @@ const RUNNER_SIDS = [
 ];
 const WRITERS = `$ErrorActionPreference = 'Stop'; (Get-Acl -LiteralPath $env:PF_RTSS_DIR).Access | ? { $_.AccessControlType -eq 'Allow' -and ([int64]$_.FileSystemRights -band 2) } | % { try { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } catch {} }`;
 
-/** Whether the runner may write `dir`, read from its ACL: `doctor` runs as a person, not as the runner. */
+/**
+ * Whether the plugin may write `dir`, read from its ACL: `doctor` runs as a person, not as the
+ * runner. Its account or a group of it, and its own package, both need a write ACE.
+ */
 export const runnerMayWrite = async (
 	dir: string,
 ): Promise<boolean | undefined> => {
@@ -72,7 +91,7 @@ export const runnerMayWrite = async (
 	);
 	if (out === undefined) return undefined;
 	const sids = new Set(out.split(/\r?\n/).map((s) => s.trim()));
-	return RUNNER_SIDS.some((sid) => sids.has(sid));
+	return RUNNER_SIDS.some((sid) => sids.has(sid)) && sids.has(packageSid());
 };
 
 /** Everything a cap needs that holds before any stream. RTSS running is checked per stream. */
