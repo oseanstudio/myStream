@@ -12,19 +12,21 @@ punktfunk-host plugins add amazon
 **Windows only.** On Linux, [`plugin-heroic`](https://git.unom.io/unom/punktfunk-plugin-heroic)
 lists your Amazon titles through Heroic.
 
-## Windows: grant the plugin runner read access
+## Windows: allow the database folder
 
-The plugin runs as `NT AUTHORITY\LocalService`, which cannot read a user profile — and the Amazon
-Games app keeps its install list in yours. Until you grant it, `detect` still says present (the
-default library `C:\Amazon Games\Library` exists) and every scan logs a warning naming this fix.
-Run once, as the user who runs Amazon Games:
+The Amazon Games app keeps its install list in your profile, which the plugin's sandbox cannot read
+until you allow that one folder. The plugin asks for it: **Library → Game sources** shows the
+request, and **Allow** is all it takes. Or, from an elevated Command Prompt, as the user who runs
+Amazon Games:
 
 ```
-icacls "%LocalAppData%\Amazon Games\Data\Games\Sql" /grant "NT AUTHORITY\LocalService":(OI)(CI)R
+punktfunk-host plugins grant amazon "%LocalAppData%\Amazon Games\Data\Games\Sql"
 ```
 
-LocalService has bypass-traverse, so only that folder needs the grant. If your database lives
-somewhere else, set the path in **Library → Game sources → Amazon Games → Settings**.
+Until then `detect` still says present (the default library `C:\Amazon Games\Library` exists) and
+every scan logs a warning naming the folder. Only that folder is allowed, nothing else in your
+profile. If your database lives somewhere else, set the path in **Library → Game sources → Amazon
+Games → Settings**.
 
 ## What is read
 
