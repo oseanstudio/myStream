@@ -16,6 +16,7 @@
 import * as path from "node:path";
 import {
 	defineLibraryPlugin,
+	dirAccess,
 	isDir,
 	isFile,
 	listDir,
@@ -99,9 +100,10 @@ export const entryFromManifest = (
 		return undefined; // non-launchable DLC
 	}
 
-	// Drop stale records whose install dir is gone.
+	// Drop stale records whose install dir is gone. One this sandbox may not read stays: the
+	// host launches through Epic and watches the folder itself.
 	const install = m.InstallLocation;
-	if (!install || !isDir(install)) return undefined;
+	if (!install || dirAccess(install) === "missing") return undefined;
 
 	const namespace = m.CatalogNamespace ?? "";
 	const catalog = m.CatalogItemId ?? "";

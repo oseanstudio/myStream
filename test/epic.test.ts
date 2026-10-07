@@ -96,6 +96,24 @@ describe("the manifest filter", () => {
 		).toBeUndefined();
 	});
 
+	test("keeps a game whose install dir exists but may not be read", () => {
+		// A folder outside Program Files is denied inside the plugin's AppContainer. A parent
+		// with no permissions denies the same way here.
+		const locked = installDir();
+		const game = path.join(locked, "Game");
+		fs.mkdirSync(game);
+		fs.chmodSync(locked, 0o000);
+		try {
+			const e = entryFromManifest(
+				{ AppName: "Locked", InstallLocation: game },
+				noArt,
+			);
+			expect(e?.detect).toEqual({ install_dir: game });
+		} finally {
+			fs.chmodSync(locked, 0o700);
+		}
+	});
+
 	test("detect prefers a LaunchExecutable that is really there", () => {
 		// Epic hands off to its own launcher and exits, so the host never owns the game's process:
 		// without a detect hint the session would end the moment the shim returns.
