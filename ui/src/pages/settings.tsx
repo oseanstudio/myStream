@@ -149,6 +149,48 @@ export const SettingsPage = (_: PageProps) => {
 								addLabel="Exclude source"
 							/>
 						</SettingsRow>
+						<SettingsRow
+							label="Never these categories"
+							description="Skip any game in one of these Playnite categories. Needs exporter 0.6.0 or newer."
+							vertical
+						>
+							<SourceList
+								values={resolved?.filter.excludeCategories ?? []}
+								onChange={(excludeCategories) =>
+									patchFilter({ excludeCategories: [...excludeCategories] })
+								}
+								placeholder="Emulation"
+								addLabel="Exclude category"
+							/>
+						</SettingsRow>
+						<SettingsRow
+							label="Never these features"
+							description='Skip any game with one of these Playnite features, e.g. "VR".'
+							vertical
+						>
+							<SourceList
+								values={resolved?.filter.excludeFeatures ?? []}
+								onChange={(excludeFeatures) =>
+									patchFilter({ excludeFeatures: [...excludeFeatures] })
+								}
+								placeholder="VR"
+								addLabel="Exclude feature"
+							/>
+						</SettingsRow>
+						<SettingsRow
+							label="Never these tags"
+							description="Skip any game with one of these Playnite tags."
+							vertical
+						>
+							<SourceList
+								values={resolved?.filter.excludeTags ?? []}
+								onChange={(excludeTags) =>
+									patchFilter({ excludeTags: [...excludeTags] })
+								}
+								placeholder="Demo"
+								addLabel="Exclude tag"
+							/>
+						</SettingsRow>
 						{/* Was config-file-only until now, which made it a dead end: a host that cannot
 						    open Playnite's Fullscreen app refuses this tile, and until the host learned
 						    to drop just the tile that refusal cost the WHOLE library. The escape hatch

@@ -49,6 +49,11 @@ export const FilterOptions = Schema.Struct({
 	sources: withDefault(Schema.Array(Schema.String), []),
 	/** Drop games whose source is in this list (applied after `sources`). */
 	excludeSources: withDefault(Schema.Array(Schema.String), []),
+	/** Drop games that have ANY of these Playnite categories / features / tags (case-insensitive).
+	 *  Needs exporter 0.6.0+; an older exporter reports none, so these match nothing. */
+	excludeCategories: withDefault(Schema.Array(Schema.String), []),
+	excludeFeatures: withDefault(Schema.Array(Schema.String), []),
+	excludeTags: withDefault(Schema.Array(Schema.String), []),
 });
 export type FilterOptions = typeof FilterOptions.Type;
 
@@ -118,12 +123,18 @@ export const withoutBlankSources = (raw: RawConfig): RawConfig => {
 		list?.filter((s) => s.trim().length > 0);
 	const sources = kept(filter.sources);
 	const excludeSources = kept(filter.excludeSources);
+	const excludeCategories = kept(filter.excludeCategories);
+	const excludeFeatures = kept(filter.excludeFeatures);
+	const excludeTags = kept(filter.excludeTags);
 	return {
 		...raw,
 		filter: {
 			...filter,
 			...(sources ? { sources } : {}),
 			...(excludeSources ? { excludeSources } : {}),
+			...(excludeCategories ? { excludeCategories } : {}),
+			...(excludeFeatures ? { excludeFeatures } : {}),
+			...(excludeTags ? { excludeTags } : {}),
 		},
 	};
 };

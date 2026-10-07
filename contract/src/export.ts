@@ -74,6 +74,11 @@ export const ExportedGame = Schema.Struct({
 	developers: withDefault(Schema.Array(Schema.String), []),
 	publishers: withDefault(Schema.Array(Schema.String), []),
 	genres: withDefault(Schema.Array(Schema.String), []),
+	/** Playnite's categories / features / tags, for the host-side exclude filters. Added with
+	 *  exporter 0.6.0; an older exporter reports none, so those filters simply match nothing. */
+	categories: withDefault(Schema.Array(Schema.String), []),
+	features: withDefault(Schema.Array(Schema.String), []),
+	tags: withDefault(Schema.Array(Schema.String), []),
 	releaseYear: withDefault(Schema.NullOr(Schema.Number), null),
 	description: withDefault(Schema.NullOr(Schema.String), null),
 });

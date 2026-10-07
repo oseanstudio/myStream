@@ -28,6 +28,9 @@ describe("resolveConfig", () => {
 				includeHidden: false,
 				sources: [],
 				excludeSources: [],
+				excludeCategories: [],
+				excludeFeatures: [],
+				excludeTags: [],
 			},
 			art: { mode: "host", maxBytes: 1_500_000, includeBackground: false },
 			// The Playnite fullscreen tile is published by default (design D4).

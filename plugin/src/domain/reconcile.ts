@@ -141,6 +141,14 @@ export const computeEntries = ({
 	const { filter } = config;
 	const includeSources = sourceSet(filter.sources);
 	const excludeSources = sourceSet(filter.excludeSources);
+	const excludeCategories = sourceSet(filter.excludeCategories);
+	const excludeFeatures = sourceSet(filter.excludeFeatures);
+	const excludeTags = sourceSet(filter.excludeTags);
+	/** The first of `values` that is in `wanted` (case/space-folded), or undefined. */
+	const firstMatch = (values: ReadonlyArray<string>, wanted: ReadonlySet<string>) =>
+		wanted.size === 0
+			? undefined
+			: values.find((v) => wanted.has(v.trim().toLowerCase()));
 
 	const entries: ProviderEntry[] = [];
 	const skipped: SyncReport["skipped"][number][] = [];
@@ -176,6 +184,21 @@ export const computeEntries = ({
 		}
 		if (excludeSources.has(src)) {
 			skip(`source "${g.source ?? "(none)"}" excluded`);
+			continue;
+		}
+		const badCategory = firstMatch(g.categories, excludeCategories);
+		if (badCategory !== undefined) {
+			skip(`category "${badCategory}" excluded`);
+			continue;
+		}
+		const badFeature = firstMatch(g.features, excludeFeatures);
+		if (badFeature !== undefined) {
+			skip(`feature "${badFeature}" excluded`);
+			continue;
+		}
+		const badTag = firstMatch(g.tags, excludeTags);
+		if (badTag !== undefined) {
+			skip(`tag "${badTag}" excluded`);
 			continue;
 		}
 		// Last, so `excluded` only ever holds games that would OTHERWISE be included —

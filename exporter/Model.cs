@@ -76,6 +76,17 @@ namespace PunktfunkSync
         [SerializationPropertyName("genres")]
         public List<string> Genres { get; set; }
 
+        // Playnite's own organising fields, so the host can filter on them (e.g. exclude VR games).
+        // Additive, so no Schema bump; an older exporter reports none.
+        [SerializationPropertyName("categories")]
+        public List<string> Categories { get; set; }
+
+        [SerializationPropertyName("features")]
+        public List<string> Features { get; set; }
+
+        [SerializationPropertyName("tags")]
+        public List<string> Tags { get; set; }
+
         [SerializationPropertyName("releaseYear")]
         public int? ReleaseYear { get; set; }
 

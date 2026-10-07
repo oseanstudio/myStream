@@ -27,6 +27,9 @@ const game = (over: Partial<ExportedGame>): ExportedGame => ({
 	developers: [],
 	publishers: [],
 	genres: [],
+	categories: [],
+	features: [],
+	tags: [],
 	releaseYear: null,
 	description: null,
 	...over,
@@ -120,6 +123,42 @@ describe("computeEntries filtering", () => {
 			artFor: noArt,
 		});
 		expect(without.entries.map((e) => e.external_id)).toEqual([G1]);
+	});
+
+	describe("excludes by Playnite category / feature / tag", () => {
+		const G3 = "33333333-3333-3333-3333-333333333333";
+		const lib = exp([
+			game({ id: G1, name: "Flat", features: ["Single Player"] }),
+			game({ id: G2, name: "Headset", features: ["VR"], tags: ["Demo"], categories: ["Emulation"] }),
+			game({ id: G3, name: "Noisy", tags: [" demo "] }),
+		]);
+		const ids = (filter: Record<string, unknown>) =>
+			computeEntries({ exp: lib, config: cfg({ filter }), artFor: noArt }).entries.map(
+				(e) => e.external_id,
+			);
+
+		test("feature match ignores case", () => {
+			expect(ids({ excludeFeatures: ["vr"] })).not.toContain(G2);
+			expect(ids({ excludeFeatures: ["vr"] })).toContain(G1);
+		});
+		test("tag match ignores case and surrounding spaces", () => {
+			const kept = ids({ excludeTags: ["DEMO"] });
+			expect(kept).toEqual([G1]);
+		});
+		test("category match", () => {
+			expect(ids({ excludeCategories: ["emulation"] })).not.toContain(G2);
+		});
+		test("a blank entry excludes nothing", () => {
+			expect(ids({ excludeFeatures: ["", "  "], excludeTags: [""] }).length).toBe(3);
+		});
+		test("the skip reason names what matched", () => {
+			const r = computeEntries({
+				exp: lib,
+				config: cfg({ filter: { excludeFeatures: ["VR"] } }),
+				artFor: noArt,
+			});
+			expect(r.report.skipped.some((s) => s.reason === 'feature "VR" excluded')).toBe(true);
+		});
 	});
 
 	/**
