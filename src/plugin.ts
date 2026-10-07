@@ -6,8 +6,8 @@ import * as path from "node:path";
 import {
 	confinedJoin,
 	defineLibraryPlugin,
+	dirAccess,
 	fileAccess,
-	grantCommand,
 	isDir,
 	isFile,
 	listDir,
@@ -49,14 +49,13 @@ const USERS_ROOT = `${process.env.SystemDrive ?? "C:"}\\Users`;
 const NOT_A_USER = new Set(["public", "default", "default user", "all users"]);
 
 /**
- * What the operator runs once, naming the database we actually found. The runner is
- * `NT AUTHORITY\LocalService`, which cannot read a user profile; it has bypass-traverse, so only
- * the `Sql` folder needs the grant.
+ * What the operator does once, naming the database we actually found. A plugin cannot read
+ * another account's profile until its folder is allowed; only the `Sql` folder needs it.
  */
 export const grantHint = (db: string): string =>
-	`Amazon Games is installed but ${db} is unreadable from the plugin runner ` +
-	"(NT AUTHORITY\\LocalService). Grant it once, from an elevated prompt: " +
-	`${grantCommand(db) ?? "(no grant applies on this platform)"}`;
+	`Amazon Games is installed but ${db} is not readable yet. Allow its folder when the ` +
+	"console asks, or run this from an elevated prompt: " +
+	`punktfunk-host plugins grant amazon "${path.win32.dirname(db)}"`;
 
 /** Nothing to grant — the scan found no database at all, on any profile. */
 const NO_DATABASE =
@@ -147,8 +146,8 @@ export const scanDatabase = (file: string): ProviderEntry[] | undefined =>
 			const dir =
 				typeof row.InstallDirectory === "string" ? row.InstallDirectory : "";
 			// A folder that is gone means the title was removed outside the app; its tile would
-			// only fail to start. Playnite skips these too.
-			if (dirCol && !isDir(dir)) continue;
+			// only fail to start. Playnite skips these too. One this sandbox may not read stays.
+			if (dirCol && dirAccess(dir) === "missing") continue;
 			const exe = dirCol ? fuelExe(dir) : undefined;
 			out.push({
 				external_id: id,
@@ -187,6 +186,12 @@ export const plugin = defineLibraryPlugin({
 			yield* Effect.logWarning(denied ? grantHint(denied) : NO_DATABASE);
 			return [];
 		}),
+
+	// A database found but not readable: its folder goes before the operator.
+	wants: (cfg) =>
+		databaseCandidates(cfg)
+			.filter((p) => fileAccess(p) === "denied")
+			.map((p) => path.dirname(p)),
 
 	// No art: the database carries none, and the store's CDN needs an entitlement token.
 	// Installing or removing a game rewrites the database, so its folder is the one to watch.

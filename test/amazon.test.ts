@@ -219,7 +219,9 @@ describe("why a scan found nothing", () => {
 		expect(hint).toContain(
 			"C:\\Users\\e\\AppData\\Local\\Amazon Games\\x.sqlite",
 		);
-		// The SID form, not a localised account name — this gets pasted verbatim.
-		if (process.platform === "win32") expect(hint).toContain("*S-1-5-19");
+		// The host's grant, which reaches the plugin's sandbox; this gets pasted verbatim.
+		expect(hint).toContain(
+			'punktfunk-host plugins grant amazon "C:\\Users\\e\\AppData\\Local\\Amazon Games"',
+		);
 	});
 });
