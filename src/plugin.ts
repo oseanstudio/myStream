@@ -24,9 +24,9 @@ import * as path from "node:path";
 import { makeCacheStore, pluginInfoLayer } from "@punktfunk/plugin-kit";
 import {
 	defineLibraryPlugin,
+	dirAccess,
 	fetchJson,
 	fileAccess,
-	grantCommand,
 	isFile,
 	listDir,
 	MAX_MANIFEST_BYTES,
@@ -510,11 +510,12 @@ export const plugin = defineLibraryPlugin({
 			// which is the one failure this account's de-privileging makes easy to hit.
 			const first = blocked[0];
 			if (first !== undefined) {
-				const grant = grantCommand(first);
+				// The game folder, two up from `Content\MicrosoftGame.config`.
+				const game = path.win32.dirname(path.win32.dirname(first));
 				yield* Effect.logWarning(
-					`${blocked.length} Xbox title(s) skipped: the plugin runner cannot read their ` +
-						`MicrosoftGame.config. First: ${first}` +
-						`${grant ? ` — grant it with: ${grant}` : ""}`,
+					`${blocked.length} Xbox title(s) skipped: the plugin cannot read their ` +
+						`MicrosoftGame.config. First: ${first} — allow it from an elevated ` +
+						`prompt: punktfunk-host plugins grant xbox "${game}"`,
 				);
 			}
 
@@ -554,6 +555,10 @@ export const plugin = defineLibraryPlugin({
 		}),
 
 	launchers: launcherEntries,
+
+	// Only the system drive's root is declared; another drive's is shut to this sandbox until
+	// the operator allows it, so each such root is asked for.
+	wants: (cfg) => roots(cfg).filter((r) => dirAccess(r) === "denied"),
 
 	// Installing or removing a title rewrites its root.
 	watchDirs: (cfg) => roots(cfg).filter((r) => listDir(r).length > 0),

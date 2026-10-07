@@ -50,8 +50,7 @@
 		"id": "xbox",
 		"reads": [
 			"%SystemDrive%/XboxGames",
-			"%ProgramFiles%/WindowsApps",
-			"%ProgramData%/Microsoft/Windows/AppRepository/Packages"
+			"%ProgramFiles%/WindowsApps"
 		],
 		"network": true,
 		"registry": [
