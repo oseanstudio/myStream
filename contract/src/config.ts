@@ -49,6 +49,11 @@ export const FilterOptions = Schema.Struct({
 	sources: withDefault(Schema.Array(Schema.String), []),
 	/** Drop games whose source is in this list (applied after `sources`). */
 	excludeSources: withDefault(Schema.Array(Schema.String), []),
+	/** Drop games that have ANY of these Playnite categories / features / tags (case-insensitive).
+	 *  Needs exporter 0.6.0+; an older exporter reports none, so these match nothing. */
+	excludeCategories: withDefault(Schema.Array(Schema.String), []),
+	excludeFeatures: withDefault(Schema.Array(Schema.String), []),
+	excludeTags: withDefault(Schema.Array(Schema.String), []),
 });
 export type FilterOptions = typeof FilterOptions.Type;
 
@@ -102,28 +107,33 @@ export type Config = typeof PlayniteConfigSchema.Type;
 export type RawConfig = typeof PlayniteConfigSchema.Encoded;
 
 /**
- * Drop blank entries from `filter.sources` / `filter.excludeSources`, leaving the rest of the raw
- * config untouched (absent keys stay absent — the raw round-trip must not gain defaults).
+ * Drop blank entries from the `filter` lists, leaving the rest of the raw config untouched (absent
+ * keys stay absent — the raw round-trip must not gain defaults).
  *
- * For the UI's save path. The console's list editor adds an empty row for the operator to type
- * into, which is the right way to edit a list and the wrong thing to persist: an empty string is not
- * "no filter", it is the source key of every game Playnite reports no source for, so one untyped row
- * saved alongside `"steam"` silently dropped every manual and standalone title. Stripped on SAVE
- * rather than on change, so a fresh row survives long enough to be typed in.
+ * For the UI's save path. The list editor adds an empty row to type into, and an empty string is
+ * not "no filter": it is the source key of every game with no source, so one saved untyped row in
+ * `excludeSources` drops every manual and standalone title. Stripped on SAVE rather than on change,
+ * so a fresh row survives long enough to be typed in.
  */
-export const withoutBlankSources = (raw: RawConfig): RawConfig => {
+export const withoutBlankEntries = (raw: RawConfig): RawConfig => {
 	const filter = raw.filter;
 	if (!filter) return raw;
 	const kept = (list: ReadonlyArray<string> | undefined) =>
 		list?.filter((s) => s.trim().length > 0);
 	const sources = kept(filter.sources);
 	const excludeSources = kept(filter.excludeSources);
+	const excludeCategories = kept(filter.excludeCategories);
+	const excludeFeatures = kept(filter.excludeFeatures);
+	const excludeTags = kept(filter.excludeTags);
 	return {
 		...raw,
 		filter: {
 			...filter,
 			...(sources ? { sources } : {}),
 			...(excludeSources ? { excludeSources } : {}),
+			...(excludeCategories ? { excludeCategories } : {}),
+			...(excludeFeatures ? { excludeFeatures } : {}),
+			...(excludeTags ? { excludeTags } : {}),
 		},
 	};
 };

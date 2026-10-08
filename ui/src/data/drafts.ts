@@ -8,7 +8,7 @@ import {
 	type Config,
 	type RawConfig,
 	resolveConfig,
-	withoutBlankSources,
+	withoutBlankEntries,
 } from "@playnite/contract";
 import { toast } from "@unom/ui/toast";
 import { Cause, Exit } from "effect";
@@ -78,7 +78,7 @@ export const useConfigDraft = (): ConfigDraft => {
 		// key of every game with no Playnite source, so saving one drops all of them. Dropped here,
 		// at the save, and the baseline is reset to what was actually written — so the blank row
 		// disappears with the save instead of reappearing as unsaved state.
-		const raw = withoutBlankSources(state.draft);
+		const raw = withoutBlankEntries(state.draft);
 		void write({ payload: raw, reactivityKeys: [...SAVE_CONFIG_KEYS] }).then(
 			(exit) => {
 				if (Exit.isSuccess(exit)) {

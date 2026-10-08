@@ -423,6 +423,9 @@ namespace PunktfunkSync
                 Developers = Names(g.Developers),
                 Publishers = Names(g.Publishers),
                 Genres = Names(g.Genres),
+                Categories = Names(g.Categories),
+                Features = Names(g.Features),
+                Tags = Names(g.Tags),
                 ReleaseYear = g.ReleaseDate?.Year,
                 Description = PlainText(g.Description),
             };

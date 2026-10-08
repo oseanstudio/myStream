@@ -119,18 +119,14 @@ export interface ComputeResult {
 const WARN_ENTRIES = 3000;
 
 /**
- * One of the source filters, as a matchable set: case-folded, trimmed, and with BLANK entries
- * dropped.
+ * One filter list as a matchable set: case-folded, trimmed, and with BLANK entries dropped.
  *
- * Blank is the load-bearing part. A game Playnite reports no source for matches as `""` below, so an
- * empty string in `excludeSources` does not exclude nothing — it excludes every manual and
- * standalone title in the library. That is a config an operator cannot author on purpose and the
- * console's `+ Exclude source` button could until now leave behind by accident: one untyped row cut
- * a reported library from ~50 titles to 3. The UI no longer saves those rows
- * (`withoutBlankSources`); this is what makes the configs that already have one behave, and it is
- * the half that cannot be worked around by hand-editing.
+ * Blank is the load-bearing part. A game with no source matches as `""` below, so an empty string
+ * in `excludeSources` would exclude every manual and standalone title. The UI strips blank rows on
+ * save (`withoutBlankEntries`); this covers configs that already hold one, including hand-edited
+ * files.
  */
-const sourceSet = (list: ReadonlyArray<string>): ReadonlySet<string> =>
+const matchSet = (list: ReadonlyArray<string>): ReadonlySet<string> =>
 	new Set(list.map((s) => s.trim().toLowerCase()).filter((s) => s.length > 0));
 
 export const computeEntries = ({
@@ -139,8 +135,19 @@ export const computeEntries = ({
 	artFor,
 }: ComputeInput): ComputeResult => {
 	const { filter } = config;
-	const includeSources = sourceSet(filter.sources);
-	const excludeSources = sourceSet(filter.excludeSources);
+	const includeSources = matchSet(filter.sources);
+	const excludeSources = matchSet(filter.excludeSources);
+	const excludeCategories = matchSet(filter.excludeCategories);
+	const excludeFeatures = matchSet(filter.excludeFeatures);
+	const excludeTags = matchSet(filter.excludeTags);
+	/** The first of `values` that is in `wanted` (case/space-folded), or undefined. */
+	const firstMatch = (
+		values: ReadonlyArray<string>,
+		wanted: ReadonlySet<string>,
+	) =>
+		wanted.size === 0
+			? undefined
+			: values.find((v) => wanted.has(v.trim().toLowerCase()));
 
 	const entries: ProviderEntry[] = [];
 	const skipped: SyncReport["skipped"][number][] = [];
@@ -176,6 +183,21 @@ export const computeEntries = ({
 		}
 		if (excludeSources.has(src)) {
 			skip(`source "${g.source ?? "(none)"}" excluded`);
+			continue;
+		}
+		const badCategory = firstMatch(g.categories, excludeCategories);
+		if (badCategory !== undefined) {
+			skip(`category "${badCategory}" excluded`);
+			continue;
+		}
+		const badFeature = firstMatch(g.features, excludeFeatures);
+		if (badFeature !== undefined) {
+			skip(`feature "${badFeature}" excluded`);
+			continue;
+		}
+		const badTag = firstMatch(g.tags, excludeTags);
+		if (badTag !== undefined) {
+			skip(`tag "${badTag}" excluded`);
 			continue;
 		}
 		// Last, so `excluded` only ever holds games that would OTHERWISE be included —

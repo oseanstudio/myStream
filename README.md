@@ -149,6 +149,9 @@ an allow-list lookup, not an arbitrary file read.
 | `filter.includeHidden`  | `false` | Include games flagged Hidden in Playnite.                      |
 | `filter.sources`        | `[]`    | If non-empty, keep only these sources (`"Steam"`, `"GOG"`…). Case-insensitive. |
 | `filter.excludeSources` | `[]`    | Drop these sources.                                            |
+| `filter.excludeCategories` | `[]` | Drop games in any of these Playnite categories (case-insensitive). Needs exporter 0.6.0+. |
+| `filter.excludeFeatures`   | `[]` | Drop games with any of these Playnite features, e.g. `"VR"`. Needs exporter 0.6.0+. |
+| `filter.excludeTags`       | `[]` | Drop games with any of these Playnite tags. Needs exporter 0.6.0+. |
 | `gameOverrides`         | `{}`    | Per-game `{ "<guid>": { "exclude": true } }` — the Library page's toggle. |
 
 Edit them in the console's **Playnite** page, or in `config.json` directly. Only the keys you author
