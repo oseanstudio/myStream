@@ -73,11 +73,13 @@ export const EngineStatus = Schema.Struct({
 	location: Location,
 	/** Last read/decode error (missing export, corruption, too-new schema), else null. */
 	exportError: Schema.NullOr(Schema.String),
-	/** Playnite's own version + mode, as stamped on the last readable export. */
+	/** Playnite's version + mode and the exporter's version, as stamped on the last readable
+	 *  export; null until one has been read. */
 	playnite: Schema.NullOr(
 		Schema.Struct({
 			version: Schema.NullOr(Schema.String),
 			mode: Schema.NullOr(Schema.String),
+			exporterVersion: Schema.NullOr(Schema.String),
 		}),
 	),
 	artMode: Schema.String,

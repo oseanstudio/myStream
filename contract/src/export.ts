@@ -88,8 +88,29 @@ export const PlayniteInfo = Schema.Struct({
 	version: withDefault(Schema.NullOr(Schema.String), null),
 	/** "Desktop" | "Fullscreen" — informational. */
 	mode: withDefault(Schema.NullOr(Schema.String), null),
+	/** The exporter's own version. Exporters before 0.7.0 stamp none, which reads as outdated. */
+	exporterVersion: withDefault(Schema.NullOr(Schema.String), null),
 });
 export type PlayniteInfo = typeof PlayniteInfo.Type;
+
+/** The exporter released with this plugin (`exporter/extension.yaml`; a test keeps them equal). */
+export const EXPORTER_VERSION = "0.7.0";
+
+/** True when Playnite runs an exporter older than {@link EXPORTER_VERSION}, or one that stamps no
+ *  version. Numeric per part, so 0.10.0 is newer than 0.9.0. */
+export const exporterOutdated = (version: string | null): boolean => {
+	if (version === null) return true;
+	const parts = (v: string) =>
+		v.split(".").map((n) => Number.parseInt(n, 10) || 0);
+	const have = parts(version);
+	const want = parts(EXPORTER_VERSION);
+	for (let i = 0; i < want.length; i++) {
+		const a = have[i] ?? 0;
+		const b = want[i] ?? 0;
+		if (a !== b) return a < b;
+	}
+	return false;
+};
 
 /** The whole export document. Decoding it IS the schema-version guard. */
 export const LibraryExport = Schema.Struct({

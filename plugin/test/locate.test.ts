@@ -99,7 +99,11 @@ describe("readExport", () => {
 		const file = path.join(dir, "ExtensionsData", "abc-guid", EXPORT_FILE);
 		const exp = readExport(file);
 		expect(exp.generatedAt).toBe("");
-		expect(exp.playnite).toEqual({ version: null, mode: null });
+		expect(exp.playnite).toEqual({
+			version: null,
+			mode: null,
+			exporterVersion: null,
+		});
 		expect(exp.games[0]).toEqual({
 			id: "abc",
 			name: "",

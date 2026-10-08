@@ -137,7 +137,7 @@ describe("artPaths (the /api/art allow-list)", () => {
 	const exp = (games: ExportedGame[]) => ({
 		schema: 1,
 		generatedAt: "2026-01-01T00:00:00Z",
-		playnite: { version: "10", mode: "Desktop" },
+		playnite: { version: "10", mode: "Desktop", exporterVersion: null },
 		games,
 	});
 

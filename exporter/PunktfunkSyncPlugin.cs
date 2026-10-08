@@ -464,6 +464,8 @@ namespace PunktfunkSync
                     {
                         Version = PlayniteApi.ApplicationInfo.ApplicationVersion?.ToString(),
                         Mode = PlayniteApi.ApplicationInfo.Mode.ToString(),
+                        // The csproj <Version>, which a plugin test keeps equal to extension.yaml.
+                        ExporterVersion = typeof(PunktfunkSyncPlugin).Assembly.GetName().Version?.ToString(3),
                     },
                     Games = games,
                 };
