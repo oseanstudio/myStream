@@ -165,7 +165,7 @@ export const SettingsPage = (_: PageProps) => {
 						</SettingsRow>
 						<SettingsRow
 							label="Never these features"
-							description='Skip any game with one of these Playnite features, e.g. "VR".'
+							description='Skip any game with one of these Playnite features, e.g. "VR". Needs exporter 0.6.0 or newer.'
 							vertical
 						>
 							<SourceList
@@ -179,7 +179,7 @@ export const SettingsPage = (_: PageProps) => {
 						</SettingsRow>
 						<SettingsRow
 							label="Never these tags"
-							description="Skip any game with one of these Playnite tags."
+							description="Skip any game with one of these Playnite tags. Needs exporter 0.6.0 or newer."
 							vertical
 						>
 							<SourceList

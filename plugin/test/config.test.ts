@@ -6,7 +6,7 @@ import type { RawConfig } from "@playnite/contract";
 import {
 	PlayniteConfigSchema,
 	resolveConfig,
-	withoutBlankSources,
+	withoutBlankEntries,
 } from "@playnite/contract";
 import { Schema } from "effect";
 
@@ -88,16 +88,31 @@ describe("raw round-trip", () => {
 	});
 });
 
-describe("withoutBlankSources", () => {
+describe("withoutBlankEntries", () => {
 	test("drops the untyped rows the console's + button leaves behind", () => {
 		expect(
-			withoutBlankSources({ filter: { excludeSources: ["steam", "", "  "] } }),
+			withoutBlankEntries({ filter: { excludeSources: ["steam", "", "  "] } }),
 		).toEqual({ filter: { excludeSources: ["steam"] } });
+		expect(
+			withoutBlankEntries({
+				filter: {
+					excludeCategories: [""],
+					excludeFeatures: ["VR", " "],
+					excludeTags: ["Demo", ""],
+				},
+			}),
+		).toEqual({
+			filter: {
+				excludeCategories: [],
+				excludeFeatures: ["VR"],
+				excludeTags: ["Demo"],
+			},
+		});
 	});
 
 	test("leaves absent keys absent — a save must not bake in a default", () => {
-		expect(withoutBlankSources({})).toEqual({});
-		expect(withoutBlankSources({ filter: { installedOnly: false } })).toEqual({
+		expect(withoutBlankEntries({})).toEqual({});
+		expect(withoutBlankEntries({ filter: { installedOnly: false } })).toEqual({
 			filter: { installedOnly: false },
 		});
 	});
