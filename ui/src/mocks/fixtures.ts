@@ -11,6 +11,7 @@ import type {
 	RawConfig,
 	SyncReport,
 } from "@playnite/contract";
+import { EXPORTER_VERSION } from "@playnite/contract";
 import type { Scenario } from "./scenario";
 
 type ProviderEntry = PreviewResult["entries"][number];
@@ -194,7 +195,11 @@ export const statusFor = (scenario: Scenario): EngineStatus => {
 		platform: "win32",
 		location: CONNECTED_LOCATION,
 		exportError: null,
-		playnite: { version: "10.36", mode: "Desktop" },
+		playnite: {
+			version: "10.36",
+			mode: "Desktop",
+			exporterVersion: EXPORTER_VERSION,
+		},
 		artMode: "host",
 		syncing: false,
 		lastSync: {
@@ -219,10 +224,12 @@ export const statusFor = (scenario: Scenario): EngineStatus => {
 		case "syncing":
 			return { ...base, syncing: true };
 		case "errors":
-			// Carries the unreadable-dir banner too, so its layout is reviewable in Storybook.
+			// Carries the unreadable-dir and outdated-exporter banners too, so their layout is
+			// reviewable in Storybook.
 			return {
 				...base,
 				location: DENIED_LOCATION,
+				playnite: { version: "10.36", mode: "Desktop", exporterVersion: null },
 				exportError:
 					'C:\\ProgramData\\punktfunk\\ingest\\playnite\\punktfunk-library.json is not a usable Punktfunk library export: SchemaError(Expected a punktfunk-library.json schema this plugin understands (≤ 1), got 2 at ["schema"])',
 				lastSync: {

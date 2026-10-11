@@ -53,6 +53,10 @@ page shows the same download link, so you never have to come here for it. Every 
 That's it. The console's **Playnite** page flips to "Exporter connected" and your games sync within
 seconds of any library change. No configuration needed.
 
+Updating the plugin never updates the extension inside Playnite. When Playnite runs an older one than
+the plugin was released with, the **Playnite** page says so and links the new `.pext`; install it the
+same way.
+
 > **Headless box** without the console? The engine is fully functional from a `config.json` alone —
 > see [Headless / CLI](#headless--cli).
 
@@ -220,6 +224,11 @@ dotnet build exporter/PunktfunkSync.csproj -c Release
 `exporter/Model.cs` describe the same document; change one and you must change the other, and bump
 `SCHEMA` if the change is breaking. The reader refuses a document stamped with a higher `SCHEMA` than
 it understands rather than mis-reading it.
+
+**An exporter release bumps three numbers together:** `Version` in `exporter/extension.yaml`,
+`<Version>` in `exporter/PunktfunkSync.csproj` (what the export stamps), and `EXPORTER_VERSION` in
+`contract/src/export.ts` (what the console warns against). `plugin/test/exporter.test.ts` fails if
+they drift.
 
 ## Security
 

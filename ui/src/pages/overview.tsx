@@ -3,7 +3,11 @@
 // renders the two-step onboarding instead: that is the state every new install starts in.
 
 import { useAtomRefresh, useAtomSet, useAtomValue } from "@effect/atom-react";
-import type { EngineStatus } from "@playnite/contract";
+import {
+	type EngineStatus,
+	EXPORTER_VERSION,
+	exporterOutdated,
+} from "@playnite/contract";
 import { EventFeed } from "@unom/app-ui/event-feed";
 import { StatCard } from "@unom/app-ui/stat-card";
 import {
@@ -197,6 +201,41 @@ const UnreadableDir = ({ status }: { status: EngineStatus }) => {
 	);
 };
 
+/** Playnite runs an older exporter than the one released with this plugin. Updating the plugin
+ *  never updates the extension inside Playnite, so this is the only place the user hears of it. */
+const ExporterOutdated = ({ status }: { status: EngineStatus }) => {
+	if (status.playnite === null) return null;
+	const version = status.playnite.exporterVersion;
+	if (!exporterOutdated(version)) return null;
+	return (
+		<Card className="border-warn/40">
+			<div className="flex flex-wrap items-start justify-between gap-4">
+				<div className="flex items-start gap-3">
+					<TriangleAlert className="mt-0.5 size-4 shrink-0 text-warn" />
+					<div className="space-y-1">
+						<p className="text-sm font-medium">
+							Update Punktfunk Sync in Playnite
+						</p>
+						<p className="text-sm text-muted-foreground">
+							Playnite runs{" "}
+							{version === null ? "an older version" : `version ${version}`} of
+							the extension, but this plugin expects {EXPORTER_VERSION}, so
+							newer features stay off. Download the new .pext, double-click it,
+							and restart Playnite.
+						</p>
+					</div>
+				</div>
+				<Button asChild variant="outline">
+					<a href={LATEST_RELEASE_URL} target="_blank" rel="noreferrer">
+						<Download className="size-4" />
+						Download punktfunk-sync.pext
+					</a>
+				</Button>
+			</div>
+		</Card>
+	);
+};
+
 const Warnings = ({ status }: { status: EngineStatus }) => {
 	const warnings = status.lastReport?.warnings ?? [];
 	if (warnings.length === 0) return null;
@@ -315,6 +354,7 @@ const Dashboard = ({ status }: { status: EngineStatus }) => {
 			</Card>
 			<ExportProblem status={status} />
 			<UnreadableDir status={status} />
+			<ExporterOutdated status={status} />
 			<Warnings status={status} />
 			<ActivityFeed />
 		</div>

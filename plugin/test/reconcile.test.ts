@@ -38,7 +38,7 @@ const game = (over: Partial<ExportedGame>): ExportedGame => ({
 const exp = (games: ExportedGame[]): LibraryExport => ({
 	schema: 1,
 	generatedAt: "2026-01-01T00:00:00Z",
-	playnite: { version: "10", mode: "Desktop" },
+	playnite: { version: "10", mode: "Desktop", exporterVersion: null },
 	games,
 });
 

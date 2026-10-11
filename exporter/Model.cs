@@ -102,6 +102,10 @@ namespace PunktfunkSync
 
         [SerializationPropertyName("mode")]
         public string Mode { get; set; }
+
+        // This extension's own version, so the host can say when Playnite runs an outdated one.
+        [SerializationPropertyName("exporterVersion")]
+        public string ExporterVersion { get; set; }
     }
 
     public class LibraryExport

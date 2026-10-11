@@ -23,7 +23,7 @@ Shape (kept in lockstep with `../contract/src/export.ts`):
 {
   "schema": 1,
   "generatedAt": "2026-07-18T21:00:00Z",
-  "playnite": { "version": "10.x", "mode": "Desktop" },
+  "playnite": { "version": "10.x", "mode": "Desktop", "exporterVersion": "0.7.0" },  // this extension, from 0.7.0
   "games": [
     {
       "id": "e3b0c442-98fc-1c14-9afb-4c8996fb9242",  // Playnite Guid = reconcile external_id
