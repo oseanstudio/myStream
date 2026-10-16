@@ -6,6 +6,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import {
 	bottleRoots,
+	launcherEntries,
 	scanRoot,
 	toEntry,
 	usesFlatpak,
@@ -198,4 +199,11 @@ describe("bottle roots", () => {
 			fs.rmSync(base, { recursive: true, force: true });
 		}
 	});
+});
+
+test("the launcher tile is on unless switched off", () => {
+	expect(launcherEntries({ launcher: false })).toEqual([]);
+	const [tile] = launcherEntries({});
+	expect(tile?.role).toBe("launcher");
+	expect(tile?.launch).toEqual({ kind: "launcher_ui", value: "bottles" });
 });

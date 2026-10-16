@@ -27,6 +27,16 @@ const BottlesConfig = Schema.Struct({
 				"Absolute path to the directory holding your bottle folders. Leave empty to find it automatically.",
 		}),
 	),
+	/** Publish a tile that opens Bottles itself (design D4). On by default, as every tile. */
+	launcher: Schema.Boolean.annotate({
+		title: "Show a Bottles tile",
+		description: "Add a tile that opens Bottles itself.",
+		default: true,
+	}).pipe(
+		Schema.withDecodingDefaultKey(Effect.succeed(true), {
+			encodingStrategy: "omit",
+		}),
+	),
 });
 
 /** The Flatpak build's data dir. A bottle under it is only reachable through the Flatpak's CLI. */
@@ -245,11 +255,30 @@ export const usesFlatpak = (bottleDir: string): boolean =>
 
 const linux = process.platform === "linux";
 
+/** The tile that opens Bottles itself (design D4), unless `launcher` is switched off. */
+export const launcherEntries = (cfg: {
+	launcher?: boolean;
+}): ProviderEntry[] =>
+	cfg.launcher !== false
+		? [
+				{
+					// A `:` keeps it apart from every game id this source publishes.
+					external_id: "launcher:bottles",
+					title: "Bottles",
+					role: "launcher",
+					icon: "bottles",
+					launch: { kind: "launcher_ui", value: "bottles" },
+					platform: "PC",
+				},
+			]
+		: [];
+
 export const plugin = defineLibraryPlugin({
 	// One string: plugin id, provider id and store claim, matching the package and repo names.
 	name: "bottles",
 	title: "Bottles",
 	configSchema: BottlesConfig,
+	launchers: launcherEntries,
 
 	detect: (cfg) => Effect.sync(() => linux && bottleRoots(cfg).length > 0),
 
