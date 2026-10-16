@@ -36,15 +36,15 @@ const GAMES_KEY = "HKLM\\SOFTWARE\\WOW6432Node\\GOG.com\\Games";
 
 const GogConfig = Schema.Struct({
 	/**
-	 * Publish a tile that opens GOG Galaxy itself (design D4). Off by default: a host older than
-	 * 0.38 does not know the `gog` launcher and refuses the whole sync over it.
+	 * Publish a tile that opens GOG Galaxy itself (design D4). On by default; a host older than
+	 * 0.38 refuses the whole sync over it, so the catalog's `minHost` must stay at 0.38+.
 	 */
 	launcher: Schema.Boolean.annotate({
 		title: "Show a GOG Galaxy tile",
-		description:
-			"Add a tile that opens GOG Galaxy itself. Needs host 0.38 or newer.",
+		description: "Add a tile that opens GOG Galaxy itself.",
+		default: true,
 	}).pipe(
-		Schema.withDecodingDefaultKey(Effect.succeed(false), {
+		Schema.withDecodingDefaultKey(Effect.succeed(true), {
 			encodingStrategy: "omit",
 		}),
 	),
@@ -217,11 +217,11 @@ const scanRegistry = (): ProviderEntry[] => {
 	return out;
 };
 
-/** The tile that opens GOG Galaxy itself (design D4), when the `launcher` switch is on. */
+/** The tile that opens GOG Galaxy itself (design D4), unless `launcher` is switched off. */
 export const launcherEntries = (cfg: {
 	launcher?: boolean;
 }): ProviderEntry[] =>
-	cfg.launcher
+	cfg.launcher !== false
 		? [
 				{
 					// Game ids are digits, so this cannot collide with one.
