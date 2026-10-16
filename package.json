@@ -55,7 +55,8 @@
 		],
 		"network": false,
 		"registry": [
-			"HKLM\\SOFTWARE\\Electronic Arts\\EA Desktop"
+			"HKLM\\SOFTWARE\\Electronic Arts\\EA Desktop",
+			"HKLM\\SOFTWARE\\WOW6432Node\\EA Games"
 		]
 	}
 }
