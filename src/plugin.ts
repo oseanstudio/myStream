@@ -22,6 +22,16 @@ const BattlenetConfig = Schema.Struct({
 				"Absolute path to Battle.net's Agent product.db. Leave empty to use %ProgramData%\\Battle.net\\Agent\\product.db.",
 		}),
 	),
+	/** Publish a tile that opens Battle.net itself (design D4). On by default, as every tile. */
+	launcher: Schema.Boolean.annotate({
+		title: "Show a Battle.net tile",
+		description: "Add a tile that opens Battle.net itself.",
+		default: true,
+	}).pipe(
+		Schema.withDecodingDefaultKey(Effect.succeed(true), {
+			encodingStrategy: "omit",
+		}),
+	),
 });
 
 const agentDir = (): string =>
@@ -368,10 +378,29 @@ export const toEntry = (
 	};
 };
 
+/** The tile that opens Battle.net itself (design D4), unless `launcher` is switched off. */
+export const launcherEntries = (cfg: {
+	launcher?: boolean;
+}): ProviderEntry[] =>
+	cfg.launcher !== false
+		? [
+				{
+					// A `:` keeps it apart from every game id this source publishes.
+					external_id: "launcher:battlenet",
+					title: "Battle.net",
+					role: "launcher",
+					icon: "battlenet",
+					launch: { kind: "launcher_ui", value: "battlenet" },
+					platform: "PC",
+				},
+			]
+		: [];
+
 export const plugin = defineLibraryPlugin({
 	name: "battlenet",
 	title: "Battle.net",
 	configSchema: BattlenetConfig,
+	launchers: launcherEntries,
 
 	detect: (cfg) =>
 		Effect.sync(
