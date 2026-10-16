@@ -73,7 +73,7 @@ export const readDump = (): Dump | undefined => {
 	const exes: string[] = [];
 	const denied: string[] = [];
 	for (const sid of subKeys(HKEY_USERS)) {
-		if (!/^S-1-5-21-[0-9-]+$/.test(sid)) continue;
+		if (!/^S-1-(5-21|12-1)-[0-9-]+$/.test(sid)) continue;
 		const read = withKey(
 			HKEY_USERS,
 			`${sid}\\System\\GameConfigStore\\Children`,
@@ -332,7 +332,8 @@ export const plugin = defineLibraryPlugin({
 				warned.add(user);
 				yield* Effect.logWarning(
 					`Games ${user} played stay hidden until the host may read their Game Bar list. ` +
-						`Run this once in PowerShell, signed in as ${user}: ${GRANT_COMMAND}`,
+						`A current host grants it; on this one, run this once in PowerShell, ` +
+						`signed in as ${user}: ${GRANT_COMMAND}`,
 				);
 			}
 			return gamesFrom(dump);
