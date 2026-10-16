@@ -31,6 +31,16 @@ const AmazonConfig = Schema.Struct({
 				"Absolute path to GameInstallInfo.sqlite. Leave empty to find it automatically.",
 		}),
 	),
+	/** Publish a tile that opens Amazon Games itself (design D4). On by default, as every tile. */
+	launcher: Schema.Boolean.annotate({
+		title: "Show an Amazon Games tile",
+		description: "Add a tile that opens Amazon Games itself.",
+		default: true,
+	}).pipe(
+		Schema.withDecodingDefaultKey(Effect.succeed(true), {
+			encodingStrategy: "omit",
+		}),
+	),
 });
 
 /** The install database, relative to a profile's `%LocalAppData%` — the path Playnite reads. */
@@ -162,11 +172,30 @@ export const scanDatabase = (file: string): ProviderEntry[] | undefined =>
 		return out;
 	});
 
+/** The tile that opens Amazon Games itself (design D4), unless `launcher` is switched off. */
+export const launcherEntries = (cfg: {
+	launcher?: boolean;
+}): ProviderEntry[] =>
+	cfg.launcher !== false
+		? [
+				{
+					// A `:` keeps it apart from every game id this source publishes.
+					external_id: "launcher:amazon",
+					title: "Amazon Games",
+					role: "launcher",
+					icon: "amazon",
+					launch: { kind: "launcher_ui", value: "amazon" },
+					platform: "PC",
+				},
+			]
+		: [];
+
 export const plugin = defineLibraryPlugin({
 	// One string: plugin id, provider id and store claim, matching the package and repo names.
 	name: "amazon",
 	title: "Amazon Games",
 	configSchema: AmazonConfig,
+	launchers: launcherEntries,
 
 	// The database is the real signal; the default library root keeps "present" true while the
 	// database exists but LocalService cannot read it yet, so `scan` gets to say why.
