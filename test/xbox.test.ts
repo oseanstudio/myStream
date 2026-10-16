@@ -108,10 +108,9 @@ describe("MicrosoftGame.config parsing", () => {
 });
 
 describe("the launcher tile", () => {
-	test("is published only when switched on", () => {
-		// Off by default: a host older than 0.38 refuses the whole sync over an unknown value.
-		expect(launcherEntries({})).toEqual([]);
-		const [tile] = launcherEntries({ launcher: true });
+	test("is published unless switched off", () => {
+		expect(launcherEntries({ launcher: false })).toEqual([]);
+		const [tile] = launcherEntries({});
 		expect(tile?.role).toBe("launcher");
 		expect(tile?.icon).toBe("xbox");
 		expect(tile?.launch).toEqual({ kind: "launcher_ui", value: "xbox" });

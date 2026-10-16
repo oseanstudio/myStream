@@ -55,15 +55,15 @@ const XboxConfig = Schema.Struct({
 			}),
 		),
 	/**
-	 * Publish a tile that opens the Xbox app itself (design D4). Off by default: a host older than
-	 * 0.38 does not know the `xbox` launcher and refuses the whole sync over it.
+	 * Publish a tile that opens the Xbox app itself (design D4). On by default; a host older than
+	 * 0.38 refuses the whole sync over it, so the catalog's `minHost` must stay at 0.38+.
 	 */
 	launcher: Schema.Boolean.annotate({
 		title: "Show an Xbox app tile",
-		description:
-			"Add a tile that opens the Xbox app itself. Needs host 0.38 or newer.",
+		description: "Add a tile that opens the Xbox app itself.",
+		default: true,
 	}).pipe(
-		Schema.withDecodingDefaultKey(Effect.succeed(false), {
+		Schema.withDecodingDefaultKey(Effect.succeed(true), {
 			encodingStrategy: "omit",
 		}),
 	),
@@ -161,11 +161,11 @@ export const parseGameConfig = (
 	};
 };
 
-/** The tile that opens the Xbox app itself (design D4), when the `launcher` switch is on. */
+/** The tile that opens the Xbox app itself (design D4), unless `launcher` is switched off. */
 export const launcherEntries = (cfg: {
 	launcher?: boolean;
 }): ProviderEntry[] =>
-	cfg.launcher
+	cfg.launcher !== false
 		? [
 				{
 					// Store ids are upper-case, so this cannot collide with one.
@@ -510,12 +510,10 @@ export const plugin = defineLibraryPlugin({
 			// which is the one failure this account's de-privileging makes easy to hit.
 			const first = blocked[0];
 			if (first !== undefined) {
-				// The game folder, two up from `Content\MicrosoftGame.config`.
-				const game = path.win32.dirname(path.win32.dirname(first));
 				yield* Effect.logWarning(
 					`${blocked.length} Xbox title(s) skipped: the plugin cannot read their ` +
-						`MicrosoftGame.config. First: ${first} — allow it from an elevated ` +
-						`prompt: punktfunk-host plugins grant xbox "${game}"`,
+						`MicrosoftGame.config. First: ${first} — allow its Content folder ` +
+						`when the console asks.`,
 				);
 			}
 
@@ -557,8 +555,11 @@ export const plugin = defineLibraryPlugin({
 	launchers: launcherEntries,
 
 	// Only the system drive's root is declared; another drive's is shut to this sandbox until
-	// the operator allows it, so each such root is asked for.
-	wants: (cfg) => roots(cfg).filter((r) => dirAccess(r) === "denied"),
+	// the operator allows it, so each such root is asked for, as is each game's locked Content.
+	wants: (cfg) => [
+		...roots(cfg).filter((r) => dirAccess(r) === "denied"),
+		...scanRoots(roots(cfg)).blocked.map((c) => path.win32.dirname(c)),
+	],
 
 	// Installing or removing a title rewrites its root.
 	watchDirs: (cfg) => roots(cfg).filter((r) => listDir(r).length > 0),
