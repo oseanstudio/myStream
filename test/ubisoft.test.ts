@@ -146,6 +146,8 @@ describe("user hives", () => {
 			"S-1-5-21-1234567890-987654321-1122334455-1001",
 		]);
 		expect(userSid("S-1-5-21")).toBe(false);
+		// An Entra ID account signs in with an `S-1-12-1-…` SID.
+		expect(userSid("S-1-12-1-111-222-333-444")).toBe(true);
 	});
 
 	test("the first hive to list an id wins, in walk order", () => {

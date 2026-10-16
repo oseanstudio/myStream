@@ -60,7 +60,7 @@ export const validGameId = (id: string): boolean => /^\d+$/.test(id);
  * `.DEFAULT` and the `<SID>_Classes` twins never hold a Ubisoft install.
  */
 export const userSid = (name: string): boolean =>
-	/^S-1-5-21(-\d+)+$/.test(name);
+	/^S-1-(5-21|12-1)(-\d+)+$/.test(name);
 
 /**
  * `InstallDir` as Ubisoft writes it (`D:/Games/Far Cry 6/`) into the shape the host compares

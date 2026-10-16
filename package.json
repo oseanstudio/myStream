@@ -51,12 +51,14 @@
 		"schema": 1,
 		"id": "ubisoft",
 		"reads": [
-			"%ProgramFiles(x86)%/Ubisoft/Ubisoft Game Launcher"
+			"%ProgramFiles(x86)%/Ubisoft/Ubisoft Game Launcher",
+			"~/AppData/Local/Ubisoft Game Launcher/cache/configuration"
 		],
 		"network": true,
 		"registry": [
 			"HKLM\\SOFTWARE\\WOW6432Node\\Ubisoft\\Launcher",
-			"HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall"
+			"HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
+			"HKCU\\SOFTWARE\\Ubisoft\\Launcher"
 		]
 	}
 }
