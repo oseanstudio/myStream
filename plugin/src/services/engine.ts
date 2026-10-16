@@ -36,6 +36,7 @@ import {
 	listedOnly,
 	platformOfFolder,
 	systemRoots,
+	withCommonLibraries,
 } from "../domain/romm/library.js";
 import { type RomCandidate, realScanFs, scanRoot } from "../domain/scanner.js";
 import { type Cache, RomCache } from "./cache.js";
@@ -343,7 +344,7 @@ function make(): Effect.Effect<
 		let last: Computed | undefined;
 
 		const compute = Effect.gen(function* () {
-			const config = yield* cfg.load;
+			const config = withCommonLibraries(yield* cfg.load);
 			yield* requestFolders(config);
 			const detected = yield* emulators.detected;
 			const reg = yield* registryWith(detected, config);

@@ -4,11 +4,22 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { resolveConfig } from "@rom-manager/contract";
 import {
+	commonLibraries,
 	libraryFolders,
 	libraryRoots,
 	listedOnly,
 	platformOfFolder,
+	withCommonLibraries,
 } from "../src/domain/romm/library.js";
+
+test("a config with no root scans the common library folders, one naming roots does not", () => {
+	const none = withCommonLibraries(resolveConfig({}), "/h");
+	expect(libraryFolders(none)).toEqual(commonLibraries("/h"));
+	expect(commonLibraries("/h", false)).toContain("/h/Emulation/roms");
+	const mine = resolveConfig({ roots: [{ dir: "/games/roms" }] });
+	expect(withCommonLibraries(mine, "/h")).toBe(mine);
+});
+
 import { registryWith } from "./registry.js";
 
 const config = resolveConfig({
