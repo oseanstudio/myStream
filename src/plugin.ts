@@ -28,6 +28,16 @@ const EaConfig = Schema.Struct({
 				"Folders the EA app installs games into, besides EA Games under Program Files. The EA app shows it under Settings → Download.",
 		}),
 	),
+	/** Publish a tile that opens the EA app itself (design D4). On by default, as every tile. */
+	launcher: Schema.Boolean.annotate({
+		title: "Show an EA app tile",
+		description: "Add a tile that opens the EA app itself.",
+		default: true,
+	}).pipe(
+		Schema.withDecodingDefaultKey(Effect.succeed(true), {
+			encodingStrategy: "omit",
+		}),
+	),
 });
 type Config = typeof EaConfig.Type;
 
@@ -141,10 +151,29 @@ export const scanRoots = (dirs: readonly string[]): ProviderEntry[] => {
 	return out;
 };
 
+/** The tile that opens the EA app itself (design D4), unless `launcher` is switched off. */
+export const launcherEntries = (cfg: {
+	launcher?: boolean;
+}): ProviderEntry[] =>
+	cfg.launcher !== false
+		? [
+				{
+					// A `:` keeps it apart from every game id this source publishes.
+					external_id: "launcher:ea",
+					title: "EA app",
+					role: "launcher",
+					icon: "ea",
+					launch: { kind: "launcher_ui", value: "ea" },
+					platform: "PC",
+				},
+			]
+		: [];
+
 export const plugin = defineLibraryPlugin({
 	name: "ea",
 	title: "EA app",
 	configSchema: EaConfig,
+	launchers: launcherEntries,
 
 	detect: (cfg) =>
 		Effect.sync(
