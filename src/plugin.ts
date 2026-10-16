@@ -39,6 +39,7 @@ const HeroicConfig = Schema.Struct({
 		title: "Show a Heroic Console Mode tile",
 		description:
 			"Add a tile that opens Heroic's fullscreen console mode — its gamepad UI. Needs Heroic 2.21 or newer; an older one opens fullscreen on the normal UI.",
+		default: true,
 	}).pipe(
 		Schema.withDecodingDefaultKey(Effect.succeed(true), {
 			encodingStrategy: "omit",
@@ -52,6 +53,7 @@ const HeroicConfig = Schema.Struct({
 		title: "Show a Heroic tile",
 		description:
 			"Add a tile that opens Heroic's normal window, so you can manage games from a client.",
+		default: true,
 	}).pipe(
 		Schema.withDecodingDefaultKey(Effect.succeed(true), {
 			encodingStrategy: "omit",
