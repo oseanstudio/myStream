@@ -27,6 +27,16 @@ const ItchConfig = Schema.Struct({
 				"Absolute path to butler.db. Leave empty to find it automatically.",
 		}),
 	),
+	/** Publish a tile that opens the itch app itself (design D4). On by default, as every tile. */
+	launcher: Schema.Boolean.annotate({
+		title: "Show an itch tile",
+		description: "Add a tile that opens the itch app itself.",
+		default: true,
+	}).pipe(
+		Schema.withDecodingDefaultKey(Effect.succeed(true), {
+			encodingStrategy: "omit",
+		}),
+	),
 });
 
 /** Which of butler's executable flavors the host can run directly. */
@@ -262,11 +272,30 @@ export const wantedDirs = (cfg: { databasePath?: string }): string[] => {
 	];
 };
 
+/** The tile that opens the itch app itself (design D4), unless `launcher` is switched off. */
+export const launcherEntries = (cfg: {
+	launcher?: boolean;
+}): ProviderEntry[] =>
+	cfg.launcher !== false
+		? [
+				{
+					// A `:` keeps it apart from every game id this source publishes.
+					external_id: "launcher:itch",
+					title: "itch",
+					role: "launcher",
+					icon: "itch",
+					launch: { kind: "launcher_ui", value: "itch" },
+					platform: "PC",
+				},
+			]
+		: [];
+
 export const plugin = defineLibraryPlugin({
 	// One string: plugin id, provider id and store claim, matching the package and repo names.
 	name: "itch",
 	title: "itch.io",
 	configSchema: ItchConfig,
+	launchers: launcherEntries,
 
 	// On Windows a readable database is the whole test: the itch app's own files sit in the same
 	// unreadable profile, so nothing else can be checked. A database we can SEE but not read still
