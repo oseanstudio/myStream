@@ -23,7 +23,18 @@ import {
 const WINDOWS = process.platform === "win32";
 
 /** Nothing to configure: the launcher's uninstall entries are the only source. */
-const RockstarConfig = Schema.Struct({});
+const RockstarConfig = Schema.Struct({
+	/** Publish a tile that opens the Rockstar Games Launcher itself (design D4). On by default, as every tile. */
+	launcher: Schema.Boolean.annotate({
+		title: "Show a Rockstar Games Launcher tile",
+		description: "Add a tile that opens the Rockstar Games Launcher itself.",
+		default: true,
+	}).pipe(
+		Schema.withDecodingDefaultKey(Effect.succeed(true), {
+			encodingStrategy: "omit",
+		}),
+	),
+});
 
 /**
  * Names and exes by title id, from Playnite's Rockstar library. Only these are listed, as in
@@ -149,10 +160,29 @@ export const toEntries = (
 	return [...byId.values()].sort((a, b) => a.title.localeCompare(b.title));
 };
 
+/** The tile that opens the Rockstar Games Launcher itself (design D4), unless `launcher` is switched off. */
+export const launcherEntries = (cfg: {
+	launcher?: boolean;
+}): ProviderEntry[] =>
+	cfg.launcher !== false
+		? [
+				{
+					// A `:` keeps it apart from every game id this source publishes.
+					external_id: "launcher:rockstar",
+					title: "Rockstar Games Launcher",
+					role: "launcher",
+					icon: "rockstar",
+					launch: { kind: "launcher_ui", value: "rockstar" },
+					platform: "PC",
+				},
+			]
+		: [];
+
 export const plugin = defineLibraryPlugin({
 	name: "rockstar",
 	title: "Rockstar Games",
 	configSchema: RockstarConfig,
+	launchers: launcherEntries,
 
 	detect: () =>
 		Effect.sync(() => WINDOWS && (readApps() ?? []).some(isLauncher)),
