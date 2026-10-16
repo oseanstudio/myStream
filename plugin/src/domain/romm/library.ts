@@ -3,6 +3,7 @@
 // from where it already is instead of downloading. The folder adds no titles of its own: what
 // RomM does not list there (an update, a DLC folder) is left out.
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import type { Config, RomRoot } from "@rom-manager/contract";
 import type { Registry } from "../registry.js";
@@ -19,6 +20,32 @@ export const listedOnly = (
 	const dirs = new Set(fromLibrary.filter((r) => r.listed).map((r) => r.dir));
 	return local.filter((c) => !dirs.has(c.rootDir) || c.linked !== undefined);
 };
+
+/**
+ * Where ROM libraries usually sit under a home: a plain `ROMs`, EmuDeck, RetroDECK, RetroPie.
+ * Windows folds case, so it gets one spelling.
+ */
+export const commonLibraries = (
+	home: string,
+	windows = process.platform === "win32",
+): string[] =>
+	(windows
+		? ["ROMs", "Emulation/roms"]
+		: ["ROMs", "roms", "Emulation/roms", "retrodeck/roms", "RetroPie/roms"]
+	).map((rel) => path.join(home, rel));
+
+/**
+ * `config` with the common library folders when the operator named no root, so a first scan finds
+ * an existing library unasked. Inside the sandbox each is requested; the host refuses one that does
+ * not exist.
+ */
+export const withCommonLibraries = <C extends Pick<Config, "roots">>(
+	config: C,
+	home = os.homedir(),
+): C =>
+	config.roots.length > 0
+		? config
+		: { ...config, roots: commonLibraries(home).map((dir) => ({ dir })) };
 
 /** The library folders: roots with no platform of their own, and the RomM servers' folders. */
 export const libraryFolders = (
