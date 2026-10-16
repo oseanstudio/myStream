@@ -5,6 +5,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import {
 	defineLibraryPlugin,
+	dirAccess,
 	fileUrl,
 	isDir,
 	isFile,
@@ -41,11 +42,16 @@ export const dataRoots = (): string[] => {
 	];
 };
 
-/** Where `.desktop` files are looked for: each root's `applications/`, then the operator's extras. */
+/**
+ * Where `.desktop` files are looked for: each root's `applications/`, then the operator's extras.
+ * An extra's `~/` expands as the kit expands it when asking for the folder.
+ */
 export const applicationDirs = (cfg: Config): string[] => [
 	...new Set([
 		...dataRoots().map((r) => path.join(r, "applications")),
-		...(cfg.extraDirs ?? []),
+		...(cfg.extraDirs ?? []).map((d) =>
+			d.startsWith("~/") ? path.join(os.homedir(), d.slice(2)) : d,
+		),
 	]),
 ];
 
@@ -130,6 +136,19 @@ const onPath = (exe: string): boolean =>
 				.split(path.delimiter)
 				.some((d) => d !== "" && isFile(path.join(d, exe)));
 
+/**
+ * Does `TryExec` name a binary that exists? The sandbox binds only `/usr` and what it was given,
+ * so one under `/opt` or `~/.local/bin` looks missing there: such an entry stays. One whose
+ * folder the sandbox does see, but not the binary in it, is gone.
+ */
+export const tryExecFound = (exe: string, sandboxed: boolean): boolean =>
+	onPath(exe) ||
+	(sandboxed &&
+		(!path.isAbsolute(exe) || dirAccess(path.dirname(exe)) === "missing"));
+
+/** The runner hands every sandboxed plugin the host's socket path. */
+const sandboxed = !!process.env.PUNKTFUNK_MGMT_UNIX;
+
 export interface DesktopGame {
 	/** The XDG desktop-file id: the file name, with a subdirectory joined by `-`. */
 	readonly id: string;
@@ -183,7 +202,7 @@ const readGame = (id: string, file: string): DesktopGame | undefined => {
 		return undefined;
 	}
 	const tryExec = kv.get("TryExec");
-	if (tryExec && !onPath(tryExec)) return undefined;
+	if (tryExec && !tryExecFound(tryExec, sandboxed)) return undefined;
 	if (isLauncherId(id) || LAUNCHER_EXEC.test(exec)) return undefined;
 	let flatpak: string | undefined;
 	if (kv.has("X-Flatpak") || FLATPAK_RUN.test(exec)) {
