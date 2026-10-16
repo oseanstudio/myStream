@@ -42,15 +42,15 @@ const EpicConfig = Schema.Struct({
 		}),
 	),
 	/**
-	 * Publish a tile that opens the Epic launcher itself (design D4). Off by default: a host older
-	 * than 0.38 does not know the `epic` launcher and refuses the whole sync over it.
+	 * Publish a tile that opens the Epic launcher itself (design D4). On by default; a host older
+	 * than 0.38 refuses the whole sync over it, so the catalog's `minHost` must stay at 0.38+.
 	 */
 	launcher: Schema.Boolean.annotate({
 		title: "Show an Epic launcher tile",
-		description:
-			"Add a tile that opens the Epic launcher itself. Needs host 0.38 or newer.",
+		description: "Add a tile that opens the Epic launcher itself.",
+		default: true,
 	}).pipe(
-		Schema.withDecodingDefaultKey(Effect.succeed(false), {
+		Schema.withDecodingDefaultKey(Effect.succeed(true), {
 			encodingStrategy: "omit",
 		}),
 	),
@@ -211,11 +211,11 @@ export interface CatalogItem {
 	readonly developer?: string;
 }
 
-/** The tile that opens the Epic launcher itself (design D4), when the `launcher` switch is on. */
+/** The tile that opens the Epic launcher itself (design D4), unless `launcher` is switched off. */
 export const launcherEntries = (cfg: {
 	launcher?: boolean;
 }): ProviderEntry[] =>
-	cfg.launcher
+	cfg.launcher !== false
 		? [
 				{
 					// An app name cannot hold `:` and still launch, so this cannot collide with one.
