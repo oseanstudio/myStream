@@ -47,6 +47,7 @@ const LutrisConfig = Schema.Struct({
 		title: "Show a Lutris tile",
 		description:
 			"Add a tile that opens Lutris itself, so you can manage games from a client.",
+		default: true,
 	}).pipe(
 		Schema.withDecodingDefaultKey(Effect.succeed(true), {
 			encodingStrategy: "omit",
