@@ -5,6 +5,7 @@ import { describe, expect, test } from "bun:test";
 import { parseRegQuery, parseRegSubKeys } from "@punktfunk/plugin-kit/library";
 import {
 	dedupeById,
+	launcherEntries,
 	normalizeInstallDir,
 	titleFor,
 	toEntry,
@@ -171,4 +172,11 @@ describe("user hives", () => {
 		).toEqual(["C:\\Games\\Far Cry 6", "D:\\Games\\AC"]);
 		expect(dedupeById([])).toEqual([]);
 	});
+});
+
+test("the launcher tile is on unless switched off", () => {
+	expect(launcherEntries({ launcher: false })).toEqual([]);
+	const [tile] = launcherEntries({});
+	expect(tile?.role).toBe("launcher");
+	expect(tile?.launch).toEqual({ kind: "launcher_ui", value: "ubisoft" });
 });
