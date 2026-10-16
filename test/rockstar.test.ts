@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { titleId, toApp, toEntries } from "../src/plugin.js";
+import { launcherEntries, titleId, toApp, toEntries } from "../src/plugin.js";
 
 describe("title ids", () => {
 	test("the id an uninstall entry names, by the host's rule", () => {
@@ -90,4 +90,11 @@ describe("entries", () => {
 			fs.chmodSync(locked, 0o700);
 		}
 	});
+});
+
+test("the launcher tile is on unless switched off", () => {
+	expect(launcherEntries({ launcher: false })).toEqual([]);
+	const [tile] = launcherEntries({});
+	expect(tile?.role).toBe("launcher");
+	expect(tile?.launch).toEqual({ kind: "launcher_ui", value: "rockstar" });
 });
