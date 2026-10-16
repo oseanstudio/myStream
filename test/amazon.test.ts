@@ -10,6 +10,7 @@ import {
 	deniedDatabase,
 	fuelExe,
 	grantHint,
+	launcherEntries,
 	profileDatabases,
 	scanDatabase,
 } from "../src/plugin.js";
@@ -224,4 +225,11 @@ describe("why a scan found nothing", () => {
 			'punktfunk-host plugins grant amazon "C:\\Users\\e\\AppData\\Local\\Amazon Games"',
 		);
 	});
+});
+
+test("the launcher tile is on unless switched off", () => {
+	expect(launcherEntries({ launcher: false })).toEqual([]);
+	const [tile] = launcherEntries({});
+	expect(tile?.role).toBe("launcher");
+	expect(tile?.launch).toEqual({ kind: "launcher_ui", value: "amazon" });
 });
