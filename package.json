@@ -51,7 +51,9 @@
 		"reads": [],
 		"network": false,
 		"registry": [
-			"HKCU\\System\\GameConfigStore"
+			"HKCU\\System\\GameConfigStore",
+			"HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
+			"HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall"
 		]
 	}
 }

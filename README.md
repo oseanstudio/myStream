@@ -37,9 +37,10 @@ for games no store describes are the job of a separate cover source.
 
 ## Letting the plugin read your Game Bar list
 
-Game Bar keeps its list in your user hive, which the plugin's sandbox has no right to. Until you
-grant it once, the scan lists nothing and the log names the user and this command. In PowerShell,
-**signed in as the user who plays**:
+Game Bar keeps its list in your user hive. The manifest names `HKCU\System\GameConfigStore`, and a
+current host grants it read-only in every signed-in account. An older host does not: the scan lists
+nothing and the log names the user and this command. In PowerShell, **signed in as the user who
+plays**:
 
 ```powershell
 $k = 'HKCU:\System\GameConfigStore'; $acl = Get-Acl $k; foreach ($s in 'S-1-5-19', 'S-1-15-2-3593280428-80996862-2813949412-194956687-4179918304-3245065330-1308965609') { $acl.AddAccessRule((New-Object System.Security.AccessControl.RegistryAccessRule((New-Object System.Security.Principal.SecurityIdentifier $s), 'ReadKey', 'ContainerInherit', 'None', 'Allow'))) }; Set-Acl $k $acl
