@@ -11,6 +11,7 @@ import {
 	parseDesktopEntry,
 	scanDirs,
 	toEntry,
+	tryExecFound,
 } from "../src/plugin.js";
 
 // A throwaway XDG tree: a user-level applications dir that shadows a system-level one.
@@ -216,6 +217,15 @@ describe("directories", () => {
 		} finally {
 			process.env = saved;
 		}
+	});
+
+	test("a TryExec the sandbox cannot see keeps its entry", () => {
+		const hidden = path.join(root, "not-bound/bin/game");
+		const gone = path.join(root, "game-that-left");
+		expect(tryExecFound(hidden, true)).toBe(true);
+		expect(tryExecFound(hidden, false)).toBe(false);
+		// The folder is visible and the binary is not in it: uninstalled.
+		expect(tryExecFound(gone, true)).toBe(false);
 	});
 
 	test("an extra's ~/ is the home, as in its folder request", () => {
