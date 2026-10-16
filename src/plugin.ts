@@ -41,11 +41,16 @@ export const dataRoots = (): string[] => {
 	];
 };
 
-/** Where `.desktop` files are looked for: each root's `applications/`, then the operator's extras. */
+/**
+ * Where `.desktop` files are looked for: each root's `applications/`, then the operator's extras.
+ * An extra's `~/` expands as the kit expands it when asking for the folder.
+ */
 export const applicationDirs = (cfg: Config): string[] => [
 	...new Set([
 		...dataRoots().map((r) => path.join(r, "applications")),
-		...(cfg.extraDirs ?? []),
+		...(cfg.extraDirs ?? []).map((d) =>
+			d.startsWith("~/") ? path.join(os.homedir(), d.slice(2)) : d,
+		),
 	]),
 ];
 

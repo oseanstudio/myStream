@@ -217,4 +217,10 @@ describe("directories", () => {
 			process.env = saved;
 		}
 	});
+
+	test("an extra's ~/ is the home, as in its folder request", () => {
+		expect(applicationDirs({ extraDirs: ["~/games"] })).toContain(
+			path.join(os.homedir(), "games"),
+		);
+	});
 });
