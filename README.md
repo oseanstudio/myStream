@@ -27,15 +27,16 @@ Ubisoft Connect registers every install in the registry, and that is all this pl
 Covers, the publisher and the game's own exe come from Connect's `configurations` cache
 (`%LocalAppData%\Ubisoft Game Launcher\cache\configuration\configurations`), which names each
 image on Ubisoft's asset CDN. The scan reads the file offline; clients fetch the images. The
-cache sits in the user's profile, so it needs the same one-time grant as the hive below — until
-then the games sync without covers and the log names the command.
+cache sits in the user's profile; the manifest names it, so the host grants it with the hive
+below. Without it the games sync without covers.
 
 ## Letting the host read your hive
 
-The plugin runs in its own sandbox under the host's plugin runner. It reads `HKLM` freely but has no
-right to your user hive, so games a per-user Ubisoft Connect installed stay invisible until you grant
-it read access once. In PowerShell, **as the user who installs
-Ubisoft games**:
+The plugin runs in its own sandbox under the host's plugin runner. Its manifest names
+`HKCU\SOFTWARE\Ubisoft\Launcher` and the `configurations` cache, and a current host grants both
+read-only in every signed-in account. An older host does not, so games a per-user Ubisoft Connect
+installed stay invisible until you grant read access once. In PowerShell, **as the user who
+installs Ubisoft games**:
 
 ```powershell
 $k = 'HKCU:\SOFTWARE\Ubisoft\Launcher'; $acl = Get-Acl $k; foreach ($s in 'S-1-5-19', 'S-1-15-2-759459035-614500287-4096540242-2240005479-3733271821-3489008226-728592858') { $acl.AddAccessRule((New-Object System.Security.AccessControl.RegistryAccessRule((New-Object System.Security.Principal.SecurityIdentifier $s), 'ReadKey', 'ContainerInherit', 'None', 'Allow'))) }; Set-Acl $k $acl

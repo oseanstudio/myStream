@@ -5,6 +5,7 @@ import { describe, expect, test } from "bun:test";
 import { parseRegQuery, parseRegSubKeys } from "@punktfunk/plugin-kit/library";
 import {
 	dedupeById,
+	launcherEntries,
 	normalizeInstallDir,
 	titleFor,
 	toEntry,
@@ -146,6 +147,8 @@ describe("user hives", () => {
 			"S-1-5-21-1234567890-987654321-1122334455-1001",
 		]);
 		expect(userSid("S-1-5-21")).toBe(false);
+		// An Entra ID account signs in with an `S-1-12-1-…` SID.
+		expect(userSid("S-1-12-1-111-222-333-444")).toBe(true);
 	});
 
 	test("the first hive to list an id wins, in walk order", () => {
@@ -169,4 +172,11 @@ describe("user hives", () => {
 		).toEqual(["C:\\Games\\Far Cry 6", "D:\\Games\\AC"]);
 		expect(dedupeById([])).toEqual([]);
 	});
+});
+
+test("the launcher tile is on unless switched off", () => {
+	expect(launcherEntries({ launcher: false })).toEqual([]);
+	const [tile] = launcherEntries({});
+	expect(tile?.role).toBe("launcher");
+	expect(tile?.launch).toEqual({ kind: "launcher_ui", value: "ubisoft" });
 });

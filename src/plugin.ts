@@ -45,7 +45,18 @@ const MAX_CONFIGURATIONS_BYTES = 32 * 1024 * 1024;
 const USERS_ROOT = `${process.env.SystemDrive ?? "C:"}\\Users`;
 
 /** Nothing to configure: the registry is the only source, and its location never changes. */
-const UbisoftConfig = Schema.Struct({});
+const UbisoftConfig = Schema.Struct({
+	/** Publish a tile that opens Ubisoft Connect itself (design D4). On by default, as every tile. */
+	launcher: Schema.Boolean.annotate({
+		title: "Show a Ubisoft Connect tile",
+		description: "Add a tile that opens Ubisoft Connect itself.",
+		default: true,
+	}).pipe(
+		Schema.withDecodingDefaultKey(Effect.succeed(true), {
+			encodingStrategy: "omit",
+		}),
+	),
+});
 
 /** An entry whose install dir is known — `scan` checks it exists before publishing. */
 export type UbisoftEntry = ProviderEntry & {
@@ -60,7 +71,7 @@ export const validGameId = (id: string): boolean => /^\d+$/.test(id);
  * `.DEFAULT` and the `<SID>_Classes` twins never hold a Ubisoft install.
  */
 export const userSid = (name: string): boolean =>
-	/^S-1-5-21(-\d+)+$/.test(name);
+	/^S-1-(5-21|12-1)(-\d+)+$/.test(name);
 
 /**
  * `InstallDir` as Ubisoft writes it (`D:/Games/Far Cry 6/`) into the shape the host compares
@@ -345,11 +356,30 @@ const configurationFiles = (): string[] => {
 	];
 };
 
+/** The tile that opens Ubisoft Connect itself (design D4), unless `launcher` is switched off. */
+export const launcherEntries = (cfg: {
+	launcher?: boolean;
+}): ProviderEntry[] =>
+	cfg.launcher !== false
+		? [
+				{
+					// A `:` keeps it apart from every game id this source publishes.
+					external_id: "launcher:ubisoft",
+					title: "Ubisoft Connect",
+					role: "launcher",
+					icon: "ubisoft",
+					launch: { kind: "launcher_ui", value: "ubisoft" },
+					platform: "PC",
+				},
+			]
+		: [];
+
 export const plugin = defineLibraryPlugin({
 	// One string: plugin id, provider id and store claim, matching the package and repo names.
 	name: "ubisoft",
 	title: "Ubisoft Connect",
 	configSchema: UbisoftConfig,
+	launchers: launcherEntries,
 
 	// The client key alone counts: a fresh Connect install with no games is present, not absent.
 	detect: () =>
