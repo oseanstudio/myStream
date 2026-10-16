@@ -6,6 +6,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import {
 	gameFor,
+	launcherEntries,
 	normalizeInstallDir,
 	type ProductInstall,
 	parseProductDb,
@@ -201,4 +202,11 @@ describe("the code table", () => {
 		expect(gameFor({ uid: "WOW", productCode: "" })?.launch).toBe("WoW");
 		expect(gameFor({ uid: "nope", productCode: "nope" })).toBeUndefined();
 	});
+});
+
+test("the launcher tile is on unless switched off", () => {
+	expect(launcherEntries({ launcher: false })).toEqual([]);
+	const [tile] = launcherEntries({});
+	expect(tile?.role).toBe("launcher");
+	expect(tile?.launch).toEqual({ kind: "launcher_ui", value: "battlenet" });
 });
