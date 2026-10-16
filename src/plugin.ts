@@ -53,20 +53,19 @@ const SteamConfig = Schema.Struct({
 	bigPicture: Schema.Boolean.annotate({
 		title: "Show a Big Picture tile",
 		description: "Add a tile that opens Steam Big Picture.",
+		default: true,
 	}).pipe(
 		Schema.withDecodingDefaultKey(Effect.succeed(true), {
 			encodingStrategy: "omit",
 		}),
 	),
-	/**
-	 * Publish a tile that opens the ordinary desktop Steam client. Off by default — on a stream it
-	 * is rarely what you want, and it is one more card in front of the games.
-	 */
+	/** Publish a tile that opens the ordinary desktop Steam client. On by default, as every tile. */
 	desktopClient: Schema.Boolean.annotate({
 		title: "Show a desktop Steam tile",
 		description: "Add a tile that opens the normal Steam client window.",
+		default: true,
 	}).pipe(
-		Schema.withDecodingDefaultKey(Effect.succeed(false), {
+		Schema.withDecodingDefaultKey(Effect.succeed(true), {
 			encodingStrategy: "omit",
 		}),
 	),
@@ -78,6 +77,7 @@ const SteamConfig = Schema.Struct({
 		title: "Include installed Steam games",
 		description:
 			"Turn this off, and non-Steam shortcuts too, to publish only the Big Picture tile.",
+		default: true,
 	}).pipe(
 		Schema.withDecodingDefaultKey(Effect.succeed(true), {
 			encodingStrategy: "omit",
@@ -88,6 +88,7 @@ const SteamConfig = Schema.Struct({
 		title: "Include non-Steam shortcuts",
 		description:
 			"Include the games you added to Steam yourself. Hidden ones are always skipped.",
+		default: true,
 	}).pipe(
 		Schema.withDecodingDefaultKey(Effect.succeed(true), {
 			encodingStrategy: "omit",
@@ -101,6 +102,7 @@ const SteamConfig = Schema.Struct({
 		title: "Hide VR-only games",
 		description:
 			"Skip games Steam lists as VR Only. Games that also play on a screen stay.",
+		default: false,
 	}).pipe(
 		Schema.withDecodingDefaultKey(Effect.succeed(false), {
 			encodingStrategy: "omit",
@@ -247,7 +249,7 @@ export const launcherEntries = (cfg: Config): ProviderEntry[] => {
 			platform: "PC",
 		});
 	}
-	if (cfg.desktopClient === true) {
+	if (cfg.desktopClient !== false) {
 		out.push({
 			external_id: "desktop",
 			title: "Steam",

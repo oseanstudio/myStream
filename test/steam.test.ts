@@ -106,11 +106,10 @@ describe("folder requests", () => {
 });
 
 describe("the launcher tiles", () => {
-	test("Big Picture is on by default and the desktop client is not", () => {
-		// Big Picture IS the couch UI, and reaching it is most of the point of streaming a Steam
-		// machine; the desktop window is one more card in front of the games.
+	test("both tiles are on by default", () => {
 		const tiles = launcherEntries({});
-		expect(tiles).toHaveLength(1);
+		expect(tiles).toHaveLength(2);
+		expect(tiles[1]).toMatchObject({ external_id: "desktop" });
 		expect(tiles[0]).toMatchObject({
 			external_id: "big-picture",
 			role: "launcher",
