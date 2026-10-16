@@ -13,7 +13,9 @@ import {
 	listDir,
 	MAX_MANIFEST_BYTES,
 	readBytesCapped,
+	regQueryValue,
 	regQueryValues,
+	regSubKeys,
 } from "@punktfunk/plugin-kit/library";
 import type { ProviderEntry } from "@punktfunk/plugin-kit/wire";
 import { Effect, Schema } from "effect";
@@ -26,6 +28,16 @@ const EaConfig = Schema.Struct({
 			title: "Game folders",
 			description:
 				"Folders the EA app installs games into, besides EA Games under Program Files. The EA app shows it under Settings → Download.",
+		}),
+	),
+	/** Publish a tile that opens the EA app itself (design D4). On by default, as every tile. */
+	launcher: Schema.Boolean.annotate({
+		title: "Show an EA app tile",
+		description: "Add a tile that opens the EA app itself.",
+		default: true,
+	}).pipe(
+		Schema.withDecodingDefaultKey(Effect.succeed(true), {
+			encodingStrategy: "omit",
 		}),
 	),
 });
@@ -111,40 +123,76 @@ export const parseManifest = (xml: string): Manifest | undefined => {
 	return { title, contentId, ...(exe ? { exe } : {}) };
 };
 
+/** Each EA game's own key; its `Install Dir` names its folder, on whichever drive. */
+const EA_GAMES_KEY = "HKLM\\SOFTWARE\\WOW6432Node\\EA Games";
+
+/** Every game folder the EA games' own registry keys name. */
+export const registryGameDirs = (): string[] =>
+	regSubKeys(EA_GAMES_KEY).flatMap((name) => {
+		const dir = regQueryValue(`${EA_GAMES_KEY}\\${name}`, "Install Dir");
+		return dir ? [dir.replace(/[\\/]+$/, "")] : [];
+	});
+
 /** One title per content id across every root's `*\__Installer\installerdata.xml`. */
-export const scanRoots = (dirs: readonly string[]): ProviderEntry[] => {
+export const scanRoots = (dirs: readonly string[]): ProviderEntry[] =>
+	scanGameDirs(
+		dirs.flatMap((root) =>
+			listDir(root)
+				.sort()
+				.map((name) => path.join(root, name)),
+		),
+	);
+
+/** One title per content id across these game folders' `__Installer\installerdata.xml`. */
+export const scanGameDirs = (dirs: readonly string[]): ProviderEntry[] => {
 	const seen = new Set<string>();
 	const out: ProviderEntry[] = [];
-	for (const root of dirs) {
-		for (const name of listDir(root).sort()) {
-			const dir = path.join(root, name);
-			const bytes = readBytesCapped(
-				path.join(dir, "__Installer", "installerdata.xml"),
-				MAX_MANIFEST_BYTES,
-			);
-			const m = bytes ? parseManifest(decode(bytes)) : undefined;
-			if (!m || seen.has(m.contentId)) continue;
-			seen.add(m.contentId);
-			const exe = m.exe ? confinedJoin(dir, m.exe) : undefined;
-			out.push({
-				external_id: m.contentId,
-				title: m.title,
-				launch: { kind: "ea", value: m.contentId },
-				detect: {
-					install_dir: dir,
-					...(exe && isFile(exe) ? { exe } : {}),
-				},
-				platform: "PC",
-			});
-		}
+	for (const dir of dirs) {
+		const bytes = readBytesCapped(
+			path.join(dir, "__Installer", "installerdata.xml"),
+			MAX_MANIFEST_BYTES,
+		);
+		const m = bytes ? parseManifest(decode(bytes)) : undefined;
+		if (!m || seen.has(m.contentId)) continue;
+		seen.add(m.contentId);
+		const exe = m.exe ? confinedJoin(dir, m.exe) : undefined;
+		out.push({
+			external_id: m.contentId,
+			title: m.title,
+			launch: { kind: "ea", value: m.contentId },
+			detect: {
+				install_dir: dir,
+				...(exe && isFile(exe) ? { exe } : {}),
+			},
+			platform: "PC",
+		});
 	}
 	return out;
 };
+
+/** The tile that opens the EA app itself (design D4), unless `launcher` is switched off. */
+export const launcherEntries = (cfg: {
+	launcher?: boolean;
+}): ProviderEntry[] =>
+	cfg.launcher !== false
+		? [
+				{
+					// A `:` keeps it apart from every game id this source publishes.
+					external_id: "launcher:ea",
+					title: "EA app",
+					role: "launcher",
+					icon: "ea",
+					launch: { kind: "launcher_ui", value: "ea" },
+					platform: "PC",
+				},
+			]
+		: [];
 
 export const plugin = defineLibraryPlugin({
 	name: "ea",
 	title: "EA app",
 	configSchema: EaConfig,
+	launchers: launcherEntries,
 
 	detect: (cfg) =>
 		Effect.sync(
@@ -155,7 +203,22 @@ export const plugin = defineLibraryPlugin({
 						0),
 		),
 
-	scan: (cfg) => Effect.sync(() => (WINDOWS ? scanRoots(roots(cfg)) : [])),
+	// The roots' folders first, then each one an EA game's key names, wherever it was put.
+	scan: (cfg) =>
+		Effect.sync(() =>
+			WINDOWS
+				? [
+						...scanRoots(roots(cfg)),
+						...scanGameDirs(registryGameDirs()),
+					].filter(
+						(e, i, all) =>
+							all.findIndex((o) => o.external_id === e.external_id) === i,
+					)
+				: [],
+		),
+
+	// A game folder off the default roots is shut to this sandbox until the operator allows it.
+	wants: () => (WINDOWS ? registryGameDirs() : []),
 
 	// Installing a game adds a folder to its root; removing it takes the folder away.
 	watchDirs: (cfg) => roots(cfg).filter(isDir),

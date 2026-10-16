@@ -2,7 +2,12 @@ import { afterAll, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { decode, parseManifest, scanRoots } from "../src/plugin.js";
+import {
+	decode,
+	launcherEntries,
+	parseManifest,
+	scanRoots,
+} from "../src/plugin.js";
 
 /** The `<DiPManifest>` shape current EA app installs write. */
 const dip = (
@@ -108,4 +113,11 @@ describe("scan", () => {
 			},
 		]);
 	});
+});
+
+test("the launcher tile is on unless switched off", () => {
+	expect(launcherEntries({ launcher: false })).toEqual([]);
+	const [tile] = launcherEntries({});
+	expect(tile?.role).toBe("launcher");
+	expect(tile?.launch).toEqual({ kind: "launcher_ui", value: "ea" });
 });

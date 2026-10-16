@@ -9,8 +9,9 @@ Needs a host that knows the `ea` launch kind. An older host lists the games but 
 ## Use
 
 Install **EA app** from the console's plugin store. It finds the games under `EA Games` in both
-Program Files folders. If the EA app installs somewhere else (**Settings** → **Download** in the EA
-app), add that folder under **Game folders** in the plugin's settings.
+Program Files folders, and every game whose own registry key names a folder elsewhere; the console
+asks you to allow each such folder. A game that wrote no key can still be found by adding its
+parent folder under **Game folders** in the plugin's settings.
 
 ## How it works
 
