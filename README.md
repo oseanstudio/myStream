@@ -153,6 +153,10 @@ runner-side plugin built on
 loopback port). There is no fixture mode — this plugin's whole subject is a live two-sided USB
 setup, so a mocked device list would mostly prove that the mock works.
 
+## Use of AI
+
+This project uses AI for writing code.
+
 ## Licence
 
 MIT OR Apache-2.0. See [LICENSE](LICENSE).
