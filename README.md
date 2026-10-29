@@ -44,6 +44,10 @@ scripts/ci/check-writing.sh
 The portable core builds and tests on any platform; everything under `src/windows/` needs Windows.
 CI runs both lanes on every pull request.
 
+## Use of AI
+
+This project uses AI for writing code.
+
 ## License
 
 MIT OR Apache-2.0, like punktfunk.
