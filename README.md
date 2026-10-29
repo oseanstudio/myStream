@@ -68,6 +68,10 @@ lives in [`@punktfunk/plugin-kit/library`](https://git.unom.io/unom/punktfunk/sr
 This package is the Amazon-specific part: find `GameInstallInfo.sqlite`, read it, map rows to
 entries. See `design/library-scanner-plugins.md` in the main repo.
 
+## Use of AI
+
+This project uses AI for writing code.
+
 ## License
 
 MIT OR Apache-2.0.
