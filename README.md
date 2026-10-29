@@ -73,3 +73,7 @@ bun src/cli.ts scan --preview   # what a sync would send, with the settings fill
 ```
 
 Licensed MIT OR Apache-2.0.
+
+## Use of AI
+
+This project uses AI for writing code.
