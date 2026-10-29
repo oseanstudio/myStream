@@ -123,6 +123,10 @@ This package is the Heroic-specific part: find the config root, read the three `
 libraries and the three `installed.json` files behind them, map entries. See
 `design/library-scanner-plugins.md` in the main repo.
 
+## Use of AI
+
+This project uses AI for writing code.
+
 ## License
 
 MIT OR Apache-2.0.
