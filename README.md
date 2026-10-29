@@ -59,6 +59,10 @@ The framework — store claim, sync engine, `__config`, CLI verbs, and the cappe
 lives in [`@punktfunk/plugin-kit/library`](https://git.unom.io/unom/punktfunk/src/branch/main/plugin-kit).
 This package is the Battle.net-specific part: read `product.db`, filter it, map codes to entries.
 
+## Use of AI
+
+This project uses AI for writing code.
+
 ## License
 
 MIT OR Apache-2.0.
