@@ -83,6 +83,10 @@ The registry is read in-process through advapi32: the plugin's sandbox refuses t
 and `reg.exe` prints in the console's OEM code page, which garbles non-ASCII paths. Everything after the read is pure and tested with real
 Game Bar data, so the tests run without Windows.
 
+## Use of AI
+
+This project uses AI for writing code.
+
 ## License
 
 MIT OR Apache-2.0.
