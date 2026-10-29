@@ -32,3 +32,7 @@ bun src/cli.ts scan --preview   # what a sync would send, on a Waydroid host
 ```
 
 Licensed MIT OR Apache-2.0.
+
+## Use of AI
+
+This project uses AI for writing code.
