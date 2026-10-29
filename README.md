@@ -27,3 +27,7 @@ bunx biome check
 ```
 
 Licensed MIT OR Apache-2.0.
+
+## Use of AI
+
+This project uses AI for writing code.
