@@ -215,6 +215,10 @@ Requires `@punktfunk/host` ≥ 0.3.2 and `@punktfunk/plugin-kit` ≥ 0.11.0 at r
 runner, not bundled). `@unom/*` + `@effect/atom-react` are build-time only — the SPA ships as static
 assets, so the published plugin carries no UI runtime dependencies.
 
+## Use of AI
+
+This project uses AI for writing code.
+
 ## License
 
 MIT OR Apache-2.0.
