@@ -52,6 +52,10 @@ folders: one per game, then one per device. Each tracked path is kept under a sh
 path, so a file's copy has no extension. `local` holds the host's own files only while a device's
 slot is in place.
 
+## Use of AI
+
+This project uses AI for writing code.
+
 ## License
 
 MIT or Apache-2.0, at your option.
