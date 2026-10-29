@@ -240,6 +240,10 @@ they drift.
 - `GET /api/art` serves only paths referenced by the current export, and only image extensions.
 - No outbound network at all. No telemetry.
 
+## Use of AI
+
+This project uses AI for writing code.
+
 ## License
 
 MIT OR Apache-2.0.
