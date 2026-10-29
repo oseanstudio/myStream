@@ -70,6 +70,10 @@ The framework — store claim, sync engine, `__config`, CLI verbs, and the file 
 This package is the desktop-entry part: find the directories, parse the files, map games to entries,
 answer the launch ask. See `design/library-scanner-plugins.md` in the main repo.
 
+## Use of AI
+
+This project uses AI for writing code.
+
 ## License
 
 MIT OR Apache-2.0.
