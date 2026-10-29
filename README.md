@@ -82,6 +82,10 @@ This package is the Ubisoft-specific part: walk the `Installs` keys, normalize `
 up the title, map to entries. The unit tests pin that mapping against real `reg.exe` output, so
 they run without Windows.
 
+## Use of AI
+
+This project uses AI for writing code.
+
 ## License
 
 MIT OR Apache-2.0.
