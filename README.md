@@ -64,6 +64,10 @@ This package is the Bottles-specific part: find the bottle roots, parse `bottle.
 to entries, compose the `bottles-cli` line. `yaml` is the one dependency beyond the kit, because
 `bottle.yml` is PyYAML output and deserves a real parser.
 
+## Use of AI
+
+This project uses AI for writing code.
+
 ## License
 
 MIT OR Apache-2.0.
