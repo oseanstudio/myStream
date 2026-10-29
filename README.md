@@ -75,6 +75,10 @@ lives in [`@punktfunk/plugin-kit/library`](https://git.unom.io/unom/punktfunk/sr
 This package is the itch-specific part: find `butler.db`, read it, map caves to entries, answer the
 host's launch-time ask. See `design/library-scanner-plugins.md` in the main repo.
 
+## Use of AI
+
+This project uses AI for writing code.
+
 ## License
 
 MIT OR Apache-2.0.
