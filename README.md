@@ -115,3 +115,7 @@ Run each through the full command in [Check it works](#check-it-works), with the
 - The Global profile is one value for every title. A per-game `.cfg` in RTSS still overrides it.
 - No OSD and no frame-time readout: RTSS's shared memory is session-local, and the runner lives in
   session 0. Those need a helper in the user's session, which this plugin does not ship.
+
+## Use of AI
+
+This project uses AI for writing code.
