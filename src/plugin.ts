@@ -6,9 +6,8 @@
 // Covers and the publisher come from Connect's own `configurations` cache, which names each
 // game's images on Ubisoft's asset CDN. The scan reads it offline; the client fetches the images.
 //
-// Windows only: no Linux client exists (Heroic and Lutris cover it there), and `reg.exe` never
-// runs elsewhere, so `detect` is false and `scan` is `[]` with no platform branch.
-import { spawnSync } from "node:child_process";
+// Windows only: no Linux client exists (Heroic and Lutris cover it there), and the kit's registry
+// reads are empty elsewhere, so `detect` is false and `scan` is `[]` with no platform branch.
 import * as path from "node:path";
 import {
 	confinedJoin,
@@ -17,11 +16,11 @@ import {
 	fileAccess,
 	isDir,
 	listDir,
-	parseRegQuery,
-	parseRegSubKeys,
 	type RegValue,
 	readBytesCapped,
-	spawnAgainIfKilled,
+	regLoadedHives,
+	regQueryValues,
+	regSubKeys,
 } from "@punktfunk/plugin-kit/library";
 import type { Artwork, ProviderEntry } from "@punktfunk/plugin-kit/wire";
 import { Effect, Schema } from "effect";
@@ -29,11 +28,10 @@ import { parse as parseYaml } from "yaml";
 
 const INSTALLS = "SOFTWARE\\Ubisoft\\Launcher\\Installs";
 /** 32-bit Ubisoft Connect writes under `WOW6432Node`; a 64-bit reader takes the explicit path. */
-const HKLM_LAUNCHER =
-	"HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Ubisoft\\Launcher";
+const HKLM_LAUNCHER = "HKLM\\SOFTWARE\\WOW6432Node\\Ubisoft\\Launcher";
 const HKLM_INSTALLS = `${HKLM_LAUNCHER}\\Installs`;
 const UNINSTALL_KEY =
-	"HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall";
+	"HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall";
 
 /** Where Connect's images live; `configurations` names the files. Playnite uses the same base. */
 const ASSETS =
@@ -281,28 +279,6 @@ export const withProduct = (
 };
 
 /**
- * `reg.exe query <key>` stdout, or `undefined` off Windows and for a key the caller cannot read.
- * The kit's reader is HKLM-only by design; the user hives need the same spawn with full hive
- * names, which is what `parseRegSubKeys` matches output rows against.
- */
-const reg = (key: string): string | undefined => {
-	if (process.platform !== "win32") return undefined;
-	// Bun on Windows kills the first timed spawn after an idle loop; that must not read as
-	// "no installs", which would reconcile the store empty.
-	const r = spawnAgainIfKilled(() =>
-		spawnSync("reg.exe", ["query", key], {
-			encoding: "utf8",
-			windowsHide: true,
-			timeout: 10_000,
-			maxBuffer: 4 * 1024 * 1024,
-		}),
-	);
-	return r.status === 0 && typeof r.stdout === "string" ? r.stdout : undefined;
-};
-const subKeys = (key: string): string[] => parseRegSubKeys(reg(key) ?? "", key);
-const values = (key: string): RegValue[] => parseRegQuery(reg(key) ?? "");
-
-/**
  * Every `Installs` key that can hold a record, machine hive first. `HKEY_CURRENT_USER` is the
  * operator's hive only when the CLI runs as the operator; under the runner's LocalService it is
  * an empty service hive, and the signed-in user's records are reached through `HKEY_USERS\<SID>`
@@ -310,10 +286,10 @@ const values = (key: string): RegValue[] => parseRegQuery(reg(key) ?? "");
  */
 const installRoots = (): string[] => [
 	HKLM_INSTALLS,
-	`HKEY_CURRENT_USER\\${INSTALLS}`,
-	...subKeys("HKEY_USERS")
+	`HKCU\\${INSTALLS}`,
+	...regLoadedHives()
 		.filter(userSid)
-		.map((sid) => `HKEY_USERS\\${sid}\\${INSTALLS}`),
+		.map((sid) => `HKU\\${sid}\\${INSTALLS}`),
 ];
 
 /**
@@ -323,13 +299,13 @@ const installRoots = (): string[] => [
 const installed = (): UbisoftEntry[] =>
 	dedupeById(
 		installRoots().flatMap((root) =>
-			subKeys(root)
+			regSubKeys(root)
 				.filter(validGameId)
 				.flatMap((id) => {
 					const entry = toEntry(
 						id,
-						values(`${root}\\${id}`),
-						values(`${UNINSTALL_KEY}\\Uplay Install ${id}`),
+						regQueryValues(`${root}\\${id}`),
+						regQueryValues(`${UNINSTALL_KEY}\\Uplay Install ${id}`),
 					);
 					return entry && dirAccess(entry.detect.install_dir) !== "missing"
 						? [entry]
@@ -340,7 +316,7 @@ const installed = (): UbisoftEntry[] =>
 
 /** `configurations` under Connect's install dir, then in each profile's `%LocalAppData%`. */
 const configurationFiles = (): string[] => {
-	const dir = value(values(HKLM_LAUNCHER), "InstallDir");
+	const dir = value(regQueryValues(HKLM_LAUNCHER), "InstallDir");
 	return [
 		...(dir ? [path.join(dir, CONFIGURATIONS)] : []),
 		...listDir(USERS_ROOT).map((user) =>
@@ -385,8 +361,8 @@ export const plugin = defineLibraryPlugin({
 	detect: () =>
 		Effect.sync(
 			() =>
-				value(values(HKLM_LAUNCHER), "InstallDir") !== undefined ||
-				installRoots().some((root) => subKeys(root).length > 0),
+				value(regQueryValues(HKLM_LAUNCHER), "InstallDir") !== undefined ||
+				installRoots().some((root) => regSubKeys(root).length > 0),
 		),
 
 	scan: () =>
