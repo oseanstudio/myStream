@@ -2,7 +2,6 @@
 // definePluginKit's async-main boundary (see @punktfunk/plugin-kit): migrate, start the sync
 // engine, serve the console UI, park until interruption.
 
-import * as os from "node:os";
 import {
 	definePluginKit,
 	downloadReporter,
@@ -26,13 +25,26 @@ import { makeHostEmulators } from "./services/host.js";
 import { makeInstall } from "./services/install.js";
 import { localHold } from "./services/local.js";
 import {
+	accountOf,
+	clientFor,
 	externalIdOfApp,
 	resolveRomm,
 	rommHold,
 	type Source,
 } from "./services/romm.js";
-import { pushSaves, type SaveDeps } from "./services/saves.js";
-import { makeSignIns, patchServer } from "./services/sources.js";
+import {
+	type Profile,
+	profileOf,
+	pushSaves,
+	type SaveDeps,
+	seatProfile,
+} from "./services/saves.js";
+import {
+	deviceName,
+	makeSignIns,
+	patchAccount,
+	patchServer,
+} from "./services/sources.js";
 
 export const PLUGIN_NAME = "rom-manager";
 export const UI_TITLE = "ROM Manager";
@@ -62,28 +74,30 @@ const plugin = definePluginKit({
 		// Headless sync first — the library reconciles even if the UI can't come up.
 		yield* sync.engine.start;
 
-		/** This host as one of the server's devices, registered the first time it is needed. */
-		const deviceId = (source: Source, client: RommClient) =>
-			source.deviceId
-				? Effect.succeed(source.deviceId)
+		/** This host as one of the server's devices, per person, registered when first needed. */
+		const deviceId = (
+			source: Source,
+			client: RommClient,
+			profile?: Profile,
+		) => {
+			const known = accountOf(source, profile)?.deviceId;
+			return known
+				? Effect.succeed(known)
 				: Effect.gen(function* () {
 						const id = yield* Effect.tryPromise(() =>
-							client.registerDevice(
-								`punktfunk on ${os.hostname()}`,
-								pkg.version,
-							),
+							client.registerDevice(deviceName(profile), pkg.version),
 						);
-						yield* patchServer(
-							config,
-							serverKey(baseUrl(source.url) ?? source.url),
-							{
-								deviceId: id,
-							},
+						const key = serverKey(baseUrl(source.url) ?? source.url);
+						yield* (
+							profile
+								? patchAccount(config, key, profile.id, { deviceId: id })
+								: patchServer(config, key, { deviceId: id })
 						).pipe(Effect.ignore);
 						return id;
 					});
+		};
 
-		const saveDeps = (externalId: string) =>
+		const saveDeps = (externalId: string, profile?: Profile) =>
 			Effect.gen(function* () {
 				const t = yield* resolveRomm(externalId, {
 					config: config.load,
@@ -93,14 +107,26 @@ const plugin = definePluginKit({
 					return yield* Effect.fail(
 						new Error("This title isn't on a RomM server."),
 					);
-				const id = yield* deviceId(t.source, t.client).pipe(
+				const account = accountOf(t.source, profile);
+				if (!account) {
+					const who = profile?.name ?? "This host";
+					return yield* Effect.fail(
+						new Error(
+							`${who} isn't signed in to RomM. Sign ${who} in under Sources.`,
+						),
+					);
+				}
+				const client = profile
+					? clientFor({}, t.r.base, account.token)
+					: t.client;
+				const id = yield* deviceId(t.source, client, profile).pipe(
 					Effect.mapError(
 						(e) => new Error(`RomM didn't register this host — ${String(e)}`),
 					),
 				);
 				return {
 					host: emulators,
-					client: t.client,
+					client,
 					deviceId: id,
 					cache,
 					stateDir,
@@ -110,15 +136,56 @@ const plugin = definePluginKit({
 				Effect.mapError((e) => (e instanceof Error ? e : new Error(String(e)))),
 			);
 
-		// After the game: what it changed goes up, with its play time.
+		/** A person seen playing on a seat of their own, kept for the Accounts list. */
+		const remember = (p: Profile) =>
+			cache
+				.update((c) =>
+					c.profiles?.[p.id] === p.name
+						? c
+						: { ...c, profiles: { ...c.profiles, [p.id]: p.name } },
+				)
+				.pipe(Effect.ignore);
+
+		// The hold hears only the game; this event's copy carries `seat`. Every launch names its
+		// profile, the owner's too, so `seat` alone says it plays on another seat.
+		const launches = new Map<string, Profile | null>();
+		const offLaunch = host.facade.events.on("game.launching", (ev) => {
+			const p = profileOf(ev.game);
+			if (!p) return;
+			const seat = seatProfile(ev);
+			launches.set(`${ev.game.app}|${p.id}`, seat ?? null);
+			if (seat) void Effect.runPromise(remember(seat));
+		});
+		yield* Effect.addFinalizer(() => Effect.sync(offLaunch));
+
+		/** The person a held launch plays as on another seat; the owner's (undefined) otherwise. */
+		const launchProfile = (game: unknown) =>
+			Effect.gen(function* () {
+				const p = profileOf(game);
+				if (!p) return undefined;
+				const key = `${(game as { app?: unknown }).app}|${p.id}`;
+				// The host emits the event before it holds; 2 s covers a slow stream.
+				for (let i = 0; i < 20 && !launches.has(key); i++)
+					yield* Effect.sleep("100 millis");
+				const seen = launches.get(key);
+				launches.delete(key);
+				if (seen !== undefined) return seen ?? undefined;
+				return (yield* cache.get).profiles?.[p.id] !== undefined
+					? p
+					: undefined;
+			});
+
+		// After the game: what the person's session changed goes up, with its play time.
 		const off = host.facade.events.on("game.exited", (ev) => {
 			void Effect.runPromise(
 				Effect.gen(function* () {
+					const profile = seatProfile(ev);
+					if (profile) yield* remember(profile);
 					const ids = (yield* cache.get).hostIds;
 					const externalId = externalIdOfApp(ev.game.app, ids);
 					if (!externalId) return;
-					const deps = yield* saveDeps(externalId);
-					yield* pushSaves(externalId, deps);
+					const deps = yield* saveDeps(externalId, profile);
+					yield* pushSaves(externalId, deps, profile);
 				}).pipe(Effect.ignore),
 			).catch((e) => console.warn(`saves: ${String(e)}`));
 		});
@@ -232,7 +299,7 @@ const plugin = definePluginKit({
 						return [
 							...conflicts.map((x) => ({
 								level: "warn" as const,
-								text: `Its ${x.kind === "card" ? "memory card" : "save"} ${x.slot} changed here and on the server — pick one in ROM Manager`,
+								text: `${x.profile ? `${x.profile.name}'s` : "Its"} ${x.kind === "card" ? "memory card" : "save"} ${x.slot} changed here and on the server — pick one in ROM Manager`,
 							})),
 							...lines,
 						].slice(0, 8);
@@ -240,11 +307,12 @@ const plugin = definePluginKit({
 				page,
 			},
 			// The host waits for a title's download itself; the hold readies firmware, add-ons and
-			// saves, and never fails the launch.
+			// the saves of whoever plays, and never fails the launch.
 			holds: {
 				"game.launching": (game) =>
 					localHold(game.app, holdDeps).pipe(
-						Effect.andThen(rommHold(game.app, holdDeps)),
+						Effect.andThen(launchProfile(game)),
+						Effect.flatMap((profile) => rommHold(game.app, holdDeps, profile)),
 						Effect.catch((e) =>
 							Effect.sync(() =>
 								activity.add({

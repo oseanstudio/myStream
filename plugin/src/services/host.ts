@@ -61,6 +61,9 @@ export interface FirmwareStatus {
 const decodeRegistry = Schema.decodeUnknownEffect(RegistryPayload);
 const enc = encodeURIComponent;
 const asArray = <T>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
+/** `profile=<id>`: the route answers for that person's seat. Without it, for the owner's copies. */
+const who = (profile: string | undefined, sep: "?" | "&") =>
+	profile ? `${sep}profile=${enc(profile)}` : "";
 
 /** The routes, over one host connection. */
 export const makeHostEmulators = (host: Host) => ({
@@ -74,11 +77,16 @@ export const makeHostEmulators = (host: Host) => ({
 		Effect.catch(() => Effect.succeed([] as DetectedEmulator[])),
 	),
 
-	units: (emulator: string, platform: string, game?: string) =>
+	units: (
+		emulator: string,
+		platform: string,
+		game?: string,
+		profile?: string,
+	) =>
 		host
 			.request(
 				"GET",
-				`/emulators/${enc(emulator)}/saves?platform=${enc(platform)}${game ? `&game=${enc(game)}` : ""}`,
+				`/emulators/${enc(emulator)}/saves?platform=${enc(platform)}${game ? `&game=${enc(game)}` : ""}${who(profile, "&")}`,
 			)
 			.pipe(Effect.map((v) => asArray<HostUnit>(v))),
 
@@ -90,9 +98,14 @@ export const makeHostEmulators = (host: Host) => ({
 			units: ReadonlyArray<{ kind: SaveKind; name: string }>;
 			dir: string;
 		},
+		profile?: string,
 	) =>
 		host
-			.request("POST", `/emulators/${enc(emulator)}/saves/export`, body)
+			.request(
+				"POST",
+				`/emulators/${enc(emulator)}/saves/export${who(profile, "?")}`,
+				body,
+			)
 			.pipe(Effect.map((v) => asArray<ExportedUnit>(v))),
 
 	importUnits: (
@@ -103,9 +116,14 @@ export const makeHostEmulators = (host: Host) => ({
 			units: ReadonlyArray<{ kind: SaveKind; name: string; file: string }>;
 			others: ReadonlyArray<string>;
 		},
+		profile?: string,
 	) =>
 		host
-			.request("POST", `/emulators/${enc(emulator)}/saves/import`, body)
+			.request(
+				"POST",
+				`/emulators/${enc(emulator)}/saves/import${who(profile, "?")}`,
+				body,
+			)
 			.pipe(Effect.map((v) => asArray<Step>(v))),
 
 	installContent: (
@@ -120,11 +138,11 @@ export const makeHostEmulators = (host: Host) => ({
 			.request("POST", `/emulators/${enc(emulator)}/content`, body)
 			.pipe(Effect.map((v) => asArray<Step>(v))),
 
-	firmware: (emulator: string, platform: string) =>
+	firmware: (emulator: string, platform: string, profile?: string) =>
 		host
 			.request(
 				"GET",
-				`/emulators/${enc(emulator)}/firmware?platform=${enc(platform)}`,
+				`/emulators/${enc(emulator)}/firmware?platform=${enc(platform)}${who(profile, "&")}`,
 			)
 			.pipe(
 				Effect.map((v) =>

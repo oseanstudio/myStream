@@ -34,7 +34,7 @@ import type { RomCandidate } from "../domain/scanner.js";
 import type { Activity } from "./activity.js";
 import type { Cache } from "./cache.js";
 import type { HostEmulators } from "./host.js";
-import { pullSaves, type SaveDeps } from "./saves.js";
+import { type Profile, pullSaves } from "./saves.js";
 
 /** The slice of the cache store the RomM side touches. */
 export interface CacheLike {
@@ -373,10 +373,11 @@ export interface HoldDeps {
 	readonly activity: Activity;
 	/** This plugin's state folder as it sees it; firmware is staged in `firmware/<platform>`. */
 	readonly stateDir: string;
-	/** The RomM device this host is, for a server; registered on first use. */
+	/** The RomM device this host is for a server and a person; registered on first use. */
 	readonly deviceId: (
 		source: Source,
 		client: RommClient,
+		profile?: Profile,
 	) => Effect.Effect<string, unknown>;
 	/** The emulator a title launches with, as the reconcile decides it. */
 	readonly emulatorOf: (
@@ -388,6 +389,36 @@ export interface HoldDeps {
 /** A folder game's launch file is the one its platform's marker names (`code/*.rpx`). */
 export const markersFor = (registry: Registry, rom: Rom) =>
 	platformOfRom(registry, rom)?.folder?.markers;
+
+/** A client for a server and a token. */
+export const clientFor = (
+	deps: Pick<HoldDeps, "client" | "fetchImpl">,
+	base: string,
+	token: string,
+) => (deps.client ?? ((b, t) => makeClient(b, t, deps.fetchImpl)))(base, token);
+
+/**
+ * The RomM account a person's saves sync as: the source's own for the owner, theirs from
+ * `accounts` for a person on another seat. `undefined` when they aren't signed in there.
+ */
+export const accountOf = (
+	source: Source,
+	profile?: Profile,
+): { token: string; deviceId?: string } | undefined => {
+	const a = profile
+		? source.accounts?.[profile.id]
+		: {
+				token: source.token,
+				...(source.deviceId ? { deviceId: source.deviceId } : {}),
+			};
+	return a?.token.trim() ? a : undefined;
+};
+
+/** People told their saves stay on their seat, by `<server>|<profile id>`: once each. */
+const toldNoAccount = new Set<string>();
+
+/** Test seam. */
+export const _toldForTests = toldNoAccount;
 
 /**
  * What one of our RomM titles needs: its server's settings, its cached record and a client.
@@ -422,9 +453,7 @@ export const resolveRomm = (
 		const cached = (yield* deps.cache.get).romm?.[r.key]?.roms.find(
 			(rom) => rom.id === ref.romId,
 		);
-		const client = (
-			deps.client ?? ((b, t) => makeClient(b, t, deps.fetchImpl))
-		)(r.base, r.token);
+		const client = clientFor(deps, r.base, r.token);
 		return { ref, config, source, r, cached, client };
 	});
 
@@ -565,11 +594,13 @@ export const installAddons = (
 
 /**
  * The `game.launching` hold for a RomM title (or a local copy of one). Not ours: returns at once.
- * Firmware, add-ons and saves are made ready; a launch never fails on any of them.
+ * Firmware, add-ons and saves are made ready; a launch never fails on any of them. With
+ * `profile` the saves are that person's on their seat, synced as their own RomM account.
  */
 export const rommHold = (
 	app: string | null | undefined,
 	deps: HoldDeps,
+	profile?: Profile,
 ): Effect.Effect<void, Error> =>
 	Effect.gen(function* () {
 		const c0 = yield* deps.cache.get;
@@ -632,19 +663,26 @@ export const rommHold = (
 			);
 		}
 		if (!source.saves) return;
+		if (!registry.emulators.get(emulator)?.saves?.includes(platform.id)) return;
+		const account = accountOf(source, profile);
+		if (!account) {
+			// Only a person can lack one: `ready` refused a source without the owner's token.
+			const told = `${r.key}|${profile?.id}`;
+			if (profile && !toldNoAccount.has(told)) {
+				toldNoAccount.add(told);
+				deps.activity.add({
+					level: "info",
+					game: externalId,
+					text: `${title(rom)} — saves stay on this seat; sign ${profile.name} in to RomM to sync them`,
+				});
+			}
+			return;
+		}
+		const saves = profile ? clientFor(deps, r.base, account.token) : client;
 		const deviceId = yield* deps
-			.deviceId(source, client)
+			.deviceId(source, saves, profile)
 			.pipe(Effect.orElseSucceed(() => undefined));
 		if (!deviceId) return;
-		const saveDeps: SaveDeps = {
-			host: deps.host,
-			client,
-			deviceId,
-			cache: deps.cache,
-			stateDir: deps.stateDir,
-			activity: deps.activity,
-		};
-		if (!registry.emulators.get(emulator)?.saves?.includes(platform.id)) return;
 		yield* pullSaves(
 			{
 				externalId,
@@ -654,7 +692,15 @@ export const rommHold = (
 				emulator,
 				platform: platform.id,
 				...(copy ? { game: copy.dir } : layout ? { game: layout.dir } : {}),
+				...(profile ? { profile } : {}),
 			},
-			saveDeps,
+			{
+				host: deps.host,
+				client: saves,
+				deviceId,
+				cache: deps.cache,
+				stateDir: deps.stateDir,
+				activity: deps.activity,
+			},
 		);
 	});

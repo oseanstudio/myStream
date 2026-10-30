@@ -1,5 +1,6 @@
 // Sources: each ROM folder and RomM server, one change at a time. A server signs in with a code
-// approved in RomM; a pasted token is the other way. The token never comes back to the page.
+// approved in RomM; a pasted token is the other way. Each person on a seat of their own signs in
+// the same way, under Accounts. A token never comes back to the page.
 
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import type { SourceView } from "@rom-manager/contract";
@@ -30,6 +31,8 @@ import {
 	platformsAtom,
 	removeSource,
 	signIn,
+	signInAccount,
+	signOutAccount,
 	sourcesAtom,
 	testSource,
 	useAction,
@@ -255,14 +258,78 @@ const SignInCode = ({
 	</div>
 );
 
+const signedInAs = (signedIn: boolean, user: string | null) =>
+	signedIn ? `Signed in${user ? ` as ${user}` : ""}` : "Not signed in";
+
+/** Whose saves sync as whom: the owner as this server's own sign-in, each seat as its person. */
+const Accounts = ({ source }: { source: SourceView }) => {
+	const start = useAction(signInAccount, "Couldn't start the sign-in.");
+	const out = useAction(signOutAccount, "Couldn't sign out.");
+	const id = source.id;
+	return (
+		<div className="space-y-2">
+			<div className="text-sm font-medium">Accounts</div>
+			<p className="text-sm text-muted-foreground">
+				Everyone who plays on a seat of their own keeps their saves in their own
+				RomM account. Without one, their saves stay on their seat.
+			</p>
+			<ul className="divide-y divide-border rounded-md border border-border">
+				<li className="flex flex-wrap items-center gap-2 px-3 py-2 text-sm">
+					<span className="font-medium">Owner</span>
+					<span className="text-muted-foreground">
+						{signedInAs(source.signedIn, source.user)} · this server's sign-in
+					</span>
+				</li>
+				{source.accounts.map((a) => (
+					<li key={a.profile} className="space-y-2 px-3 py-2">
+						<div className="flex flex-wrap items-center gap-2 text-sm">
+							<span className="font-medium">{a.name}</span>
+							<span className="text-muted-foreground">
+								{signedInAs(a.signedIn, a.user)}
+							</span>
+							<span className="ml-auto" />
+							{a.signedIn ? (
+								<Button
+									size="sm"
+									variant="outline"
+									onClick={() =>
+										void out({ params: { id, profile: a.profile } })
+									}
+								>
+									Sign out
+								</Button>
+							) : (
+								!a.signIn && (
+									<Button
+										size="sm"
+										onClick={() =>
+											void start({ params: { id, profile: a.profile } })
+										}
+									>
+										Sign in
+									</Button>
+								)
+							)}
+						</div>
+						{a.signIn && <SignInCode {...a.signIn} />}
+					</li>
+				))}
+			</ul>
+			{source.accounts.length === 0 && (
+				<p className="text-sm text-muted-foreground">
+					A person shows here once they play on a seat of their own.
+				</p>
+			)}
+		</div>
+	);
+};
+
 const ServerCard = ({ source }: { source: SourceView }) => {
 	const patch = useAction(patchSource, "Couldn't change the server.");
 	const start = useAction(signIn, "Couldn't start the sign-in.");
 	const test = useAction(testSource, "Couldn't test the server.");
 	const id = source.id;
-	const status = source.signedIn
-		? `Signed in${source.user ? ` as ${source.user}` : ""}`
-		: "Not signed in";
+	const status = signedInAs(source.signedIn, source.user);
 	return (
 		<Card className="space-y-2">
 			<Header source={source} />
@@ -358,6 +425,7 @@ const ServerCard = ({ source }: { source: SourceView }) => {
 					}
 				/>
 			</SettingsRow>
+			{source.saves && <Accounts source={source} />}
 			<SettingsRow
 				label="Paste a token instead"
 				description="A client API token made in RomM, for a server without device sign-in."
@@ -393,7 +461,8 @@ export const SourcesPage = (_: PageProps) => {
 	const refresh = useAtomRefresh(sourcesAtom);
 	const [adding, setAdding] = useState<"folder" | "server" | null>(null);
 	const waiting =
-		AsyncResult.isSuccess(result) && result.value.some((s) => s.signIn);
+		AsyncResult.isSuccess(result) &&
+		result.value.some((s) => s.signIn || s.accounts.some((a) => a.signIn));
 	// A sign-in lands in the plugin, not here: look again while one waits.
 	useEffect(() => {
 		if (!waiting) return;

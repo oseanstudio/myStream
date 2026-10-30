@@ -80,6 +80,8 @@ export const patchSource = Api.mutation("sources", "patch");
 export const removeSource = Api.mutation("sources", "remove");
 export const testSource = Api.mutation("sources", "test");
 export const signIn = Api.mutation("sources", "signIn");
+export const signInAccount = Api.mutation("sources", "accountSignIn");
+export const signOutAccount = Api.mutation("sources", "accountSignOut");
 export const patchSettings = Api.mutation("settings", "patch");
 
 /**

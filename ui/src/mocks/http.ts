@@ -247,9 +247,40 @@ export const mockHttpClientLayer = (
 						listedAt: null,
 						error: null,
 						signIn: null,
+						accounts: [],
 					};
 					w.sources.push(s);
 					return json(s);
+				}
+				const acm = m(
+					/^\/api\/sources\/([^/]+)\/accounts\/([^/]+)(\/sign-in)?$/,
+				);
+				if (acm) {
+					const s = w.sources.find(
+						(x) => x.id === decodeURIComponent(acm[1] ?? ""),
+					);
+					if (!s) return missing("source");
+					const profile = decodeURIComponent(acm[2] ?? "");
+					const set = (p: Partial<SourceView["accounts"][number]>) => {
+						s.accounts = s.accounts.map((a) =>
+							a.profile === profile ? { ...a, ...p } : a,
+						);
+					};
+					if (acm[3]) {
+						set({
+							signIn: {
+								code: "R2D2-C3PO",
+								url: `${s.name}/device?code=R2D2-C3PO`,
+								expiresAt: Date.now() + 600_000,
+							},
+						});
+						// Approved in RomM a few seconds later.
+						setTimeout(
+							() => set({ signIn: null, signedIn: true, user: profile }),
+							6000,
+						);
+					} else set({ signedIn: false, user: null });
+					return json(sourceView(w, s));
 				}
 				const srcm = m(/^\/api\/sources\/([^/]+)(\/test|\/sign-in)?$/);
 				if (srcm) {

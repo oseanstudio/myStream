@@ -45,12 +45,14 @@ import type { CacheSchema } from "./cache.js";
 import type { Computed, RomSyncService } from "./engine.js";
 import type { HostEmulators } from "./host.js";
 import { inFlight } from "./romm.js";
-import { resolveConflict, type SaveDeps } from "./saves.js";
+import { type Profile, resolveConflict, type SaveDeps } from "./saves.js";
 import {
 	addFolder,
 	addServer,
 	edit,
+	type Pending,
 	parseId,
+	patchAccount,
 	type SignIns,
 } from "./sources.js";
 
@@ -62,8 +64,11 @@ export interface ApiDeps {
 	readonly emulators: HostEmulators;
 	readonly activity: Activity;
 	readonly signIns: SignIns;
-	/** What a conflict's resolution needs: its server's client and this host's device there. */
-	readonly saveDeps: (externalId: string) => Effect.Effect<SaveDeps, Error>;
+	/** What a conflict's resolution needs: the person's client on its server, and their device. */
+	readonly saveDeps: (
+		externalId: string,
+		profile?: Profile,
+	) => Effect.Effect<SaveDeps, Error>;
 }
 
 const fail = (message: string) => new ActionFailed({ message });
@@ -258,17 +263,37 @@ export const makeApi = (
 				chosen: nul(over?.emulator),
 				extraArgs: nul(over?.extraArgs),
 				files,
-				saves: units.map((u) => ({
-					name: u.name,
-					kind: u.kind,
-					shared: u.shared === true,
-					bytes: u.size,
-					changed: u.modified,
-					synced: anchors[u.name]
-						? Date.parse(anchors[u.name]?.at ?? "") || null
-						: null,
-					conflict: nul(conflicts.find((x) => x.slot === u.name)?.id),
-				})),
+				saves: [
+					...units.map((u) => ({
+						name: u.name,
+						kind: u.kind,
+						shared: u.shared === true,
+						bytes: u.size,
+						changed: u.modified,
+						synced: anchors[u.name]
+							? Date.parse(anchors[u.name]?.at ?? "") || null
+							: null,
+						conflict: nul(
+							conflicts.find((x) => !x.profile && x.slot === u.name)?.id,
+						),
+					})),
+					// A seat's units aren't listed here, so its conflict stands as its own row.
+					...conflicts.flatMap((x) =>
+						x.profile
+							? [
+									{
+										name: `${x.slot} (${x.profile.name})`,
+										kind: x.kind === "card" ? "memcard" : "save",
+										shared: x.kind === "card",
+										bytes: 0,
+										changed: Date.parse(x.localAt ?? "") || x.at,
+										synced: null,
+										conflict: x.id,
+									},
+								]
+							: [],
+					),
+				],
 				savesNote: !ref
 					? "Saves stay on this host: it isn't on a RomM server."
 					: syncs
@@ -426,12 +451,20 @@ export const makeApi = (
 			listedAt: nul(cache.lastSync?.at),
 			error: null,
 			signIn: null,
+			accounts: [],
 		}));
+		const pendingView = (p: Pending | undefined) =>
+			p ? { code: p.code, url: p.url, expiresAt: p.expiresAt } : null;
 		const servers: SourceView[] = c.sources.map((s, n) => {
 			const b = baseUrl(s.url);
 			const key = b ? serverKey(b) : "";
 			const seen = cache.romm?.[key];
 			const p = deps.signIns.pending(key);
+			// Everyone seen on a seat of their own, and anyone signed in here whom the cache lost.
+			const people = new Set([
+				...Object.keys(cache.profiles ?? {}),
+				...Object.keys(s.accounts ?? {}),
+			]);
 			return {
 				id: `server:${n}`,
 				kind: "server",
@@ -451,7 +484,17 @@ export const makeApi = (
 					seen?.error && (seen.failedAt ?? 0) >= (seen.at ?? 0)
 						? seen.error
 						: null,
-				signIn: p ? { code: p.code, url: p.url, expiresAt: p.expiresAt } : null,
+				signIn: pendingView(p),
+				accounts: [...people].map((id) => {
+					const a = s.accounts?.[id];
+					return {
+						profile: id,
+						name: cache.profiles?.[id] ?? id,
+						signedIn: (a?.token.trim() ?? "") !== "",
+						user: nul(a?.user),
+						signIn: pendingView(deps.signIns.pending(key, id)),
+					};
+				}),
 			};
 		});
 		return [...folders, ...servers];
@@ -474,7 +517,7 @@ export const makeApi = (
 			out.push({
 				id: `conflict:${x.id}`,
 				kind: "conflict",
-				text: `${x.title} — its ${x.kind === "card" ? "memory card" : "save"} changed here and on the server`,
+				text: `${x.title} — ${x.profile ? `${x.profile.name}'s` : "its"} ${x.kind === "card" ? "memory card" : "save"} changed here and on the server`,
 				action: "Resolve",
 				target: `game:${x.externalId}`,
 			});
@@ -675,7 +718,7 @@ export const makeApi = (
 					const c = (yield* deps.cache.get).conflicts?.[params.id];
 					if (!c) return yield* Effect.fail(nothing("conflict"));
 					const sd = yield* deps
-						.saveDeps(c.externalId)
+						.saveDeps(c.externalId, c.profile)
 						.pipe(Effect.mapError((e) => fail(e.message)));
 					yield* resolveConflict(c, payload.keep, sd).pipe(
 						Effect.mapError((e) => fail(e.message)),
@@ -911,6 +954,35 @@ export const makeApi = (
 					yield* deps.signIns
 						.start(s.url)
 						.pipe(Effect.mapError((e) => fail(e.message)));
+					return yield* sourceById(params.id);
+				}),
+			)
+			.handle("accountSignIn", ({ params }) =>
+				Effect.gen(function* () {
+					const at = parseId(params.id);
+					const s =
+						at?.kind === "server" ? (yield* config).sources[at.n] : undefined;
+					const name = (yield* deps.cache.get).profiles?.[params.profile];
+					if (!s || !name) return yield* Effect.fail(nothing("account"));
+					yield* deps.signIns
+						.start(s.url, { id: params.profile, name })
+						.pipe(Effect.mapError((e) => fail(e.message)));
+					return yield* sourceById(params.id);
+				}),
+			)
+			.handle("accountSignOut", ({ params }) =>
+				Effect.gen(function* () {
+					const at = parseId(params.id);
+					const s =
+						at?.kind === "server" ? (yield* config).sources[at.n] : undefined;
+					const b = s ? baseUrl(s.url) : undefined;
+					if (!b) return yield* Effect.fail(nothing("source"));
+					yield* patchAccount(
+						deps.config,
+						serverKey(b),
+						params.profile,
+						null,
+					).pipe(Effect.mapError((e) => fail(String(e))));
 					return yield* sourceById(params.id);
 				}),
 			),
