@@ -2,8 +2,9 @@ import { afterAll, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { decodeHostEvent } from "@punktfunk/host/core";
 import { resolveConfig } from "@rom-manager/contract";
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
 import {
 	type Rom,
 	type RommClient,
@@ -12,7 +13,14 @@ import {
 import { makeActivity } from "../src/services/activity.js";
 import type { Cache } from "../src/services/cache.js";
 import type { HostEmulators } from "../src/services/host.js";
-import { externalIdOfApp, hostIdsOf, rommHold } from "../src/services/romm.js";
+import {
+	_toldForTests,
+	accountOf,
+	externalIdOfApp,
+	hostIdsOf,
+	rommHold,
+} from "../src/services/romm.js";
+import { profileOf, seatProfile } from "../src/services/saves.js";
 import { registryWith } from "./registry.js";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "romm-hold-"));
@@ -47,7 +55,9 @@ const zelda: Rom = trimRom({
 	],
 });
 
-const config = (saves: boolean) =>
+type Accounts = Record<string, { token: string; deviceId?: string }>;
+
+const config = (saves: boolean, accounts?: Accounts) =>
 	Effect.succeed(
 		resolveConfig({
 			sources: [
@@ -58,6 +68,7 @@ const config = (saves: boolean) =>
 					downloadFolder: root,
 					deviceId: "dev-1",
 					saves,
+					...(accounts ? { accounts } : {}),
 				},
 			],
 		}),
@@ -74,8 +85,12 @@ const cacheOf = (roms: Rom[]) => {
 	};
 };
 
-const setup = (saves = false) => {
+const setup = (saves = false, accounts?: Accounts) => {
 	const calls: string[] = [];
+	/** The token behind each client made, and whose units the host was asked for. */
+	const tokens: string[] = [];
+	const whose: string[] = [];
+	const devices: string[] = [];
 	// The files are here: the host waited for the download before the hold.
 	for (const f of zelda.files ?? []) {
 		const dest = path.join(
@@ -123,27 +138,41 @@ const setup = (saves = false) => {
 			);
 			return Effect.succeed(body.files.map(() => ({ outcome: "applied" })));
 		},
-		units: () => Effect.succeed([]),
+		units: (_e: string, _p: string, _g?: string, profile?: string) => {
+			whose.push(profile ?? "owner");
+			return Effect.succeed([]);
+		},
 		exportUnits: () => Effect.succeed([]),
 	} as unknown as HostEmulators;
 	const cache = cacheOf([zelda]);
 	const activity = makeActivity(undefined);
 	return {
 		calls,
+		tokens,
+		whose,
+		devices,
 		activity,
 		deps: {
-			config: config(saves),
+			config: config(saves, accounts),
 			cache,
 			registry: Effect.succeed(registryWith("ryujinx")),
-			client: () => client,
+			client: (_base: string, token: string) => {
+				tokens.push(token);
+				return client;
+			},
 			host,
 			activity,
 			stateDir: state,
-			deviceId: () => Effect.succeed("dev-1"),
+			deviceId: (_s: unknown, _c: unknown, profile?: { name: string }) => {
+				devices.push(profile?.name ?? "owner");
+				return Effect.succeed("dev-1");
+			},
 			emulatorOf: () => Effect.succeed("ryujinx" as string | undefined),
 		},
 	};
 };
+
+const anna = { id: "a1b2c3d4e5f6", name: "Anna" };
 
 describe("the launch hold", () => {
 	test("reads our external id out of the host's game id", () => {
@@ -198,5 +227,116 @@ describe("the launch hold", () => {
 		const s = setup();
 		await Effect.runPromise(rommHold("steam:570", s.deps));
 		expect(s.calls).toEqual([]);
+	});
+});
+
+describe("a person on another seat", () => {
+	test("syncs their seat's saves as their own RomM account", async () => {
+		const s = setup(true, { [anna.id]: { token: "rmm_anna" } });
+		await Effect.runPromise(rommHold("custom:5", s.deps, anna));
+		expect(s.calls).toContain("negotiate");
+		expect(s.tokens).toEqual(["rmm_x", "rmm_anna"]);
+		expect(s.devices).toEqual(["Anna"]);
+		expect(new Set(s.whose)).toEqual(new Set([anna.id]));
+		// The owner's launch of the same title stays on the source's own sign-in.
+		const owner = setup(true, { [anna.id]: { token: "rmm_anna" } });
+		await Effect.runPromise(rommHold("custom:5", owner.deps));
+		expect(owner.tokens).toEqual(["rmm_x"]);
+		expect(new Set(owner.whose)).toEqual(new Set(["owner"]));
+	});
+
+	test("without an account, their saves stay on their seat and the activity says so once", async () => {
+		_toldForTests.clear();
+		const s = setup(true);
+		await Effect.runPromise(rommHold("custom:5", s.deps, anna));
+		await Effect.runPromise(rommHold("custom:5", s.deps, anna));
+		expect(s.calls).not.toContain("negotiate");
+		expect(s.whose).toEqual([]);
+		expect(s.devices).toEqual([]);
+		expect(
+			s.activity.list().filter((l) => l.text.includes("stay on this seat")),
+		).toEqual([
+			expect.objectContaining({
+				text: "Zelda — saves stay on this seat; sign Anna in to RomM to sync them",
+			}),
+		]);
+	});
+
+	test("is named by the event's seat, never by the profile alone", () => {
+		const game = {
+			app: "custom:5",
+			profile: { id: anna.id, display_name: "Anna" },
+		};
+		expect(profileOf(game)).toEqual(anna);
+		expect(seatProfile({ game, seat: "Anna" } as never)).toEqual(anna);
+		// The owner's own launch names the owner's profile too, without a seat.
+		expect(seatProfile({ game })).toBeUndefined();
+		expect(profileOf({ app: "custom:5" })).toBeUndefined();
+	});
+
+	test("keeps its seat and profile through the host's event decoder", () => {
+		const ev = decodeHostEvent({
+			kind: "game.exited",
+			schema: 1,
+			seq: 7,
+			ts_ms: 0,
+			reason: "exited",
+			seat: "Anna",
+			game: {
+				app: "custom:5",
+				title: "Zelda",
+				client: "Anna's Deck",
+				plane: "native",
+				profile: { id: anna.id, display_name: "Anna" },
+			},
+		});
+		if (Result.isFailure(ev) || ev.success.kind !== "game.exited")
+			throw new Error("game.exited did not decode");
+		expect(ev.success.seat).toBe("Anna");
+		expect(seatProfile(ev.success)).toEqual(anna);
+	});
+
+	test("an account is theirs only with a token", () => {
+		const source = Effect.runSync(
+			config(true, {
+				[anna.id]: { token: "rmm_anna", deviceId: "dev-a" },
+				blank: { token: " " },
+			}),
+		).sources[0];
+		if (!source) throw new Error("no source");
+		expect(accountOf(source)).toEqual({ token: "rmm_x", deviceId: "dev-1" });
+		expect(accountOf(source, anna)).toEqual({
+			token: "rmm_anna",
+			deviceId: "dev-a",
+		});
+		expect(accountOf(source, { id: "blank", name: "B" })).toBeUndefined();
+		expect(accountOf(source, { id: "ben", name: "Ben" })).toBeUndefined();
+	});
+});
+
+describe("accounts in config.json", () => {
+	const raw = (accounts?: unknown) => ({
+		sources: [
+			{
+				kind: "romm",
+				url: "https://romm.lan",
+				token: "rmm_x",
+				...(accounts ? { accounts } : {}),
+			},
+		],
+	});
+
+	test("parse beside the source's own token, and stay absent when unset", () => {
+		expect(
+			resolveConfig(raw({ [anna.id]: { token: "rmm_anna", deviceId: "d" } }))
+				.sources[0]?.accounts,
+		).toEqual({ [anna.id]: { token: "rmm_anna", deviceId: "d" } });
+		expect(resolveConfig(raw()).sources[0]?.accounts).toBeUndefined();
+	});
+
+	test("refuse an account without a token", () => {
+		expect(() =>
+			resolveConfig(raw({ [anna.id]: { deviceId: "d" } })),
+		).toThrow();
 	});
 });

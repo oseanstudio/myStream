@@ -17,7 +17,7 @@ Think of it as [Steam ROM Manager](https://github.com/SteamGridDB/steam-rom-mana
   (`punktfunk-scripting`) enabled: it serves the emulator registry and the `emulator` launch kind.
   An older host keeps 0.13.
 - [Bun](https://bun.sh) (the runner is Bun).
-- `@punktfunk/host` **≥ 0.3.2** and `@punktfunk/plugin-kit` **≥ 0.11.0**, shared with the runner.
+- `@punktfunk/host` **≥ 0.4.1** and `@punktfunk/plugin-kit` **≥ 0.13.1**, shared with the runner.
 
 ## Install
 
@@ -107,6 +107,11 @@ RomM's own sync by slot. A save changed here *and* elsewhere waits on the game's
 pick one; the other copy is kept. Shared memory cards sync through RomM's memory card store, save
 states go up and come down only where there are none. Play time and "last played" go to RomM.
 
+Saves are per person. A game played on a seat of its own syncs that seat's saves, never the
+owner's, as that person's own RomM account. Each person signs in under **Sources → Accounts**
+with a code, like the server; they appear there after their first game on their seat. Until
+they sign in, their saves stay on their seat. The owner's account is the server's own sign-in.
+
 Titles are keyed `romm/<server>/<id>`, so a per-game choice applies to them like to any other.
 
 ## Box art and details
@@ -158,6 +163,9 @@ with the host; the console reverse-proxies it and gates it with your existing co
 - **Saves are the operator's to release.** The host moves them only after one access request is
   allowed.
 - The RomM token stays in the plugin's state folder and never reaches the page.
+- **Seats.** Each person's token stays there too, under the server's `accounts` by profile id,
+  and never reaches the page. A seat's save files cross in their own subfolder of `saves/out`
+  and `saves/in`.
 - `config.json` lives in the hardened `<config_dir>`; the plugin refuses a group/world-writable one.
 - No outbound requests but to your RomM servers. No telemetry.
 
@@ -211,7 +219,7 @@ before a UI change and after: the diff is the review. Both the stories and the s
 offline — fixture cover art is inline SVG precisely so a missing network cannot masquerade as a
 visual regression. CI builds Storybook on every push, so a story that stops rendering fails there.
 
-Requires `@punktfunk/host` ≥ 0.3.2 and `@punktfunk/plugin-kit` ≥ 0.11.0 at runtime (shared with the
+Requires `@punktfunk/host` ≥ 0.4.1 and `@punktfunk/plugin-kit` ≥ 0.13.1 at runtime (shared with the
 runner, not bundled). `@unom/*` + `@effect/atom-react` are build-time only — the SPA ships as static
 assets, so the published plugin carries no UI runtime dependencies.
 

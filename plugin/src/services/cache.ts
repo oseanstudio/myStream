@@ -18,7 +18,7 @@ const Anchor = Schema.Struct({
 
 /** A save both sides changed: kept apart until the person picks one. */
 export const Conflict = Schema.Struct({
-	/** `<external id>|<slot>`. */
+	/** `<save key>|<slot>`: the external id, behind `<profile id>/` for a seat's. */
 	id: Schema.String,
 	externalId: Schema.String,
 	title: Schema.String,
@@ -33,6 +33,10 @@ export const Conflict = Schema.Struct({
 	serverAt: Schema.optional(Schema.String),
 	localAt: Schema.optional(Schema.String),
 	at: Schema.Number,
+	/** The person on another seat whose save it is; absent for the owner's. */
+	profile: Schema.optional(
+		Schema.Struct({ id: Schema.String, name: Schema.String }),
+	),
 });
 export type Conflict = typeof Conflict.Type;
 
@@ -55,7 +59,10 @@ export const CacheSchema = Schema.Struct({
 			Schema.Struct({ remote: Schema.String, dir: Schema.String }),
 		),
 	),
-	/** Per RomM title, per slot: what this host and the server last agreed on. */
+	/**
+	 * Per RomM title, per slot: what this host and the server last agreed on. A seat's keys are
+	 * `<profile id>/` before the external id; this one, the md5s and the card anchors alike.
+	 */
 	saveAnchors: Schema.optionalKey(
 		Schema.Record(Schema.String, Schema.Record(Schema.String, Anchor)),
 	),
@@ -71,6 +78,11 @@ export const CacheSchema = Schema.Struct({
 	conflicts: Schema.optionalKey(Schema.Record(Schema.String, Conflict)),
 	/** RomM titles whose saves from before slots were taken into slots. */
 	adopted: Schema.optionalKey(Schema.Record(Schema.String, Schema.Boolean)),
+	/**
+	 * The people seen playing on a seat of their own, profile id → name: the Accounts list. The
+	 * plugin lane can't list the host's profiles, so a game event names them.
+	 */
+	profiles: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
 	/** Update and DLC files beside each local folder game, by external id. */
 	localAddons: Schema.optionalKey(
 		Schema.Record(

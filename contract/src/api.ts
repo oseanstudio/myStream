@@ -8,7 +8,7 @@ import {
 	HttpApiEndpoint,
 	HttpApiGroup,
 	HttpApiSchema,
-} from "effect/unstable/httpapi";
+} from "effect/http-api";
 import { EngineStatus, SyncReport } from "./domain.js";
 import {
 	ActionFailed,
@@ -87,6 +87,8 @@ export const TestResult = Schema.Struct({
 });
 
 const id = { id: Schema.String };
+/** A server's source id and a profile id. */
+const account = { id: Schema.String, profile: Schema.String };
 
 export const RomManagerApi = HttpApi.make("rom-manager")
 	.add(
@@ -223,6 +225,20 @@ export const RomManagerApi = HttpApi.make("rom-manager")
 					success: SourceView,
 					error: [missing, failed],
 				}),
+			)
+			.add(
+				HttpApiEndpoint.post(
+					"accountSignIn",
+					"/api/sources/:id/accounts/:profile/sign-in",
+					{ params: account, success: SourceView, error: [missing, failed] },
+				),
+			)
+			.add(
+				HttpApiEndpoint.delete(
+					"accountSignOut",
+					"/api/sources/:id/accounts/:profile",
+					{ params: account, success: SourceView, error: [missing, failed] },
+				),
 			),
 	)
 	.add(

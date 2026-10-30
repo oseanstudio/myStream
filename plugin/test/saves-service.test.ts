@@ -409,3 +409,128 @@ describe("saves between two hosts through RomM", () => {
 		expect(server.rows.at(-1)?.data).toEqual(bytes("progress"));
 	});
 });
+
+describe("a person on another seat", () => {
+	const anna = { id: "a1b2c3d4e5f6", name: "Anna" };
+	const seat: SaveSession = { ...session, profile: anna };
+	const ext = session.externalId;
+
+	/**
+	 * One plugin: one cache and state folder. The owner's copies sync to the owner's account, Anna's
+	 * seat to hers; `asked` is every host call with the profile it named.
+	 */
+	const box = () => {
+		const mine = makeServer();
+		const hers = makeServer();
+		const stateDir = tmp();
+		const cache = cacheOf();
+		const asked: string[] = [];
+		const side = (server: ReturnType<typeof makeServer>, device: string) => {
+			const h = makeHost(stateDir);
+			const host = {
+				units: (e: string, p: string, g?: string, who?: string) => {
+					asked.push(`units ${who ?? "owner"}`);
+					return h.host.units(e, p, g);
+				},
+				exportUnits: (
+					e: string,
+					b: Parameters<HostEmulators["exportUnits"]>[1],
+					who?: string,
+				) => {
+					asked.push(`export ${b.dir} ${who ?? "owner"}`);
+					return h.host.exportUnits(e, b);
+				},
+				importUnits: (
+					e: string,
+					b: Parameters<HostEmulators["importUnits"]>[1],
+					who?: string,
+				) => {
+					asked.push(`import ${b.units[0]?.file} ${who ?? "owner"}`);
+					return h.host.importUnits(e, b);
+				},
+			} as unknown as HostEmulators;
+			const deps: SaveDeps = {
+				host,
+				client: server.client(device),
+				deviceId: device,
+				cache,
+				stateDir,
+				activity: makeActivity(undefined),
+			};
+			return { h, deps };
+		};
+		return {
+			mine,
+			hers,
+			cache,
+			asked,
+			owner: side(mine, "box"),
+			anna: side(hers, "box-anna"),
+		};
+	};
+
+	test("keys their saves by profile beside the owner's, which keep their old keys", async () => {
+		const b = box();
+		await Effect.runPromise(pullSaves(session, b.owner.deps));
+		b.owner.h.play("SAVE.tar", "owner act 1");
+		await Effect.runPromise(pushSaves(ext, b.owner.deps));
+		b.asked.length = 0;
+		await Effect.runPromise(pullSaves(seat, b.anna.deps));
+		b.anna.h.play("SAVE.tar", "anna act 1");
+		await Effect.runPromise(pushSaves(ext, b.anna.deps, anna));
+
+		expect(b.mine.rows.map((r) => r.data)).toEqual([bytes("owner act 1")]);
+		expect(b.hers.rows.map((r) => r.data)).toEqual([bytes("anna act 1")]);
+		const c = b.cache.peek();
+		expect(Object.keys(c.saveAnchors ?? {}).sort()).toEqual(
+			[ext, `${anna.id}/${ext}`].sort(),
+		);
+		expect(Object.keys(c.md5s ?? {}).map((k) => k.split("/")[0])).toEqual(
+			expect.arrayContaining(["rpcs3", anna.id]),
+		);
+		// Every call for the seat named Anna, and her files crossed in her own folder.
+		expect(b.asked.every((a) => a.endsWith(` ${anna.id}`))).toBe(true);
+		expect(b.asked).toContain(`export saves/out/${anna.id} ${anna.id}`);
+
+		// The owner's next game, unchanged: their anchors still read, nothing goes up.
+		await Effect.runPromise(pullSaves(session, b.owner.deps));
+		await Effect.runPromise(pushSaves(ext, b.owner.deps));
+		expect(b.mine.rows).toHaveLength(1);
+	});
+
+	test("an exit for one person pushes their session and nobody else's", async () => {
+		const b = box();
+		await Effect.runPromise(pullSaves(session, b.owner.deps));
+		await Effect.runPromise(pullSaves(seat, b.anna.deps));
+		b.owner.h.play("SAVE.tar", "owner");
+		b.anna.h.play("SAVE.tar", "anna");
+		await Effect.runPromise(pushSaves(ext, b.anna.deps, anna));
+		expect(b.hers.rows).toHaveLength(1);
+		expect(b.mine.rows).toHaveLength(0);
+		expect(_armedForTests.has(ext)).toBe(true);
+		expect(_armedForTests.has(`${anna.id}/${ext}`)).toBe(false);
+		await Effect.runPromise(pushSaves(ext, b.owner.deps));
+		expect(b.mine.rows.map((r) => r.data)).toEqual([bytes("owner")]);
+	});
+
+	test("a conflict on the seat is theirs, and settles on their seat", async () => {
+		const b = box();
+		const phone = hostDeps(b.hers, "anna-phone");
+		await Effect.runPromise(pullSaves(seat, b.anna.deps));
+		b.anna.h.play("SAVE.tar", "seat 1");
+		await Effect.runPromise(pushSaves(ext, b.anna.deps, anna));
+		await phone.cycle();
+		// The seat plays offline while her phone uploads.
+		b.anna.h.play("SAVE.tar", "seat 2");
+		await phone.cycle(["SAVE.tar", "phone 2"]);
+		await Effect.runPromise(pullSaves(seat, b.anna.deps));
+		const c = Object.values(b.cache.peek().conflicts ?? {})[0];
+		expect(c?.id).toBe(`${anna.id}/${ext}|SAVE.tar`);
+		expect(c?.profile).toEqual(anna);
+		if (!c) throw new Error("no conflict");
+		await Effect.runPromise(resolveConflict(c, "server", b.anna.deps));
+		expect(b.anna.h.read("SAVE.tar")).toBe("phone 2");
+		expect(b.owner.h.read("SAVE.tar")).toBeUndefined();
+		expect(b.cache.peek().conflicts).toEqual({});
+	});
+});

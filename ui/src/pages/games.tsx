@@ -16,7 +16,7 @@ import {
 	SelectValue,
 } from "@unom/ui/form/select";
 import { Skeleton } from "@unom/ui/skeleton";
-import { AsyncResult } from "effect/unstable/reactivity";
+import { AsyncResult } from "effect/reactivity";
 import { Gamepad2, Search } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Gate } from "@/components/gate";

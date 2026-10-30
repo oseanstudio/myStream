@@ -1,6 +1,7 @@
 // The sources as the page changes them: one folder or server at a time, through the config
 // service, so nothing else in the file moves. A RomM sign-in waits for its approval here and
-// stores the token and the device it brings; the token never goes back to the page.
+// stores the token and the device it brings, the source's own or a person's under `accounts`;
+// the token never goes back to the page.
 import * as os from "node:os";
 import type { ConfigService } from "@punktfunk/plugin-kit";
 import type { RawConfig, RomConfigSchema } from "@rom-manager/contract";
@@ -15,10 +16,16 @@ import {
 	serverKey,
 } from "../domain/romm/client.js";
 import type { Activity } from "./activity.js";
+import type { Profile } from "./saves.js";
 
 type Raw = NonNullable<RawConfig>;
 type RawSource = NonNullable<Raw["sources"]>[number];
 type RawRoot = NonNullable<Raw["roots"]>[number];
+type RawAccount = NonNullable<RawSource["accounts"]>[string];
+
+/** What RomM lists this host as: one device per person who syncs there. */
+export const deviceName = (profile?: Profile) =>
+	`punktfunk on ${os.hostname()}${profile ? ` — ${profile.name}` : ""}`;
 
 export type Config = ConfigService<typeof RomConfigSchema>;
 
@@ -53,6 +60,28 @@ export const patchServer = (
 		}),
 	}));
 
+/** One person's account on a server, changed; `null` signs them out. */
+export const patchAccount = (
+	config: Config,
+	key: string,
+	profileId: string,
+	patch: Partial<RawAccount> | null,
+) =>
+	edit(config, (raw) => ({
+		...raw,
+		sources: (raw.sources ?? []).map((s) => {
+			const b = baseUrl(s.url);
+			if (!b || serverKey(b) !== key) return s;
+			const { [profileId]: was, ...rest } = s.accounts ?? {};
+			return {
+				...s,
+				accounts: patch
+					? { ...rest, [profileId]: { token: "", ...was, ...patch } }
+					: rest,
+			};
+		}),
+	}));
+
 export const addFolder = (
 	raw: Raw,
 	dir: string,
@@ -80,7 +109,10 @@ export interface Pending {
 	readonly expiresAt: number;
 }
 
-/** The sign-ins under way, by server key; each polls until approved, refused or expired. */
+/**
+ * The sign-ins under way, by server key, `|<profile id>` after it for a person's; each polls
+ * until approved, refused or expired.
+ */
 export const makeSignIns = (deps: {
 	config: Config;
 	activity: Activity;
@@ -88,12 +120,15 @@ export const makeSignIns = (deps: {
 	fetchImpl?: Fetch;
 }) => {
 	const pending = new Map<string, Pending>();
-	const run = (key: string, base: string, code: DeviceCode) =>
+	const slot = (key: string, profileId?: string) =>
+		profileId ? `${key}|${profileId}` : key;
+	const run = (key: string, base: string, code: DeviceCode, who?: Profile) =>
 		Effect.gen(function* () {
 			const flow = deviceSignIn(base, deps.fetchImpl);
 			const until = Date.now() + code.expires_in * 1000;
 			let wait = Math.max(2, code.interval);
-			while (Date.now() < until && pending.has(key)) {
+			const at = slot(key, who?.id);
+			while (Date.now() < until && pending.has(at)) {
 				yield* Effect.sleep(`${wait} seconds`);
 				const got = yield* Effect.tryPromise(() =>
 					flow.poll(code.device_code),
@@ -114,24 +149,28 @@ export const makeSignIns = (deps: {
 				const me = yield* Effect.tryPromise(() =>
 					makeClient(base, got.success?.token ?? "", deps.fetchImpl).me(),
 				).pipe(Effect.orElseSucceed(() => ""));
-				yield* patchServer(deps.config, key, {
+				const signed = {
 					token: got.success.token,
 					deviceId: got.success.deviceId,
 					...(me ? { user: me } : {}),
-				});
+				};
+				yield* who
+					? patchAccount(deps.config, key, who.id, signed)
+					: patchServer(deps.config, key, signed);
 				deps.activity.add({
 					level: "info",
-					text: `${base}: signed in${me ? ` as ${me}` : ""}`,
+					text: `${base}: ${who ? `${who.name} ` : ""}signed in${me ? ` as ${me}` : ""}`,
 				});
 				break;
 			}
-			pending.delete(key);
+			pending.delete(at);
 		}).pipe(Effect.ignore);
 
 	return {
-		pending: (key: string) => pending.get(key),
-		/** Starts a sign-in for the server at `url`; the code to approve, at once. */
-		start: (url: string) =>
+		pending: (key: string, profileId?: string) =>
+			pending.get(slot(key, profileId)),
+		/** Starts a sign-in for the server at `url`, a person's with `who`; the code, at once. */
+		start: (url: string, who?: Profile) =>
 			Effect.gen(function* () {
 				const base = baseUrl(url);
 				if (!base)
@@ -142,9 +181,9 @@ export const makeSignIns = (deps: {
 				const code = yield* Effect.tryPromise({
 					try: () =>
 						deviceSignIn(base, deps.fetchImpl).start(
-							`punktfunk on ${os.hostname()}`,
+							deviceName(who),
 							deps.version,
-							`punktfunk-${os.hostname()}-${key}`,
+							`punktfunk-${os.hostname()}-${key}${who ? `-${who.id}` : ""}`,
 						),
 					catch: (e) => (e instanceof RommError ? e : new RommError(String(e))),
 				});
@@ -153,8 +192,8 @@ export const makeSignIns = (deps: {
 					url: `${base}${code.verification_path_complete}`,
 					expiresAt: Date.now() + code.expires_in * 1000,
 				};
-				pending.set(key, p);
-				yield* Effect.forkDetach(run(key, base, code));
+				pending.set(slot(key, who?.id), p);
+				yield* Effect.forkDetach(run(key, base, code, who));
 				return p;
 			}),
 	};

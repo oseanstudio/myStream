@@ -10,7 +10,7 @@ import Card from "@unom/ui/card";
 import { Skeleton } from "@unom/ui/skeleton";
 import { Spinner } from "@unom/ui/spinner";
 import { toast } from "@unom/ui/toast";
-import { AsyncResult } from "effect/unstable/reactivity";
+import { AsyncResult } from "effect/reactivity";
 import {
 	CircleCheck,
 	FolderPlus,

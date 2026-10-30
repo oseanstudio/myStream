@@ -55,6 +55,7 @@ const source = (
 	listedAt: min(2),
 	error: null,
 	signIn: null,
+	accounts: [],
 	...p,
 });
 
@@ -294,6 +295,22 @@ const healthy = (): World => {
 				downloadFolder: "/mnt/games/romm",
 				saves: true,
 				freeBytes: 212 * GB,
+				accounts: [
+					{
+						profile: "a1b2c3d4e5f6",
+						name: "Anna",
+						signedIn: true,
+						user: "anna",
+						signIn: null,
+					},
+					{
+						profile: "0f9e8d7c6b5a",
+						name: "Ben",
+						signedIn: false,
+						user: null,
+						signIn: null,
+					},
+				],
 				...count(S),
 			}),
 		],

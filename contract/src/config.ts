@@ -98,6 +98,20 @@ export const RommSource = Schema.Struct({
 	deviceId: Schema.optionalKey(Schema.String),
 	/** The account the sign-in was approved by, for the page to name. */
 	user: Schema.optionalKey(Schema.String),
+	/**
+	 * A RomM account per person who plays on a seat of their own, by profile id: that seat's saves
+	 * sync as them. The source's own token is the owner's. Never sent to the page.
+	 */
+	accounts: Schema.optionalKey(
+		Schema.Record(
+			Schema.String,
+			Schema.Struct({
+				token: Schema.String,
+				deviceId: Schema.optionalKey(Schema.String),
+				user: Schema.optionalKey(Schema.String),
+			}),
+		),
+	),
 });
 export type RommSource = typeof RommSource.Type;
 

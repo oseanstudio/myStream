@@ -27,6 +27,13 @@ export const ActivityLine = Schema.Struct({
 });
 export type ActivityLine = typeof ActivityLine.Type;
 
+/** A sign-in waiting for approval in RomM. */
+const SignIn = Schema.Struct({
+	code: Schema.String,
+	url: Schema.String,
+	expiresAt: Schema.Number,
+});
+
 /** A folder or a RomM server, as the Sources page and Home show it. */
 export const SourceView = Schema.Struct({
 	/** `folder:<n>` or `server:<n>`. */
@@ -54,12 +61,16 @@ export const SourceView = Schema.Struct({
 	listedAt: Nullable(Schema.Number),
 	/** Its last failure, as one sentence. */
 	error: Nullable(Schema.String),
-	/** A sign-in waiting for approval in RomM. */
-	signIn: Nullable(
+	signIn: Nullable(SignIn),
+	/** A server: the people seen playing on a seat of their own, each with their RomM account. */
+	accounts: Schema.Array(
 		Schema.Struct({
-			code: Schema.String,
-			url: Schema.String,
-			expiresAt: Schema.Number,
+			/** The profile id. */
+			profile: Schema.String,
+			name: Schema.String,
+			signedIn: Schema.Boolean,
+			user: Nullable(Schema.String),
+			signIn: Nullable(SignIn),
 		}),
 	),
 });

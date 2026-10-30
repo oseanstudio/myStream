@@ -24,6 +24,12 @@ import type { Conflict } from "./cache.js";
 import type { HostEmulators, HostUnit, SaveKind } from "./host.js";
 import type { CacheLike } from "./romm.js";
 
+/** A person on the host, as a game event names them. */
+export interface Profile {
+	readonly id: string;
+	readonly name: string;
+}
+
 /** One RomM title about to play, or just played. */
 export interface SaveSession {
 	readonly externalId: string;
@@ -34,7 +40,36 @@ export interface SaveSession {
 	readonly platform: string;
 	/** The game's folder, for an emulator that saves beside its games. */
 	readonly game?: string;
+	/** The person, when it plays on another seat than the owner's: their units and account. */
+	readonly profile?: Profile;
 }
+
+/**
+ * `game.profile` as the host sends it (`{ id, display_name }`). Read off the payload, since the
+ * kit's types may not name it yet. The id names a folder, so only a plain word is one.
+ */
+export const profileOf = (game: unknown): Profile | undefined => {
+	const p = (game as { profile?: Record<string, unknown> | null } | null)
+		?.profile;
+	if (typeof p?.id !== "string" || !/^[A-Za-z0-9_-]+$/.test(p.id))
+		return undefined;
+	const name = p.display_name ?? p.name;
+	return { id: p.id, name: typeof name === "string" && name ? name : p.id };
+};
+
+/** The person a game event plays as when its `seat` is another than the owner's. */
+export const seatProfile = (ev: { readonly game: unknown }) => {
+	const seat = (ev as { seat?: unknown }).seat;
+	return typeof seat === "string" && seat !== ""
+		? profileOf(ev.game)
+		: undefined;
+};
+
+/** The key of a title's saves in `armed` and the cache: the owner's is the bare external id. */
+export const saveKey = (s: Pick<SaveSession, "externalId" | "profile">) =>
+	s.profile ? `${s.profile.id}/${s.externalId}` : s.externalId;
+
+const whose = (s: SaveSession) => (s.profile ? `${s.profile.id}/` : "");
 
 export type SavesClient = Pick<
 	RommClient,
@@ -66,8 +101,11 @@ export interface SaveDeps {
 	readonly activity: Activity;
 }
 
-const OUT = "saves/out";
-const IN = "saves/in";
+/** Where the host packs units for us and takes them back: a seat's in its own subfolder. */
+const outOf = (s: SaveSession) =>
+	s.profile ? `saves/out/${s.profile.id}` : "saves/out";
+const inOf = (s: SaveSession) =>
+	s.profile ? `saves/in/${s.profile.id}` : "saves/in";
 
 /** A file name a server gave that is safe to write in our own folder. */
 const plain = (name: string) =>
@@ -79,11 +117,12 @@ const plain = (name: string) =>
 	!name.startsWith(".");
 
 const keyOf = (u: { kind: string; name: string }) => `${u.kind}/${u.name}`;
-const md5Key = (emulator: string, u: HostUnit) =>
-	`${emulator}/${u.kind}/${u.name}@${stampOf(u)}`;
+const md5Key = (s: SaveSession, u: HostUnit) =>
+	`${whose(s)}${s.emulator}/${u.kind}/${u.name}@${stampOf(u)}`;
 const cardKey = (s: SaveSession, name: string) =>
-	`${s.server}/${s.emulator}/${name}`;
+	`${whose(s)}${s.server}/${s.emulator}/${name}`;
 
+/** The sessions under way, by `saveKey`. */
 const armed = new Map<
 	string,
 	{ session: SaveSession; before: Map<string, string>; startedAt: Date }
@@ -94,12 +133,12 @@ const status = (e: unknown) => (e instanceof RommError ? e.status : undefined);
 /** The units now, or none when the host has no copy to read. */
 const unitsOf = (s: SaveSession, deps: SaveDeps) =>
 	deps.host
-		.units(s.emulator, s.platform, s.game)
+		.units(s.emulator, s.platform, s.game, s.profile?.id)
 		.pipe(Effect.orElseSucceed((): HostUnit[] => []));
 
 /**
  * MD5 for each unit that needs one: from the cache for a stamp seen before, else packed by the
- * host now. The packed files stay in `saves/out` for an upload that follows.
+ * host now. The packed files stay in the person's `saves/out` for an upload that follows.
  */
 const hashes = (
 	s: SaveSession,
@@ -110,18 +149,22 @@ const hashes = (
 		const known = (yield* deps.cache.get).md5s ?? {};
 		const out = new Map<string, string>();
 		const todo = units.filter((u) => {
-			const hit = known[md5Key(s.emulator, u)];
+			const hit = known[md5Key(s, u)];
 			if (hit) out.set(keyOf(u), hit);
 			return !hit;
 		});
 		if (todo.length > 0) {
 			const done = yield* deps.host
-				.exportUnits(s.emulator, {
-					platform: s.platform,
-					...(s.game ? { game: s.game } : {}),
-					units: todo.map((u) => ({ kind: u.kind, name: u.name })),
-					dir: OUT,
-				})
+				.exportUnits(
+					s.emulator,
+					{
+						platform: s.platform,
+						...(s.game ? { game: s.game } : {}),
+						units: todo.map((u) => ({ kind: u.kind, name: u.name })),
+						dir: outOf(s),
+					},
+					s.profile?.id,
+				)
 				.pipe(Effect.orElseSucceed(() => []));
 			for (const e of done) out.set(keyOf(e), e.md5);
 			yield* deps.cache
@@ -129,7 +172,7 @@ const hashes = (
 					const md5s = { ...c.md5s };
 					for (const u of todo) {
 						const h = out.get(keyOf(u));
-						if (h) md5s[md5Key(s.emulator, u)] = h;
+						if (h) md5s[md5Key(s, u)] = h;
 					}
 					return { ...c, md5s };
 				})
@@ -138,17 +181,21 @@ const hashes = (
 		return out;
 	});
 
-/** The bytes of a unit packed into `saves/out`, packing it first when it isn't there. */
+/** The bytes of a unit packed into the person's `saves/out`, packing it first when it isn't there. */
 const packed = (s: SaveSession, u: HostUnit, deps: SaveDeps) =>
 	Effect.gen(function* () {
-		const file = path.join(deps.stateDir, OUT, u.name);
+		const file = path.join(deps.stateDir, outOf(s), u.name);
 		if (!fs.existsSync(file)) {
-			yield* deps.host.exportUnits(s.emulator, {
-				platform: s.platform,
-				...(s.game ? { game: s.game } : {}),
-				units: [{ kind: u.kind, name: u.name }],
-				dir: OUT,
-			});
+			yield* deps.host.exportUnits(
+				s.emulator,
+				{
+					platform: s.platform,
+					...(s.game ? { game: s.game } : {}),
+					units: [{ kind: u.kind, name: u.name }],
+					dir: outOf(s),
+				},
+				s.profile?.id,
+			);
 		}
 		return new Uint8Array(fs.readFileSync(file));
 	});
@@ -165,15 +212,23 @@ const restore = (
 	Effect.gen(function* () {
 		if (!plain(name))
 			return { ok: false as const, note: "its name isn't a plain file name" };
-		const dir = path.join(deps.stateDir, IN);
+		const dir = path.join(deps.stateDir, inOf(s));
 		fs.mkdirSync(dir, { recursive: true });
 		fs.writeFileSync(path.join(dir, name), bytes);
-		const steps = yield* deps.host.importUnits(s.emulator, {
-			platform: s.platform,
-			...(s.game ? { game: s.game } : {}),
-			units: kinds.map((kind) => ({ kind, name, file: `${IN}/${name}` })),
-			others,
-		});
+		const steps = yield* deps.host.importUnits(
+			s.emulator,
+			{
+				platform: s.platform,
+				...(s.game ? { game: s.game } : {}),
+				units: kinds.map((kind) => ({
+					kind,
+					name,
+					file: `${inOf(s)}/${name}`,
+				})),
+				others,
+			},
+			s.profile?.id,
+		);
 		fs.rmSync(path.join(dir, name), { force: true });
 		const step = steps[0];
 		if (step?.outcome !== "applied") {
@@ -192,7 +247,7 @@ const setAnchor = (deps: SaveDeps, s: SaveSession, slot: string, a: Anchor) =>
 			...c,
 			saveAnchors: {
 				...c.saveAnchors,
-				[s.externalId]: { ...c.saveAnchors?.[s.externalId], [slot]: a },
+				[saveKey(s)]: { ...c.saveAnchors?.[saveKey(s)], [slot]: a },
 			},
 		}))
 		.pipe(Effect.ignore);
@@ -207,7 +262,7 @@ const addConflict = (
 ) =>
 	deps.cache
 		.update((c) => {
-			const id = `${s.externalId}|${slot}`;
+			const id = `${saveKey(s)}|${slot}`;
 			return {
 				...c,
 				conflicts: {
@@ -226,6 +281,7 @@ const addConflict = (
 						...(serverAt ? { serverAt } : {}),
 						...(localAt ? { localAt } : {}),
 						at: Date.now(),
+						...(s.profile ? { profile: s.profile } : {}),
 					},
 				},
 			};
@@ -236,7 +292,7 @@ const addConflict = (
 					deps.activity.add({
 						level: "warn",
 						game: s.externalId,
-						text: `${s.title} — its save changed here and on the server; pick one under Home`,
+						text: `${s.title} — ${s.profile ? `${s.profile.name}'s` : "its"} save changed here and on the server; pick one under Home`,
 					}),
 				),
 			),
@@ -264,7 +320,7 @@ const adoptLegacy = (
 	md5: ReadonlyMap<string, string>,
 ) =>
 	Effect.gen(function* () {
-		if ((yield* deps.cache.get).adopted?.[s.externalId]) return;
+		if ((yield* deps.cache.get).adopted?.[saveKey(s)]) return;
 		const rows = yield* Effect.tryPromise(() => deps.client.saves(s.romId));
 		const slotted = new Set(rows.flatMap((r) => (r.slot ? [r.slot] : [])));
 		const legacy = rows.filter(
@@ -311,7 +367,7 @@ const adoptLegacy = (
 		yield* deps.cache
 			.update((c) => ({
 				...c,
-				adopted: { ...c.adopted, [s.externalId]: true },
+				adopted: { ...c.adopted, [saveKey(s)]: true },
 			}))
 			.pipe(Effect.ignore);
 	}).pipe(
@@ -330,15 +386,15 @@ export const pullSaves = (
 	Effect.gen(function* () {
 		let units = yield* unitsOf(s, deps);
 		let own = ownSaves(units);
-		let anchors = (yield* deps.cache.get).saveAnchors?.[s.externalId] ?? {};
+		let anchors = (yield* deps.cache.get).saveAnchors?.[saveKey(s)] ?? {};
 		let md5 = yield* hashes(
 			s,
 			own.filter((u) => anchors[u.name]?.stamp !== stampOf(u)),
 			deps,
 		);
-		if (!(yield* deps.cache.get).adopted?.[s.externalId]) {
+		if (!(yield* deps.cache.get).adopted?.[saveKey(s)]) {
 			yield* adoptLegacy(s, deps, own, md5);
-			anchors = (yield* deps.cache.get).saveAnchors?.[s.externalId] ?? {};
+			anchors = (yield* deps.cache.get).saveAnchors?.[saveKey(s)] ?? {};
 		}
 		const client = own.flatMap((u) => {
 			const r = report(
@@ -432,7 +488,7 @@ export const pullSaves = (
 		units = yield* unitsOf(s, deps);
 		own = ownSaves(units);
 		md5 = new Map();
-		armed.set(s.externalId, {
+		armed.set(saveKey(s), {
 			session: s,
 			before: new Map(units.map((u) => [keyOf(u), stampOf(u)])),
 			startedAt: new Date(),
@@ -605,15 +661,20 @@ const pullStates = (
 		),
 	);
 
-/** After `game.exited`: what the session changed goes up, and the play time is reported. */
+/**
+ * After `game.exited`: what the person's session changed goes up, and the play time is reported.
+ * Only that person's session: the owner's when `profile` is absent.
+ */
 export const pushSaves = (
 	externalId: string,
 	deps: SaveDeps,
+	profile?: Profile,
 ): Effect.Effect<void> =>
 	Effect.gen(function* () {
-		const a = armed.get(externalId);
+		const key = saveKey({ externalId, ...(profile ? { profile } : {}) });
+		const a = armed.get(key);
 		if (!a) return;
-		armed.delete(externalId);
+		armed.delete(key);
 		const s = a.session;
 		yield* Effect.tryPromise(() =>
 			deps.client.played({
@@ -631,7 +692,7 @@ export const pushSaves = (
 		if (changed.length === 0) return;
 		const own = ownSaves(units);
 		const ownChanged = ownSaves(changed);
-		const anchors = (yield* deps.cache.get).saveAnchors?.[s.externalId] ?? {};
+		const anchors = (yield* deps.cache.get).saveAnchors?.[saveKey(s)] ?? {};
 		const md5 = yield* hashes(
 			s,
 			own.filter((u) => anchors[u.name]?.stamp !== stampOf(u)),
@@ -802,7 +863,8 @@ const pushStates = (
 /**
  * The person's pick for a save both sides changed: `server` restores the server's newest copy
  * (this host's is kept in the host's backups); `host` sends this host's as the newest version
- * (the server's stays in its history).
+ * (the server's stays in its history). A seat's conflict is settled on that seat's copy, with
+ * `deps` for that person's account.
  */
 export const resolveConflict = (
 	c: Conflict,
@@ -818,6 +880,7 @@ export const resolveConflict = (
 			emulator: c.emulator,
 			platform: c.platform,
 			...(c.game ? { game: c.game } : {}),
+			...(c.profile ? { profile: c.profile } : {}),
 		};
 		const units = yield* unitsOf(s, deps);
 		const unit = units.find((u) => u.name === c.slot);
