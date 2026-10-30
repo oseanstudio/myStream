@@ -76,7 +76,7 @@ bun install
 bun run typecheck && bun test && bun run build
 ```
 
-The framework — store claim, sync engine, `__config`, CLI verbs, and the `reg.exe` output parsers —
+The framework — store claim, sync engine, `__config`, CLI verbs, and the registry reader —
 lives in [`@punktfunk/plugin-kit/library`](https://git.unom.io/unom/punktfunk/src/branch/main/plugin-kit).
 This package is the Ubisoft-specific part: walk the `Installs` keys, normalize `InstallDir`, look
 up the title, map to entries. The unit tests pin that mapping against real `reg.exe` output, so
