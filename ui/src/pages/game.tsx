@@ -14,7 +14,7 @@ import {
 	SelectValue,
 } from "@unom/ui/form/select";
 import { Skeleton } from "@unom/ui/skeleton";
-import { AsyncResult } from "effect/unstable/reactivity";
+import { AsyncResult } from "effect/reactivity";
 import { ArrowLeft, Eye, EyeOff, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import { CommitInput } from "@/components/commit-input";

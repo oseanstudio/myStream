@@ -2,8 +2,8 @@
 // this tiny module; mocks/http.ts registers itself here, and only main.tsx (behind
 // `import.meta.env.DEV`) and Storybook import that, so production chunks carry no fixtures.
 import type { Layer } from "effect";
-import type { HttpClient } from "effect/unstable/http";
-import type { Atom } from "effect/unstable/reactivity";
+import type { HttpClient } from "effect/http";
+import type { Atom } from "effect/reactivity";
 
 export type MockHttpLayerFactory = (
 	get: Atom.AtomContext,

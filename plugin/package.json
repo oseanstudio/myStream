@@ -41,9 +41,9 @@
 		"prepublishOnly": "bun run build:all"
 	},
 	"dependencies": {
-		"@punktfunk/host": "^0.3.2",
-		"@punktfunk/plugin-kit": "^0.12.0",
-		"effect": "4.0.0-beta.99"
+		"@punktfunk/host": "^0.4.1",
+		"@punktfunk/plugin-kit": "^0.13.1",
+		"effect": "4.0.1"
 	},
 	"devDependencies": {
 		"@rom-manager/contract": "workspace:*",

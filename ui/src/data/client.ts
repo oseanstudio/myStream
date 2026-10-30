@@ -4,12 +4,8 @@
 
 import { resolvePluginBase } from "@punktfunk/plugin-kit/react";
 import { RomManagerApi } from "@rom-manager/contract";
-import {
-	FetchHttpClient,
-	HttpClient,
-	HttpClientRequest,
-} from "effect/unstable/http";
-import { AtomHttpApi } from "effect/unstable/reactivity";
+import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import { AtomHttpApi } from "effect/reactivity";
 import { installedMockHttpLayer } from "@/mocks/register";
 import { apiModeAtom } from "@/mocks/scenario";
 

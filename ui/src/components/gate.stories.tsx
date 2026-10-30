@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import Card from "@unom/ui/card";
 import { Skeleton } from "@unom/ui/skeleton";
-import { AsyncResult } from "effect/unstable/reactivity";
+import { AsyncResult } from "effect/reactivity";
 import { fn } from "storybook/test";
 import { Gate, type GateProps } from "./gate";
 

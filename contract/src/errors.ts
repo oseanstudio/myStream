@@ -3,22 +3,21 @@
 import { Schema } from "effect";
 
 /** PUT /api/config body failed schema validation. → 400 */
-export class ConfigInvalid extends Schema.TaggedErrorClass<ConfigInvalid>()(
+export class ConfigInvalid extends Schema.TaggedError<ConfigInvalid>()(
 	"ConfigInvalid",
 	{ issues: Schema.String },
 ) {}
 
 /** A sync pass is already running (the trigger was coalesced). → 409 */
-export class SyncInProgress extends Schema.TaggedErrorClass<SyncInProgress>()(
+export class SyncInProgress extends Schema.TaggedError<SyncInProgress>()(
 	"SyncInProgress",
 	{},
 ) {}
 
 /** Scan/compute failed. → 500 */
-export class ScanFailed extends Schema.TaggedErrorClass<ScanFailed>()(
-	"ScanFailed",
-	{ message: Schema.String },
-) {}
+export class ScanFailed extends Schema.TaggedError<ScanFailed>()("ScanFailed", {
+	message: Schema.String,
+}) {}
 
 /**
  * A sync pass ran and failed — most often the host refusing the reconcile. → 500
@@ -28,30 +27,29 @@ export class ScanFailed extends Schema.TaggedErrorClass<ScanFailed>()(
  * refusal — including ones whose message named the exact fix — surfaced as "Decode error".
  * `message` is the whole chain (`sync (manual) failed: PUT /library/… failed: <the host's words>`).
  */
-export class SyncFailed extends Schema.TaggedErrorClass<SyncFailed>()(
-	"SyncFailed",
-	{ message: Schema.String },
-) {}
+export class SyncFailed extends Schema.TaggedError<SyncFailed>()("SyncFailed", {
+	message: Schema.String,
+}) {}
 
 /** Emulator detection failed. → 500 */
-export class DetectFailed extends Schema.TaggedErrorClass<DetectFailed>()(
+export class DetectFailed extends Schema.TaggedError<DetectFailed>()(
 	"DetectFailed",
 	{ message: Schema.String },
 ) {}
 
 /** The host rejected or could not receive the folder-access request. → 500 */
-export class AccessFailed extends Schema.TaggedErrorClass<AccessFailed>()(
+export class AccessFailed extends Schema.TaggedError<AccessFailed>()(
 	"AccessFailed",
 	{ message: Schema.String },
 ) {}
 
 /** An action the plugin could not take; `message` is the sentence the page shows. → 400 */
-export class ActionFailed extends Schema.TaggedErrorClass<ActionFailed>()(
+export class ActionFailed extends Schema.TaggedError<ActionFailed>()(
 	"ActionFailed",
 	{ message: Schema.String },
 ) {}
 
 /** No such game, system or source. → 404 */
-export class NotFound extends Schema.TaggedErrorClass<NotFound>()("NotFound", {
+export class NotFound extends Schema.TaggedError<NotFound>()("NotFound", {
 	what: Schema.String,
 }) {}

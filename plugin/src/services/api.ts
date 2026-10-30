@@ -33,8 +33,8 @@ import {
 	type SystemView,
 } from "@rom-manager/contract";
 import { Effect, Layer, Queue, Stream } from "effect";
-import type { HttpRouter } from "effect/unstable/http";
-import { HttpApiBuilder } from "effect/unstable/httpapi";
+import type { HttpRouter } from "effect/http";
+import { HttpApiBuilder } from "effect/http-api";
 import { effectiveLaunch } from "../domain/reconcile.js";
 import type { Registry } from "../domain/registry.js";
 import { romIdOf } from "../domain/romm/candidates.js";

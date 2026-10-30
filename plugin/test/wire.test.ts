@@ -27,7 +27,7 @@ import {
 	SystemView,
 } from "@rom-manager/contract";
 import { Effect, Schema, Stream } from "effect";
-import { HttpRouter } from "effect/unstable/http";
+import { HttpRouter } from "effect/http";
 import { makeActivity } from "../src/services/activity.js";
 import { makeApi } from "../src/services/api.js";
 import type { CacheSchema } from "../src/services/cache.js";

@@ -20,7 +20,7 @@ import {
 import { Switch } from "@unom/ui/form/switch";
 import { Skeleton } from "@unom/ui/skeleton";
 import { toast } from "@unom/ui/toast";
-import { AsyncResult } from "effect/unstable/reactivity";
+import { AsyncResult } from "effect/reactivity";
 import { ExternalLink, FolderPlus, Server, Trash2 } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import { CommitInput } from "@/components/commit-input";

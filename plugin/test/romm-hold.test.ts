@@ -2,8 +2,9 @@ import { afterAll, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { decodeHostEvent } from "@punktfunk/host/core";
 import { resolveConfig } from "@rom-manager/contract";
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
 import {
 	type Rom,
 	type RommClient,
@@ -271,6 +272,28 @@ describe("a person on another seat", () => {
 		// The owner's own launch names the owner's profile too, without a seat.
 		expect(seatProfile({ game })).toBeUndefined();
 		expect(profileOf({ app: "custom:5" })).toBeUndefined();
+	});
+
+	test("keeps its seat and profile through the host's event decoder", () => {
+		const ev = decodeHostEvent({
+			kind: "game.exited",
+			schema: 1,
+			seq: 7,
+			ts_ms: 0,
+			reason: "exited",
+			seat: "Anna",
+			game: {
+				app: "custom:5",
+				title: "Zelda",
+				client: "Anna's Deck",
+				plane: "native",
+				profile: { id: anna.id, display_name: "Anna" },
+			},
+		});
+		if (Result.isFailure(ev) || ev.success.kind !== "game.exited")
+			throw new Error("game.exited did not decode");
+		expect(ev.success.seat).toBe("Anna");
+		expect(seatProfile(ev.success)).toEqual(anna);
 	});
 
 	test("an account is theirs only with a token", () => {

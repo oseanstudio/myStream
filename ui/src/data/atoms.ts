@@ -13,7 +13,7 @@ import {
 } from "@rom-manager/contract";
 import { toast } from "@unom/ui/toast";
 import { Cause, Exit } from "effect";
-import { AsyncResult, Atom, Reactivity } from "effect/unstable/reactivity";
+import { AsyncResult, Atom, Reactivity } from "effect/reactivity";
 import { useCallback } from "react";
 import { errorText } from "@/lib/errors";
 import { apiModeAtom } from "@/mocks/scenario";
