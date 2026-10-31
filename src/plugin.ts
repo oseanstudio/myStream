@@ -13,7 +13,10 @@
 // Runs under the plugin runner's principal, which on Windows is NT AUTHORITY\LocalService. Verified
 // on hardware 2026-08-06: HKLM is readable there (`HKLM\...\Valve\Steam` answered), so the registry
 // walk below works de-privileged. `HKCU` and user profiles are NOT readable, which is why nothing
-// here reaches for either. Covers and metadata come from GOG's public product API, cached on disk.
+// here reaches for either. Galaxy writes each game's play task beside its path, so a scan reads
+// nothing from a game's folder unless a record lacks it. Covers and metadata come from GOG's
+// public product API, cached on disk.
+import * as path from "node:path";
 import { makeCacheStore, pluginInfoLayer } from "@punktfunk/plugin-kit";
 import {
 	confinedJoin,
@@ -96,6 +99,42 @@ export const playTask = (
 		: install;
 
 	return { exe, args: pick.arguments ?? "", workdir };
+};
+
+/** `abs` when it lies under `install`, drive and case as Windows compares them; else `undefined`. */
+export const confinedAbs = (
+	install: string,
+	abs: string,
+): string | undefined => {
+	const rel = path.win32.relative(install, abs);
+	return rel !== "" && !rel.startsWith("..") && !path.win32.isAbsolute(rel)
+		? abs
+		: undefined;
+};
+
+/** The task values Galaxy writes beside `PATH` in a game's registry key. */
+export interface RegistryTask {
+	readonly exe?: string;
+	readonly launchParam?: string;
+	readonly workingDir?: string;
+}
+
+/**
+ * The play task from a game's registry key, as the host's spawn triple, so a scan needs nothing
+ * from the game's folder. Confined like the manifest's task: an `EXE` outside the install dir, or
+ * none, yields nothing and the manifest is read instead; a working dir outside it falls back to
+ * the install dir.
+ */
+export const registryTask = (
+	install: string,
+	values: RegistryTask,
+): { exe: string; args: string; workdir: string } | undefined => {
+	const exe = values.exe ? confinedAbs(install, values.exe) : undefined;
+	if (!exe) return undefined;
+	const workdir = values.workingDir
+		? (confinedAbs(install, values.workingDir) ?? install)
+		: install;
+	return { exe, args: values.launchParam ?? "", workdir };
 };
 
 /** Art and metadata from GOG's product API. Product ids are stable, so it is cached per id. */
@@ -194,9 +233,17 @@ const scanRegistry = (): ProviderEntry[] => {
 	for (const id of regSubKeys(GAMES_KEY)) {
 		const key = `${GAMES_KEY}\\${id}`;
 		const install = regQueryValue(key, "PATH");
-		if (!install || !isDir(install)) continue;
+		// A folder this sandbox may not read still exists: the host runs the game itself.
+		if (!install || dirAccess(install) === "missing") continue;
 
-		const task = playTask(install, id);
+		// Galaxy's own record first; a record without a task falls back to the manifest in the
+		// game's folder, which `wants` asks for when it is shut.
+		const task =
+			registryTask(install, {
+				exe: regQueryValue(key, "EXE"),
+				launchParam: regQueryValue(key, "LAUNCHPARAM"),
+				workingDir: regQueryValue(key, "WORKINGDIR"),
+			}) ?? playTask(install, id);
 		// No resolvable play task = nothing to launch. The built-in scanner skipped these
 		// too, so the parity gate depends on skipping them here.
 		if (!task) continue;
@@ -270,19 +317,29 @@ export const plugin = defineLibraryPlugin({
 
 	launchers: launcherEntries,
 
-	// The play task lives in the game's folder. One outside Program Files is shut to this
-	// sandbox until the operator allows it, so each such folder is asked for.
-	wants: (_cfg) => installPaths().filter((p) => dirAccess(p) === "denied"),
+	// A game whose record lacks its task needs the manifest at its folder's root: that folder is
+	// asked for by its own files, and only while it is shut.
+	wants: (_cfg) =>
+		installs()
+			.filter((game) => !game.task && dirAccess(game.path) === "denied")
+			.map((game) => ({ path: game.path, files: true })),
 
 	// A game is installed or removed by Galaxy writing the registry, which no filesystem watch can
 	// see; the kit's poll is the only trigger. Watch the install roots we know about so a manifest
 	// rewrite (an update changing the play task) still lands promptly.
-	watchDirs: (_cfg) => installPaths().filter(isDir),
+	watchDirs: (_cfg) =>
+		installs()
+			.map((game) => game.path)
+			.filter(isDir),
 });
 
-/** Every install folder Galaxy's registry names. */
-function installPaths(): string[] {
-	return regSubKeys(GAMES_KEY)
-		.map((id) => regQueryValue(`${GAMES_KEY}\\${id}`, "PATH"))
-		.filter((p): p is string => !!p);
+/** Every install Galaxy's registry names, and whether its record carries the play task. */
+function installs(): { path: string; task: boolean }[] {
+	return regSubKeys(GAMES_KEY).flatMap((id) => {
+		const key = `${GAMES_KEY}\\${id}`;
+		const install = regQueryValue(key, "PATH");
+		return install
+			? [{ path: install, task: regQueryValue(key, "EXE") !== undefined }]
+			: [];
+	});
 }
