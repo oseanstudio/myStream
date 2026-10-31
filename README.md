@@ -27,8 +27,9 @@ Ubisoft Connect registers every install in the registry, and that is all this pl
 Covers, the publisher and the game's own exe come from Connect's `configurations` cache
 (`%LocalAppData%\Ubisoft Game Launcher\cache\configuration\configurations`), which names each
 image on Ubisoft's asset CDN. The scan reads the file offline; clients fetch the images. The
-cache sits in the user's profile; the manifest names it, so the host grants it with the hive
-below. Without it the games sync without covers.
+cache sits in the user's profile; the manifest names its folder, so a current host opens that one
+folder to the plugin, and an older host asks for it in the console. Without it the games sync
+without covers.
 
 ## Letting the host read your hive
 

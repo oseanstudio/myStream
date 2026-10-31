@@ -373,12 +373,12 @@ export const plugin = defineLibraryPlugin({
 			const file = files.find((f) => fileAccess(f) === "ok");
 			if (!file) {
 				// Connect usually keeps the cache in the user's profile, which this plugin cannot
-				// read. The games still sync; only their covers wait for the grant.
+				// read until the operator allows it in the console. The games still sync; only
+				// their covers wait.
 				const denied = files.find((f) => fileAccess(f) === "denied");
 				if (denied) {
-					yield* Effect.logWarning(
-						`Ubisoft covers need read access to ${denied}. Grant it once, from an ` +
-							`elevated prompt: punktfunk-host plugins grant ubisoft "${path.win32.dirname(denied)}"`,
+					yield* Effect.logInfo(
+						`Ubisoft covers wait for read access to ${denied}; the console asks for it`,
 					);
 				}
 				return games;
@@ -388,6 +388,14 @@ export const plugin = defineLibraryPlugin({
 			);
 			return games.map((g) => withProduct(g, products.get(g.external_id)));
 		}),
+
+	// Each `configuration` folder holds the one file read here, so its own files are enough; a
+	// host that does not know `files` asks for the folder.
+	wants: () =>
+		configurationFiles().map((file) => ({
+			path: path.dirname(file),
+			files: true,
+		})),
 
 	// Installs and removals happen in the registry, which no filesystem watch sees; the kit's poll
 	// covers those. Watching the readable install dirs makes an update or a delete land promptly.
