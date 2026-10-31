@@ -12,16 +12,12 @@ punktfunk-host plugins add amazon
 **Windows only.** On Linux, [`plugin-heroic`](https://git.unom.io/unom/punktfunk-plugin-heroic)
 lists your Amazon titles through Heroic.
 
-## Windows: allow the database folder
+## Windows: the database folder
 
-The Amazon Games app keeps its install list in your profile, which the plugin's sandbox cannot read
-until you allow that one folder. The plugin asks for it: **Library → Game sources** shows the
-request, and **Allow** is all it takes. Or, from an elevated Command Prompt, as the user who runs
-Amazon Games:
-
-```
-punktfunk-host plugins grant amazon "%LocalAppData%\Amazon Games\Data\Games\Sql"
-```
+The Amazon Games app keeps its install list in your profile. The manifest names that one folder,
+`%LocalAppData%\Amazon Games\Data\Games\Sql`, by its own files: a current host opens it to the
+plugin when it installs, and an older host asks for it under **Library → Game sources**, where
+**Allow** is all it takes.
 
 Until then `detect` still says present (the default library `C:\Amazon Games\Library` exists) and
 every scan logs a warning naming the folder. Only that folder is allowed, nothing else in your
