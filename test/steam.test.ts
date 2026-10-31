@@ -99,9 +99,21 @@ describe("folder requests", () => {
 			path.join(apps, "libraryfolders.vdf"),
 			`"libraryfolders"\n{\n\t"1"\n\t{\n\t\t"path" "${extra}"\n\t}\n}`,
 		);
-		expect(wantedDirs([root])).toEqual(
-			expect.arrayContaining([path.resolve(extra), path.resolve(root)]),
-		);
+		expect(wantedDirs([root])).toContainEqual({
+			path: path.join(path.resolve(extra), "steamapps"),
+			files: true,
+		});
+	});
+
+	test("ask for steamapps by its files, never a whole library", () => {
+		const root = path.join(os.homedir(), ".local/share/Steam");
+		const wanted = wantedDirs([]);
+		expect(wanted).toContainEqual({
+			path: path.join(root, "steamapps"),
+			files: true,
+		});
+		expect(wanted).toContainEqual({ path: path.join(root, "userdata") });
+		expect(wanted.map((w) => w.path)).not.toContain(root);
 	});
 });
 

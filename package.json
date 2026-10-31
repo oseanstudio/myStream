@@ -1,6 +1,6 @@
 {
 	"name": "@punktfunk/plugin-steam",
-	"version": "0.3.2",
+	"version": "0.3.3",
 	"private": false,
 	"type": "module",
 	"description": "Punktfunk plugin: adds your installed Steam games and non-Steam shortcuts to the host library, with their art and Big Picture.",
@@ -36,7 +36,7 @@
 		"check": "bunx biome check ."
 	},
 	"dependencies": {
-		"@punktfunk/plugin-kit": "^0.4.10",
+		"@punktfunk/plugin-kit": "^0.4.12",
 		"effect": "4.0.0-beta.99"
 	},
 	"devDependencies": {
@@ -52,7 +52,12 @@
 			"~/.steam/steam",
 			"~/.steam/root",
 			"~/.var/app/com.valvesoftware.Steam/.local/share/Steam",
-			"~/AppData/Local/Steam"
+			"~/AppData/Local/Steam",
+			"%ProgramFiles(x86)%/Steam/userdata",
+			"%ProgramFiles(x86)%/Steam/appcache/librarycache"
+		],
+		"files": [
+			"%ProgramFiles(x86)%/Steam/steamapps"
 		],
 		"network": true
 	}
