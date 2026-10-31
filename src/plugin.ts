@@ -155,7 +155,9 @@ const steamRootCandidates = (): string[] => {
  * What a closed Steam folder hides, including libraries this sandbox cannot stat. Each root's and
  * library's `steamapps` is asked for by its own files: a whole root or library would rewrite every
  * game file on Windows. A root stats through its parent, so its `steamapps` can be closed behind a
- * root that looks fine.
+ * root that looks fine. Each account's `config` and `grid`, and each title's `librarycache`
+ * folder, are asked for as patterns: one yes per root. A host that does not know patterns
+ * refuses them, and shortcuts and local art wait for a root grant there.
  */
 export const wantedDirs = (roots = steamRoots()): AccessRequestPath[] => {
 	const candidates = steamRootCandidates();
@@ -168,8 +170,9 @@ export const wantedDirs = (roots = steamRoots()): AccessRequestPath[] => {
 			files: true,
 		})),
 		...candidates.flatMap((root) => [
-			{ path: path.join(root, "userdata") },
-			{ path: path.join(root, "appcache", "librarycache") },
+			{ path: path.join(root, "userdata", "*", "config"), files: true },
+			{ path: path.join(root, "userdata", "*", "config", "grid"), files: true },
+			{ path: path.join(root, "appcache", "librarycache", "*"), files: true },
 		]),
 	];
 };
