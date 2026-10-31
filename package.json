@@ -49,9 +49,7 @@
 	"punktfunk": {
 		"schema": 1,
 		"id": "rockstar",
-		"reads": [
-			"%ProgramFiles%/Rockstar Games"
-		],
+		"reads": [],
 		"network": false,
 		"registry": [
 			"HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
