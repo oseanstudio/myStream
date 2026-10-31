@@ -50,9 +50,10 @@
 		"id": "itch",
 		"reads": [
 			"~/.config/itch",
-			"~/.var/app/io.itch.itch/config/itch",
-			"~/AppData/Roaming/itch",
-			"~/AppData/Local/itch"
+			"~/.var/app/io.itch.itch/config/itch"
+		],
+		"files": [
+			"~/AppData/Roaming/itch/db"
 		],
 		"network": false,
 		"exec": {
