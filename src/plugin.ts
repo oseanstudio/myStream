@@ -16,7 +16,11 @@
 // so `~/.steam` and `~/.var/app` are directly readable.
 import * as os from "node:os";
 import * as path from "node:path";
-import { makeCacheStore, pluginInfoLayer } from "@punktfunk/plugin-kit";
+import {
+	type AccessRequestPath,
+	makeCacheStore,
+	pluginInfoLayer,
+} from "@punktfunk/plugin-kit";
 import {
 	ART_KINDS,
 	type ArtKind,
@@ -147,10 +151,28 @@ const steamRootCandidates = (): string[] => {
 	return [...new Set(candidates.map((p) => path.resolve(p)))];
 };
 
-/** Install roots plus every library Steam lists, including ones this sandbox cannot stat. */
-export const wantedDirs = (roots = steamRoots()): string[] => [
-	...new Set([...steamRootCandidates(), ...steamListedLibraries(roots)]),
-];
+/**
+ * What a closed Steam folder hides, including libraries this sandbox cannot stat. Each root's and
+ * library's `steamapps` is asked for by its own files: a whole root or library would rewrite every
+ * game file on Windows. A root stats through its parent, so its `steamapps` can be closed behind a
+ * root that looks fine.
+ */
+export const wantedDirs = (roots = steamRoots()): AccessRequestPath[] => {
+	const candidates = steamRootCandidates();
+	const libraries = [
+		...new Set([...candidates, ...steamListedLibraries(roots)]),
+	];
+	return [
+		...libraries.map((library) => ({
+			path: path.join(library, "steamapps"),
+			files: true,
+		})),
+		...candidates.flatMap((root) => [
+			{ path: path.join(root, "userdata") },
+			{ path: path.join(root, "appcache", "librarycache") },
+		]),
+	];
+};
 
 /**
  * Artwork for an appid: the local Steam caches first (exact — no guessing), then the flat CDN URL.
