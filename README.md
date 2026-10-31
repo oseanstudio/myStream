@@ -10,8 +10,9 @@ Needs a host that knows the `ea` launch kind. An older host lists the games but 
 
 Install **EA app** from the console's plugin store. It finds the games under `EA Games` in both
 Program Files folders, and every game whose own registry key names a folder elsewhere; the console
-asks you to allow each such folder. A game that wrote no key can still be found by adding its
-parent folder under **Game folders** in the plugin's settings.
+asks you to allow that game's `__Installer` folder, the one file it reads. A game that wrote no
+key can still be found by adding its parent folder under **Game folders** in the plugin's
+settings; the console then asks once for `*\__Installer` under it, which covers every game there.
 
 ## How it works
 

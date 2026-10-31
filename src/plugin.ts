@@ -4,7 +4,6 @@
 //
 // Windows only: `detect` is false and `scan` is `[]` anywhere else.
 import * as path from "node:path";
-import { handedPath } from "@punktfunk/plugin-kit";
 import {
 	confinedJoin,
 	defineLibraryPlugin,
@@ -23,8 +22,10 @@ import { Effect, Schema } from "effect";
 const WINDOWS = process.platform === "win32";
 
 const EaConfig = Schema.Struct({
+	// A plain string, not a handed path: handing the folder would open the whole game tree,
+	// where `wants` asks for each game's `__Installer` alone.
 	gameFolders: Schema.optionalKey(
-		Schema.Array(handedPath()).annotate({
+		Schema.Array(Schema.String).annotate({
 			title: "Game folders",
 			description:
 				"Folders the EA app installs games into, besides EA Games under Program Files. The EA app shows it under Settings → Download.",
@@ -217,8 +218,19 @@ export const plugin = defineLibraryPlugin({
 				: [],
 		),
 
-	// A game folder off the default roots is shut to this sandbox until the operator allows it.
-	wants: () => (WINDOWS ? registryGameDirs() : []),
+	// A game's `__Installer` holds the one file read, so that is what is asked for: game by game
+	// from the registry, and as `*\__Installer` under each folder the operator named, one yes
+	// per folder. Kit 0.7 asks with plain strings; a host that knows patterns reads one as files,
+	// an older host refuses it and takes the per-game asks.
+	wants: (cfg) =>
+		WINDOWS
+			? [
+					...registryGameDirs().map((dir) => path.join(dir, "__Installer")),
+					...(cfg.gameFolders ?? []).map((dir) =>
+						path.join(dir, "*", "__Installer"),
+					),
+				]
+			: [],
 
 	// Installing a game adds a folder to its root; removing it takes the folder away.
 	watchDirs: (cfg) => roots(cfg).filter(isDir),
