@@ -51,13 +51,13 @@
 			"~/.local/share/Steam",
 			"~/.steam/steam",
 			"~/.steam/root",
-			"~/.var/app/com.valvesoftware.Steam/.local/share/Steam",
-			"~/AppData/Local/Steam",
-			"%ProgramFiles(x86)%/Steam/userdata",
-			"%ProgramFiles(x86)%/Steam/appcache/librarycache"
+			"~/.var/app/com.valvesoftware.Steam/.local/share/Steam"
 		],
 		"files": [
-			"%ProgramFiles(x86)%/Steam/steamapps"
+			"%ProgramFiles(x86)%/Steam/steamapps",
+			"%ProgramFiles(x86)%/Steam/userdata/*/config",
+			"%ProgramFiles(x86)%/Steam/userdata/*/config/grid",
+			"%ProgramFiles(x86)%/Steam/appcache/librarycache/*"
 		],
 		"network": true
 	}

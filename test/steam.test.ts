@@ -112,8 +112,14 @@ describe("folder requests", () => {
 			path: path.join(root, "steamapps"),
 			files: true,
 		});
-		expect(wanted).toContainEqual({ path: path.join(root, "userdata") });
+		expect(wanted).toContainEqual({
+			path: path.join(root, "userdata", "*", "config"),
+			files: true,
+		});
 		expect(wanted.map((w) => w.path)).not.toContain(root);
+		expect(wanted.map((w) => w.path)).not.toContain(
+			path.join(root, "userdata"),
+		);
 	});
 });
 
