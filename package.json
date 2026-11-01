@@ -49,9 +49,10 @@
 	"punktfunk": {
 		"schema": 1,
 		"id": "ea",
-		"reads": [
-			"%ProgramFiles%/EA Games",
-			"%ProgramFiles(x86)%/EA Games"
+		"reads": [],
+		"files": [
+			"%ProgramFiles%/EA Games/*/__Installer",
+			"%ProgramFiles(x86)%/EA Games/*/__Installer"
 		],
 		"network": false,
 		"registry": [
