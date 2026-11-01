@@ -490,13 +490,20 @@ export const plugin = defineLibraryPlugin({
 	title: "Xbox / Game Pass",
 	configSchema: XboxConfig,
 
+	// A root or a `Content` this sandbox can see but not read still means a game is here: `wants`
+	// asks for it, and reporting absent would hide the prompt behind "0 entries".
 	detect: (cfg) =>
 		Effect.sync(
 			() =>
-				roots(cfg).some((r) =>
-					listDir(r).some((d) =>
-						isFile(path.join(r, d, "Content", "MicrosoftGame.config")),
-					),
+				roots(cfg).some(
+					(r) =>
+						dirAccess(r) === "denied" ||
+						listDir(r).some(
+							(d) =>
+								fileAccess(
+									path.join(r, d, "Content", "MicrosoftGame.config"),
+								) !== "missing",
+						),
 				) || scanPackages(new Set()).length > 0,
 		),
 
@@ -554,11 +561,20 @@ export const plugin = defineLibraryPlugin({
 
 	launchers: launcherEntries,
 
-	// Only the system drive's root is declared; another drive's is shut to this sandbox until
-	// the operator allows it, so each such root is asked for, as is each game's locked Content.
+	// Each game's `Content` holds the one file read. A shut root is asked for as `*\Content`,
+	// one yes per drive, beside its own listing; a locked `Content` under a readable root by
+	// itself. A host that does not know patterns refuses the first and takes the rest.
 	wants: (cfg) => [
-		...roots(cfg).filter((r) => dirAccess(r) === "denied"),
-		...scanRoots(roots(cfg)).blocked.map((c) => path.win32.dirname(c)),
+		...roots(cfg)
+			.filter((r) => dirAccess(r) === "denied")
+			.flatMap((r) => [
+				{ path: path.join(r, "*", "Content"), files: true },
+				{ path: r, files: true },
+			]),
+		...scanRoots(roots(cfg)).blocked.map((c) => ({
+			path: path.win32.dirname(c),
+			files: true,
+		})),
 	],
 
 	// Installing or removing a title rewrites its root.
