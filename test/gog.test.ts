@@ -6,9 +6,11 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import {
+	confinedAbs,
 	launcherEntries,
 	playTask,
 	productFromV2,
+	registryTask,
 	withProduct,
 } from "../src/plugin.js";
 
@@ -31,6 +33,47 @@ const withManifest = (
 		// removing it here would break the `isFile`-style checks a caller might still want.
 	}
 };
+
+describe("the registry's own task", () => {
+	const install = "C:\\Games\\Witcher";
+
+	test("an exe and a working dir under the install dir are kept, args as written", () => {
+		expect(
+			registryTask(install, {
+				exe: "C:\\Games\\Witcher\\bin\\witcher.exe",
+				launchParam: "-fs",
+				workingDir: "c:\\games\\witcher\\bin",
+			}),
+		).toEqual({
+			exe: "C:\\Games\\Witcher\\bin\\witcher.exe",
+			args: "-fs",
+			workdir: "c:\\games\\witcher\\bin",
+		});
+	});
+
+	test("an exe outside the install dir, or none, yields nothing", () => {
+		expect(
+			registryTask(install, { exe: "C:\\Windows\\System32\\cmd.exe" }),
+		).toBeUndefined();
+		expect(
+			registryTask(install, { exe: "D:\\Games\\Witcher\\witcher.exe" }),
+		).toBeUndefined();
+		expect(
+			registryTask(install, { exe: "C:\\Games\\Witcher\\..\\Other\\x.exe" }),
+		).toBeUndefined();
+		expect(registryTask(install, {})).toBeUndefined();
+		expect(confinedAbs(install, install)).toBeUndefined();
+	});
+
+	test("a working dir outside the install dir falls back to it", () => {
+		expect(
+			registryTask(install, {
+				exe: "C:\\Games\\Witcher\\witcher.exe",
+				workingDir: "C:\\Temp",
+			})?.workdir,
+		).toBe(install);
+	});
+});
 
 describe("play-task resolution", () => {
 	test("prefers the primary FileTask, then the first FileTask", () => {
