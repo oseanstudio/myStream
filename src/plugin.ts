@@ -8,7 +8,6 @@ import {
 	defineLibraryPlugin,
 	dirAccess,
 	fileAccess,
-	isDir,
 	isFile,
 	listDir,
 	readJsonCapped,
@@ -197,11 +196,15 @@ export const plugin = defineLibraryPlugin({
 	configSchema: AmazonConfig,
 	launchers: launcherEntries,
 
-	// The database is the real signal; the default library root keeps "present" true while the
-	// database exists but LocalService cannot read it yet, so `scan` gets to say why.
+	// The database is the real signal; the default library root, readable or not, keeps
+	// "present" true while the database exists but this sandbox cannot read it yet, so `scan`
+	// gets to say why and `wants` gets to ask.
 	detect: (cfg) =>
 		Effect.sync(
-			() => WINDOWS && (findDatabase(cfg) !== undefined || isDir(LIBRARY_ROOT)),
+			() =>
+				WINDOWS &&
+				(findDatabase(cfg) !== undefined ||
+					dirAccess(LIBRARY_ROOT) !== "missing"),
 		),
 
 	scan: (cfg) =>
@@ -216,11 +219,11 @@ export const plugin = defineLibraryPlugin({
 			return [];
 		}),
 
-	// A database found but not readable: its folder goes before the operator.
+	// A database found but not readable: its folder goes before the operator, by its own files.
 	wants: (cfg) =>
 		databaseCandidates(cfg)
 			.filter((p) => fileAccess(p) === "denied")
-			.map((p) => path.dirname(p)),
+			.map((p) => ({ path: path.dirname(p), files: true })),
 
 	// No art: the database carries none, and the store's CDN needs an entitlement token.
 	// Installing or removing a game rewrites the database, so its folder is the one to watch.
