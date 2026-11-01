@@ -39,18 +39,14 @@ knows when the game exits. Art is the game's still cover (or its cover) from itc
 
 This store never had a built-in host scanner, so the kit's `parity` verb has no baseline here.
 
-## Windows: allow the itch folders
+## Windows: the itch folders
 
-The itch app keeps its database in your profile, which the plugin's sandbox cannot read until you
-allow it. The plugin asks: **Library → Game sources** shows the request, and **Allow** is all it
-takes. Or, from an elevated Command Prompt, as the user who runs the itch app:
-
-```
-punktfunk-host plugins grant itch "%AppData%\itch"
-```
-
-That covers the database and the default install location, `%AppData%\itch\apps`; the scan checks
-each executable exists. Until then `detect` reports absent and nothing syncs.
+The itch app keeps its database in your profile. The manifest names its folder,
+`%AppData%\itch\db`, by its own files: a current host opens it to the plugin when it installs,
+and an older host asks for it under **Library → Game sources**, where **Allow** is all it takes.
+The install location, `%AppData%\itch\apps` by default, is asked for the same way: the host runs
+each game from there, so it needs the whole folder. Until the database is readable `detect`
+reports absent and nothing syncs.
 
 ## Commands
 
