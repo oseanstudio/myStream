@@ -6,8 +6,8 @@ import * as path from "node:path";
 import {
 	defineLibraryPlugin,
 	dirAccess,
+	fileAccess,
 	isDir,
-	isFile,
 	MAX_MANIFEST_BYTES,
 	readBytesCapped,
 } from "@punktfunk/plugin-kit/library";
@@ -402,11 +402,14 @@ export const plugin = defineLibraryPlugin({
 	configSchema: BattlenetConfig,
 	launchers: launcherEntries,
 
+	// A product.db this sandbox may not read still means Battle.net is here: `wants` asks for
+	// its folder, and reporting absent would hide the prompt behind "0 entries".
 	detect: (cfg) =>
 		Effect.sync(
 			() =>
 				process.platform === "win32" &&
-				(isFile(productDbPath(cfg)) || isFile(clientExe())),
+				(fileAccess(productDbPath(cfg)) !== "missing" ||
+					fileAccess(clientExe()) !== "missing"),
 		),
 
 	scan: (cfg) =>
@@ -428,6 +431,10 @@ export const plugin = defineLibraryPlugin({
 			}
 			return out;
 		}),
+
+	// The Agent folder holds product.db and nothing else this reads, so its own files are enough;
+	// a host that does not know `files` asks for the folder.
+	wants: (cfg) => [{ path: path.dirname(productDbPath(cfg)), files: true }],
 
 	// The Agent rewrites product.db on every install, update and removal.
 	watchDirs: (cfg) => {

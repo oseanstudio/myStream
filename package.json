@@ -37,7 +37,7 @@
 		"check": "bunx biome check ."
 	},
 	"dependencies": {
-		"@punktfunk/plugin-kit": "^0.4.9",
+		"@punktfunk/plugin-kit": "^0.4.12",
 		"effect": "4.0.0-beta.99"
 	},
 	"devDependencies": {
@@ -48,9 +48,9 @@
 	"punktfunk": {
 		"schema": 1,
 		"id": "battlenet",
-		"reads": [
-			"%ProgramData%/Battle.net/Agent",
-			"%ProgramFiles(x86)%/Battle.net"
+		"reads": [],
+		"files": [
+			"%ProgramData%/Battle.net/Agent"
 		],
 		"network": false
 	}
