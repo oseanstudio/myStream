@@ -17,8 +17,25 @@ The 0.2.0 blocks are the plugin-composite layer: the console design language
 for plugin UIs. They compose `@unom/ui` ≥ 0.9.1 primitives, are generic (zero
 punktfunk imports) and weightless — no sound or material providers required.
 
+The 0.4.0 blocks are the app layer of the unom web apps (accounts, translate, the console's
+patterns): the house primitives, the loading and error state, the motion helpers and the
+promise-style dialogs. They need `@unom/ui` ≥ 0.11 and the theme in
+`@unom/style/static/theme.css`; add `@source "../node_modules/@unom/app-ui/dist/**/*.{js,mjs}"`
+to the app's stylesheet so Tailwind keeps their classes.
+
 ## Subpath exports
 
+- `@unom/app-ui/button`, `/card`, `/badge`, `/dialog` — `@unom/ui`'s primitives with the house
+  look switched on: `Button` hovers `outline` and `ghost` with the primary wash; `Card` has the
+  soft ring and no inset of its own (`CardHeader`, `CardContent` (`flush`), … own it); `Badge`
+  defaults to `primary`; `DialogContent` is the surface in its portal and overlay, centred,
+  its sections staggered in.
+- `@unom/app-ui/stagger` — `Stagger`, `staggerProps(gap)`, `ROW`, `ROW_GAP`, `STAGGER_GAP`: the
+  house cadence for lists and groups, capped at ten siblings.
+- `@unom/app-ui/query-state` — `<QueryState>`: spinner, failure with Retry, or the server's
+  refusal, then `children`. The app passes its `labels` and a `refusal(error)` reader once, in a
+  local binding.
+- `@unom/app-ui/segmented` — `<Segmented>`: one of up to four values, every option visible.
 - `@unom/app-ui/footer` — `<FooterView>`: the punktfunk footer (link sections,
   socials, tagline). Presentational; data fetching stays in each app's route
   loader. Pass `resolveHref` to rebase root-relative links onto another origin
@@ -30,9 +47,11 @@ punktfunk imports) and weightless — no sound or material providers required.
   of divided label/control rows with a footer slot.
 - `@unom/app-ui/stat-card` — `<StatCard>`: one metric on translucent chrome;
   numeric values roll through `AnimateNumber`, tones tint icon + value.
-- `@unom/app-ui/confirm-dialog` — `<ConfirmDialog>`: confirm/cancel over
-  `@unom/ui`'s dialog; an async `onConfirm` drives a pending state and the
-  dialog closes on resolve, stays open on reject.
+- `@unom/app-ui/confirm-dialog` — `<ConfirmDialog>`: the question, its
+  consequence, Cancel and the action; an async `onConfirm` drives a pending
+  state and the dialog closes on resolve, stays open on reject. Children render
+  between the question and the buttons. `<DialogsProvider labels>` and
+  `useDialogs()` give `confirm()` and `promptText()` as promises over it.
 - `@unom/app-ui/path-list-editor` — `<PathListEditor<T>>`: generic editable
   path row list (lens-style `get`/`set`, per-row extras slot, animated
   add/remove).
@@ -62,4 +81,5 @@ bun run storybook  # dev catalog on port 6012 (@unom/ui uses 6011)
 ```
 
 `dist/` is published (not committed). Releases go to the private Gitea npm
-registry under the `@unom` scope via `bun publish`.
+registry under the `@unom` scope via `bun publish`, after a `chore(release)`
+commit that bumps `version`.
