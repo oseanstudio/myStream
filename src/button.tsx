@@ -39,10 +39,21 @@ const buttonVariants = cva(
 				input: "h-input-height px-4 py-2 has-[>svg]:px-3",
 				icon: "size-9",
 			},
+			// Opt-in: outline and ghost hover with a primary wash and main text instead of the
+			// accent, which pairs light text with a pale fill on a light page.
+			wash: { true: "", false: "" },
 		},
+		compoundVariants: [
+			{
+				variant: ["outline", "ghost"],
+				wash: true,
+				className: "hover:bg-primary/15 hover:text-main",
+			},
+		],
 		defaultVariants: {
 			variant: "default",
 			size: "default",
+			wash: false,
 		},
 	},
 );
@@ -74,6 +85,7 @@ function Button({
 	className,
 	variant,
 	size,
+	wash,
 	onClick,
 	onMouseEnter,
 	onMouseLeave,
@@ -116,7 +128,7 @@ function Button({
 			data-slot="button"
 			data-material={active ? preset : undefined}
 			className={cn(
-				buttonVariants({ variant, size }),
+				buttonVariants({ variant, size, wash }),
 				active && "material relative",
 				active && preset === "neutral" && "text-main dark:text-main",
 				// Consumer className LAST so its utilities win conflicts (e.g. a
