@@ -33,8 +33,8 @@ const Easings: Record<EasingName, EasingFunction> = {
 		),
 	quad: (duration, delay) =>
 		easing(
-			[0.55, 0.085, 0.68, 0.19],
-			[0.25, 0.46, 0.45, 1],
+			[0.55, 0.085, 0.68, 0.53],
+			[0.25, 0.46, 0.45, 0.94],
 			[0.455, 0.03, 0.515, 0.955],
 			duration,
 			delay,
