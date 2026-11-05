@@ -62,6 +62,7 @@ const Card = forwardRef<HTMLDivElement, CommonCardProps>(
 			interactive,
 			colorVariant,
 			padding,
+			muted,
 			style,
 			children,
 			...props
@@ -108,7 +109,7 @@ const Card = forwardRef<HTMLDivElement, CommonCardProps>(
 						} as CSSProperties
 					}
 					className={cn(
-						cardVariants({ interactive, padding, colorVariant }),
+						cardVariants({ interactive, padding, colorVariant, muted }),
 						active &&
 							"material material-card relative text-main dark:text-main",
 						// Consumer className LAST so its utilities win conflicts — notably
