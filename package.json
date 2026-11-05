@@ -1,6 +1,6 @@
 {
 	"name": "@unom/style",
-	"version": "0.4.5",
+	"version": "0.5.0",
 	"description": "The official unom-style library",
 	"type": "module",
 	"files": [
