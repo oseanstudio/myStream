@@ -3,6 +3,7 @@ import { cva } from "class-variance-authority";
 import { type HTMLMotionProps, motion } from "motion/react";
 import { Slot } from "radix-ui";
 import {
+	type ComponentProps,
 	type CSSProperties,
 	forwardRef,
 	type HTMLAttributes,
@@ -37,12 +38,18 @@ const cardVariants = cva(
 				false: "ring-accent",
 				true: "ring-accent/50",
 			},
+			// Opt-in: a 1 px ring at 40%, for cards that sit in a page of other cards.
+			ring: {
+				default: "",
+				soft: "ring-1 ring-accent/40",
+			},
 		},
 		defaultVariants: {
 			interactive: false,
 			padding: true,
 			muted: false,
 			colorVariant: "default",
+			ring: "default",
 		},
 	},
 );
@@ -63,6 +70,7 @@ const Card = forwardRef<HTMLDivElement, CommonCardProps>(
 			colorVariant,
 			padding,
 			muted,
+			ring,
 			style,
 			children,
 			...props
@@ -109,7 +117,7 @@ const Card = forwardRef<HTMLDivElement, CommonCardProps>(
 						} as CSSProperties
 					}
 					className={cn(
-						cardVariants({ interactive, padding, colorVariant, muted }),
+						cardVariants({ interactive, padding, colorVariant, muted, ring }),
 						active &&
 							"material material-card relative text-main dark:text-main",
 						// Consumer className LAST so its utilities win conflicts — notably
@@ -168,5 +176,42 @@ export const AnimatedCard: React.FC<
 };
 
 export default Card;
+
+// One single-variant utility, so a call-site override never half-loses to a responsive pair.
+const INSET = "p-padding-card";
+// A later part drops its top inset: the one above already supplies the gap.
+const INSET_AFTER_SIBLING = `${INSET} [&:not(:first-child)]:pt-0`;
+
+/** The card's parts own its inset; use them inside a card with `padding={false}`. */
+export const CardHeader = ({ className, ...props }: ComponentProps<"div">) => (
+	<div className={cn("flex flex-col gap-1.5", INSET, className)} {...props} />
+);
+
+export const CardTitle = ({ className, ...props }: ComponentProps<"div">) => (
+	<div className={cn("font-semibold leading-none", className)} {...props} />
+);
+
+export const CardDescription = ({
+	className,
+	...props
+}: ComponentProps<"div">) => (
+	<div className={cn("text-sm text-muted-foreground", className)} {...props} />
+);
+
+/** Body. `flush` lets content meet the card's edges (a table); never `p-0` from outside. */
+export const CardContent = ({
+	className,
+	flush = false,
+	...props
+}: ComponentProps<"div"> & { flush?: boolean }) => (
+	<div className={cn(!flush && INSET_AFTER_SIBLING, className)} {...props} />
+);
+
+export const CardFooter = ({ className, ...props }: ComponentProps<"div">) => (
+	<div
+		className={cn("flex items-center", INSET_AFTER_SIBLING, className)}
+		{...props}
+	/>
+);
 
 export { cardVariants };

@@ -1,5 +1,12 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import Card from "./card";
+import Card, {
+	AnimatedCard,
+	CardContent,
+	CardDescription,
+	CardFooter,
+	CardHeader,
+	CardTitle,
+} from "./card";
 
 const meta: Meta<typeof Card> = {
 	title: "card/Card",
@@ -9,6 +16,7 @@ const meta: Meta<typeof Card> = {
 		interactive: { control: "boolean" },
 		muted: { control: "boolean" },
 		colorVariant: { control: "select", options: ["default", "accent"] },
+		ring: { control: "select", options: ["default", "soft"] },
 	},
 };
 
@@ -75,5 +83,25 @@ export const Nested: Story = {
 				</Card>
 			</Card>
 		</Card>
+	),
+};
+
+/** `ring="soft"` with the parts owning the inset (`padding={false}`). */
+export const SoftWithParts: Story = {
+	render: () => (
+		<AnimatedCard padding={false} ring="soft" className="max-w-lg">
+			<CardHeader>
+				<CardTitle>Sign-in methods</CardTitle>
+				<CardDescription>
+					The ways you can sign in to this account
+				</CardDescription>
+			</CardHeader>
+			<CardContent>
+				<p className="text-sm">GitHub, Discord</p>
+			</CardContent>
+			<CardFooter>
+				<p className="text-sm text-muted-foreground">Footer</p>
+			</CardFooter>
+		</AnimatedCard>
 	),
 };
