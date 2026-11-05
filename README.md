@@ -46,3 +46,33 @@ const cubicOut = ease.cubic(0.4).out;       // duration: 0.4s, no delay
 const quartInOut = ease.quart(0.6, 0.2).inOut;  // duration: 0.6s, delay: 0.2s
 ```
 
+
+### CSS tokens
+
+`@unom/style/static/easings.css` holds the same curves as CSS custom properties
+(`--ease-out-quart`, …), equal to the JS values; a test keeps the two in step.
+
+---
+
+## App theme
+
+`@unom/style/static/theme.css` is the theme of the unom web apps: the shadcn token names and
+`@unom/ui`'s names over one palette mixed from `--brand`, light and dark following the OS, the
+radii and spacing `@unom/ui` reads, and a reduced-motion block for CSS animations. In the app's
+stylesheet:
+
+```css
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "@unom/style/static/theme.css";
+
+@source "../node_modules/@unom/ui/dist/**/*.{js,mjs}";
+@source "../node_modules/@unom/app-ui/dist/**/*.{js,mjs}";
+
+:root {
+	--brand: #6c5bf3;
+}
+```
+
+`--secondary` is quiet text here, as `@unom/ui` reads it; a nested surface is `bg-muted` or
+`bg-neutral-accent`. Change `--brand` only, then re-check contrast in both schemes.
