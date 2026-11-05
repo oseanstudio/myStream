@@ -21,6 +21,7 @@ const meta: Meta<typeof Button> = {
 			control: "select",
 			options: ["default", "sm", "lg", "icon"],
 		},
+		wash: { control: "boolean" },
 		disabled: { control: "boolean" },
 	},
 };
@@ -72,4 +73,23 @@ export const Sizes: Story = {
 
 export const Animated: StoryObj<typeof AnimatedButton> = {
 	render: (args) => <AnimatedButton {...args}>Animated</AnimatedButton>,
+};
+
+/** Outline and ghost with `wash`: hover shows a primary tint under main text. */
+export const Wash: Story = {
+	render: () => (
+		<div className="flex items-center gap-2">
+			<AnimatedButton variant="outline" wash>
+				Outline
+			</AnimatedButton>
+			<AnimatedButton variant="ghost" wash>
+				Ghost
+			</AnimatedButton>
+		</div>
+	),
+};
+
+/** A disabled animated button stays at half opacity after its entrance settles. */
+export const AnimatedDisabled: StoryObj<typeof AnimatedButton> = {
+	render: () => <AnimatedButton disabled>Disabled</AnimatedButton>,
 };

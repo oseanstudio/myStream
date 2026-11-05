@@ -12,7 +12,7 @@ import { isWebkit, useSpecular } from "@/material/use-specular";
 import { useSound } from "@/sound/provider";
 
 const buttonVariants = cva(
-	"inline-flex items-center no-underline justify-center gap-2 whitespace-nowrap rounded-button text-sm font-medium transition-color disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive",
+	"inline-flex items-center no-underline justify-center gap-2 whitespace-nowrap rounded-button text-sm font-medium transition-color disabled:pointer-events-none disabled:opacity-50! [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive",
 	{
 		variants: {
 			variant: {
@@ -39,10 +39,21 @@ const buttonVariants = cva(
 				input: "h-input-height px-4 py-2 has-[>svg]:px-3",
 				icon: "size-9",
 			},
+			// Opt-in: outline and ghost hover with a primary wash and main text instead of the
+			// accent, which pairs light text with a pale fill on a light page.
+			wash: { true: "", false: "" },
 		},
+		compoundVariants: [
+			{
+				variant: ["outline", "ghost"],
+				wash: true,
+				className: "hover:bg-primary/15 hover:text-main",
+			},
+		],
 		defaultVariants: {
 			variant: "default",
 			size: "default",
+			wash: false,
 		},
 	},
 );
@@ -74,6 +85,7 @@ function Button({
 	className,
 	variant,
 	size,
+	wash,
 	onClick,
 	onMouseEnter,
 	onMouseLeave,
@@ -116,7 +128,7 @@ function Button({
 			data-slot="button"
 			data-material={active ? preset : undefined}
 			className={cn(
-				buttonVariants({ variant, size }),
+				buttonVariants({ variant, size, wash }),
 				active && "material relative",
 				active && preset === "neutral" && "text-main dark:text-main",
 				// Consumer className LAST so its utilities win conflicts (e.g. a
