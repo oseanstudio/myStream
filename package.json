@@ -1,16 +1,32 @@
 {
 	"name": "@unom/app-ui",
-	"version": "0.3.0",
+	"version": "0.4.0",
 	"license": "MIT",
 	"type": "module",
-	"description": "Composite, app-level UI blocks shared across unom/punktfunk apps (marketing site + docs). One layer up from @unom/ui, which is primitives only.",
+	"description": "Composite, app-level UI blocks shared across unom/punktfunk apps (web apps, marketing site, docs, plugin UIs). One layer up from @unom/ui, which is primitives only.",
 	"files": [
 		"dist"
 	],
 	"exports": {
+		"./badge": {
+			"types": "./dist/badge/index.d.mts",
+			"default": "./dist/badge/index.mjs"
+		},
+		"./button": {
+			"types": "./dist/button/index.d.mts",
+			"default": "./dist/button/index.mjs"
+		},
+		"./card": {
+			"types": "./dist/card/index.d.mts",
+			"default": "./dist/card/index.mjs"
+		},
 		"./confirm-dialog": {
 			"types": "./dist/confirm-dialog/index.d.mts",
 			"default": "./dist/confirm-dialog/index.mjs"
+		},
+		"./dialog": {
+			"types": "./dist/dialog/index.d.mts",
+			"default": "./dist/dialog/index.mjs"
 		},
 		"./event-feed": {
 			"types": "./dist/event-feed/index.d.mts",
@@ -28,9 +44,21 @@
 			"types": "./dist/plugin-shell/index.d.mts",
 			"default": "./dist/plugin-shell/index.mjs"
 		},
+		"./query-state": {
+			"types": "./dist/query-state/index.d.mts",
+			"default": "./dist/query-state/index.mjs"
+		},
+		"./segmented": {
+			"types": "./dist/segmented/index.d.mts",
+			"default": "./dist/segmented/index.mjs"
+		},
 		"./settings": {
 			"types": "./dist/settings/index.d.mts",
 			"default": "./dist/settings/index.mjs"
+		},
+		"./stagger": {
+			"types": "./dist/stagger/index.d.mts",
+			"default": "./dist/stagger/index.mjs"
 		},
 		"./stat-card": {
 			"types": "./dist/stat-card/index.d.mts",
@@ -50,8 +78,8 @@
 		"@icons-pack/react-simple-icons": "^13.15.1"
 	},
 	"peerDependencies": {
-		"@unom/style": "^0.4.4",
-		"@unom/ui": "^0.10.0",
+		"@unom/style": "^0.4.4 || ^0.5.0",
+		"@unom/ui": "^0.11.0",
 		"class-variance-authority": "^0.7.1",
 		"lucide-react": "^1.34.0",
 		"motion": "^13.1.1",
@@ -62,8 +90,8 @@
 		"@storybook/react-vite": "^10.5.10",
 		"@tailwindcss/vite": "^4.3.3",
 		"@types/react": "^19.2.18",
-		"@unom/style": "^0.4.4",
-		"@unom/ui": "^0.10.0",
+		"@unom/style": "^0.5.0",
+		"@unom/ui": "^0.11.0",
 		"@vitejs/plugin-react": "^6.1.0",
 		"class-variance-authority": "^0.7.1",
 		"lucide-react": "^1.34.0",

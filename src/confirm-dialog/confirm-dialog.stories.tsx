@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { AnimatedButton, Button } from "@unom/ui/button";
 import { Toaster, toast } from "@unom/ui/toast";
 import { useState } from "react";
-import { ConfirmDialog } from "./index";
+import { ConfirmDialog, DialogsProvider, useDialogs } from "./index";
 
 const meta: Meta<typeof ConfirmDialog> = {
 	title: "confirm-dialog/ConfirmDialog",
@@ -80,4 +80,58 @@ export const Controlled: Story = {
 			</div>
 		);
 	},
+};
+
+const labels = { cancel: "Cancel", confirm: "Confirm", save: "Save" };
+
+const Asker = () => {
+	const { confirm, promptText } = useDialogs();
+	const [answer, setAnswer] = useState("");
+	return (
+		<div className="flex items-center gap-3">
+			<Button
+				variant="destructive"
+				onClick={async () =>
+					setAnswer(
+						String(
+							await confirm({
+								title: "Remove this note?",
+								description: "It can't be brought back",
+								confirmLabel: "Remove",
+								destructive: true,
+							}),
+						),
+					)
+				}
+			>
+				Remove
+			</Button>
+			<Button
+				variant="outline"
+				onClick={async () =>
+					setAnswer(
+						String(
+							await promptText({
+								title: "Rename",
+								label: "Name",
+								defaultValue: "Notes",
+							}),
+						),
+					)
+				}
+			>
+				Rename
+			</Button>
+			<span className="text-muted-foreground text-sm">answer: {answer}</span>
+		</div>
+	);
+};
+
+/** `useDialogs()`: `confirm` and `promptText` as promises, drawn as this dialog. */
+export const Promises: Story = {
+	render: () => (
+		<DialogsProvider labels={labels}>
+			<Asker />
+		</DialogsProvider>
+	),
 };
