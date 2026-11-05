@@ -8,6 +8,8 @@ const badgeVariants = cva(
 		variants: {
 			variant: {
 				default: "bg-brand/15 text-brand",
+				// `--primary` lightens in dark mode where `--brand` stays put.
+				primary: "bg-primary/15 text-primary",
 				secondary: "bg-secondary/15 text-secondary",
 				outline: "border-main/20 text-main",
 				success: "bg-success/15 text-success",
