@@ -5,10 +5,13 @@ import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { Effect } from "effect";
 import {
 	type CatalogItem,
 	catalogIndex,
+	detectLauncher,
 	entryFromManifest,
+	expandEnv,
 	launcherEntries,
 } from "../src/plugin.js";
 
@@ -258,5 +261,56 @@ describe("the launcher tile", () => {
 		expect(tile?.role).toBe("launcher");
 		expect(tile?.icon).toBe("epic");
 		expect(tile?.launch).toEqual({ kind: "launcher_ui", value: "epic" });
+	});
+});
+
+describe("detecting the launcher", () => {
+	/** `<root>/Data[/Manifests]`, the shape Epic keeps under %ProgramData%\Epic\EpicGamesLauncher. */
+	const dataDir = (withManifests: boolean): string => {
+		const data = path.join(installDir(), "Data");
+		fs.mkdirSync(path.join(data, withManifests ? "Manifests" : "Catalog"), {
+			recursive: true,
+		});
+		return data;
+	};
+	const detect = (dir: string) =>
+		Effect.runPromise(detectLauncher({ dataDir: dir }));
+
+	test("a Manifests folder means the launcher is here", async () => {
+		expect(await detect(dataDir(true))).toBe(true);
+	});
+
+	test("a Data folder without Manifests, or none at all, means it is not", async () => {
+		expect(await detect(dataDir(false))).toBe(false);
+		expect(await detect(path.join(installDir(), "nope"))).toBe(false);
+	});
+
+	// `isDir` folded this into "absent", which is how a closed folder read as "not installed".
+	test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+		"a Manifests folder the runner may not open still means it is here",
+		async () => {
+			const data = dataDir(true);
+			const closed = path.dirname(data);
+			fs.chmodSync(closed, 0o000);
+			try {
+				expect(await detect(data)).toBe(true);
+			} finally {
+				fs.chmodSync(closed, 0o755);
+			}
+		},
+	);
+
+	test("the Data folder may be typed with %VARS%, as the console form invites", async () => {
+		const data = dataDir(true);
+		process.env.PF_EPIC_TEST_ROOT = path.dirname(data);
+		try {
+			expect(expandEnv("%PF_EPIC_TEST_ROOT%/Data")).toBe(data);
+			expect(expandEnv("%pf_epic_test_root%/Data")).toBe(data);
+			expect(await detect("%PF_EPIC_TEST_ROOT%/Data")).toBe(true);
+			// An unset variable stays as typed, so the folder reads as missing rather than guessed.
+			expect(expandEnv("%PF_EPIC_UNSET%/Data")).toBe("%PF_EPIC_UNSET%/Data");
+		} finally {
+			delete process.env.PF_EPIC_TEST_ROOT;
+		}
 	});
 });
