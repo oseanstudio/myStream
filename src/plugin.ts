@@ -65,8 +65,20 @@ const defaultDataDir = (): string =>
 		"Data",
 	);
 
+/** A variable by name in any case, as Windows reads `%programdata%`. */
+const envValue = (name: string): string | undefined =>
+	process.env[name] ??
+	Object.entries(process.env).find(
+		([k]) => k.toLowerCase() === name.toLowerCase(),
+	)?.[1];
+
+/** `%NAME%` becomes that environment variable; one that isn't set stays as typed. */
+export const expandEnv = (p: string): string =>
+	p.replace(/%([^%]+)%/g, (whole, name: string) => envValue(name) ?? whole);
+
+/** The configured Data folder with its `%VARS%` expanded, else the standard one. */
 const dataDir = (cfg: { dataDir?: string }): string =>
-	cfg.dataDir?.trim() ? cfg.dataDir : defaultDataDir();
+	cfg.dataDir?.trim() ? expandEnv(cfg.dataDir.trim()) : defaultDataDir();
 
 /** One `.item` manifest, in the fields this reads. */
 interface Manifest {
@@ -229,6 +241,24 @@ export const launcherEntries = (cfg: {
 			]
 		: [];
 
+/**
+ * Is the launcher here? A Manifests folder the sandbox may not open still means it is; only a
+ * missing one means it is not. `denied` is logged, since the console cannot tell it from absent.
+ */
+export const detectLauncher = (cfg: {
+	dataDir?: string;
+}): Effect.Effect<boolean> =>
+	Effect.gen(function* () {
+		const manifests = path.join(dataDir(cfg), "Manifests");
+		const access = dirAccess(manifests);
+		if (access === "denied") {
+			yield* Effect.logWarning(
+				`the plugin runner can't open the Epic manifests folder ${manifests}`,
+			);
+		}
+		return access !== "missing";
+	});
+
 export const plugin = defineLibraryPlugin({
 	// One string: plugin id, provider id, store claim, and the id of the built-in scanner this
 	// replaces — matching the package and repo names too.
@@ -236,8 +266,7 @@ export const plugin = defineLibraryPlugin({
 	title: "Epic Games Launcher",
 	configSchema: EpicConfig,
 
-	detect: (cfg) =>
-		Effect.sync(() => isDir(path.join(dataDir(cfg), "Manifests"))),
+	detect: detectLauncher,
 
 	scan: (cfg) =>
 		Effect.sync(() => {
