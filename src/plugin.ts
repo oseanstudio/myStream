@@ -24,7 +24,9 @@ import {
 import {
 	ART_KINDS,
 	type ArtKind,
+	confinedJoin,
 	defineLibraryPlugin,
+	dirAccess,
 	fetchJson,
 	fileUrl,
 	findGridArtFile,
@@ -217,7 +219,10 @@ export const artFor = (
 	return out as Artwork;
 };
 
-/** Installed titles from every library's `steamapps/appmanifest_*.acf`. First library wins. */
+/**
+ * Installed titles from every library's `steamapps/appmanifest_*.acf`. First library wins.
+ * `installDir` is the manifest's folder under `common`, unless it is absent from disk or escapes.
+ */
 export const installedApps = (
 	libraryDirs: readonly string[],
 ): Map<number, { appid: number; name: string; installDir?: string }> => {
@@ -237,13 +242,21 @@ export const installedApps = (
 			if (!m) continue;
 			// An appid present in several libraries dedups to the first one seen.
 			if (byAppid.has(m.appid)) continue;
+			const common = path.join(steamapps, "common");
 			const installDir = m.installdir
-				? path.join(steamapps, "common", m.installdir)
+				? confinedJoin(common, m.installdir)
 				: undefined;
+			// A second library's `common` is closed to this sandbox (its grant covers only
+			// `steamapps`' own files), so `denied` still names the folder: the Windows host matches
+			// a Steam game by this folder alone.
 			byAppid.set(m.appid, {
 				appid: m.appid,
 				name: m.name,
-				...(installDir && isDir(installDir) ? { installDir } : {}),
+				...(installDir &&
+				installDir !== common &&
+				dirAccess(installDir) !== "missing"
+					? { installDir }
+					: {}),
 			});
 		}
 	}
