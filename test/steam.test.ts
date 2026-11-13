@@ -63,6 +63,38 @@ describe("installed apps", () => {
 		expect(installedApps([dir]).get(1)?.installDir).toBeUndefined();
 	});
 
+	test("an install dir the sandbox can't stat is still named", () => {
+		// A second Windows library grants only `steamapps`' own files; mode 000 stands in for that.
+		const dir = steamapps(
+			[{ appid: 2, name: "Closed", installdir: "Closed" }],
+			{
+				makeInstallDirs: true,
+			},
+		);
+		const common = path.join(dir, "common");
+		fs.chmodSync(common, 0o000);
+		try {
+			expect(installedApps([dir]).get(2)?.installDir).toBe(
+				path.join(common, "Closed"),
+			);
+		} finally {
+			fs.chmodSync(common, 0o755);
+		}
+	});
+
+	test("an installdir that leaves common/ names nothing", () => {
+		const dir = steamapps(
+			[
+				{ appid: 3, name: "Climb", installdir: "../escape" },
+				{ appid: 4, name: "Self", installdir: "." },
+			],
+			{ makeInstallDirs: true },
+		);
+		const apps = installedApps([dir]);
+		expect(apps.get(3)?.installDir).toBeUndefined();
+		expect(apps.get(4)?.installDir).toBeUndefined();
+	});
+
 	test("the FIRST library wins for an appid present in several", () => {
 		// The same appid legitimately appears in two libraries mid-move; the host's scanner took
 		// the first, and the parity harness compares ids, so the tie-break has to match.
