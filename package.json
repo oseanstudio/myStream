@@ -36,7 +36,7 @@
 		"check": "bunx biome check ."
 	},
 	"dependencies": {
-		"@punktfunk/plugin-kit": "^0.4.12",
+		"@punktfunk/plugin-kit": "^0.4.13",
 		"effect": "4.0.0-beta.99"
 	},
 	"devDependencies": {
@@ -51,7 +51,8 @@
 			"~/.local/share/Steam",
 			"~/.steam/steam",
 			"~/.steam/root",
-			"~/.var/app/com.valvesoftware.Steam/.local/share/Steam"
+			"~/.var/app/com.valvesoftware.Steam/.local/share/Steam",
+			"~/Library/Application Support/Steam"
 		],
 		"files": [
 			"%ProgramFiles(x86)%/Steam/steamapps",
