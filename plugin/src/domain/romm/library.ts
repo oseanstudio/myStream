@@ -23,13 +23,14 @@ export const listedOnly = (
 
 /**
  * Where ROM libraries usually sit under a home: a plain `ROMs`, EmuDeck, RetroDECK, RetroPie.
- * Windows folds case, so it gets one spelling.
+ * Windows and macOS fold case, so they get one spelling: `ROMs` and `roms` would be one folder
+ * scanned twice, and the host refuses a library that lists a game twice.
  */
 export const commonLibraries = (
 	home: string,
-	windows = process.platform === "win32",
+	foldsCase = process.platform === "win32" || process.platform === "darwin",
 ): string[] =>
-	(windows
+	(foldsCase
 		? ["ROMs", "Emulation/roms"]
 		: ["ROMs", "roms", "Emulation/roms", "retrodeck/roms", "RetroPie/roms"]
 	).map((rel) => path.join(home, rel));
