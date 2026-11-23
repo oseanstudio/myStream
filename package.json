@@ -51,7 +51,8 @@
 		"id": "heroic",
 		"reads": [
 			"~/.config/heroic",
-			"~/.var/app/com.heroicgameslauncher.hgl/config/heroic"
+			"~/.var/app/com.heroicgameslauncher.hgl/config/heroic",
+			"~/Library/Application Support/heroic"
 		],
 		"network": true
 	}

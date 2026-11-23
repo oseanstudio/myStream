@@ -104,7 +104,7 @@ const RUNNERS = [
 /** One of {@link RUNNERS} — the pair of files plus the runner id that ends up in every entry id. */
 export type Runner = (typeof RUNNERS)[number];
 
-/** Candidate Heroic config roots: XDG config dir, the classic path, Flatpak. */
+/** Candidate Heroic config roots: XDG config dir, the classic path, Flatpak, macOS. */
 const rootCandidates = (): string[] => {
 	const out: string[] = [];
 	const xdg = process.env.XDG_CONFIG_HOME;
@@ -115,6 +115,8 @@ const rootCandidates = (): string[] => {
 		out.push(
 			path.join(home, ".var/app/com.heroicgameslauncher.hgl/config/heroic"),
 		);
+		// Electron's appData on macOS, laid out as `~/.config/heroic` is.
+		out.push(path.join(home, "Library/Application Support/heroic"));
 	}
 	return out;
 };

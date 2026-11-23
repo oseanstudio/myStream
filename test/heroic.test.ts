@@ -214,6 +214,12 @@ describe("folder requests", () => {
 		expect(installRoot("/mnt/games/Quail")).toBe("/mnt/games");
 	});
 
+	test("ask for Heroic's macOS config root", () => {
+		expect(wantedDirs({})).toContain(
+			path.join(os.homedir(), "Library/Application Support/heroic"),
+		);
+	});
+
 	test("keep a configured root the sandbox cannot stat", () => {
 		const missing = path.join(root, "sandboxed");
 		expect(wantedDirs({ configRoot: missing })).toContain(missing);
