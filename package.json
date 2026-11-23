@@ -1,6 +1,6 @@
 {
 	"name": "@punktfunk/plugin-heroic",
-	"version": "0.3.3",
+	"version": "0.3.4",
 	"private": false,
 	"type": "module",
 	"description": "Punktfunk plugin: adds your installed Heroic Games Launcher titles (Epic, GOG, Amazon) to the host's library, with their cover art.",
@@ -51,7 +51,8 @@
 		"id": "heroic",
 		"reads": [
 			"~/.config/heroic",
-			"~/.var/app/com.heroicgameslauncher.hgl/config/heroic"
+			"~/.var/app/com.heroicgameslauncher.hgl/config/heroic",
+			"~/Library/Application Support/heroic"
 		],
 		"network": true
 	}
