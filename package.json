@@ -50,7 +50,8 @@
 		"id": "itch",
 		"reads": [
 			"~/.config/itch",
-			"~/.var/app/io.itch.itch/config/itch"
+			"~/.var/app/io.itch.itch/config/itch",
+			"~/Library/Application Support/itch"
 		],
 		"files": [
 			"~/AppData/Roaming/itch/db"
@@ -65,6 +66,16 @@
 					"dir": "path"
 				},
 				"cwd": "{dir}"
+			},
+			"app": {
+				"exe": "open",
+				"args": [
+					"-a",
+					"{app}"
+				],
+				"params": {
+					"app": "path"
+				}
 			}
 		}
 	}

@@ -30,6 +30,7 @@ const files = [
 	"quail/Quail.x86",
 	"quail/Quail.x86_64",
 	"quail/Quail.exe",
+	"quail/Quail.app/Contents/MacOS/Quail",
 	"custom/winonly.exe",
 	"web/index.html",
 	"tool/tool",
@@ -82,6 +83,7 @@ beforeAll(() => {
 			{ path: "Quail.x86", flavor: "linux", arch: "386" },
 			{ path: "Quail.x86_64", flavor: "linux", arch: "amd64" },
 			{ path: "Quail.exe", flavor: "windows", arch: "amd64" },
+			{ path: "Quail.app", flavor: "app-macos", arch: "universal" },
 		),
 	);
 	// A custom install folder with a dangling install location: the folder wins.
@@ -189,6 +191,19 @@ describe("scanDb", () => {
 		expect(got[1]?.art).toBeUndefined();
 	});
 
+	test("on macOS opens the app bundle and watches its install dir", () => {
+		const got = scanDb(db, "macos");
+		expect(got.map((e) => e.external_id)).toEqual(["c-quail"]);
+		expect(got[0]?.launch).toEqual({
+			kind: "exec",
+			value: "app",
+			args: [{ name: "app", value: path.join(location, "quail", "Quail.app") }],
+		});
+		expect(got[0]?.detect).toEqual({
+			install_dir: path.join(location, "quail"),
+		});
+	});
+
 	test("degrades to fewer fields on an older schema", () => {
 		const got = scanDb(oldDb, "linux");
 		expect(got.map((e) => e.external_id)).toEqual(["c-quail"]);
@@ -216,6 +231,18 @@ describe("pickCandidate", () => {
 		expect(pickCandidate(v, "windows")).toBe("run.bat");
 		expect(
 			pickCandidate(verdict({ path: "game.jar", flavor: "jar" }), "linux"),
+		).toBeUndefined();
+	});
+
+	test("on macOS takes an app bundle, then a bare binary, then a script", () => {
+		const app = { path: "Game.app", flavor: "app-macos" };
+		const bin = { path: "game", flavor: "macos", arch: "arm64" };
+		const sh = { path: "run.sh", flavor: "script" };
+		expect(pickCandidate(verdict(sh, bin, app), "macos")).toBe("Game.app");
+		expect(pickCandidate(verdict(sh, bin), "macos")).toBe("game");
+		expect(pickCandidate(verdict(sh), "macos")).toBe("run.sh");
+		expect(
+			pickCandidate(verdict({ path: "g.exe", flavor: "windows" }), "macos"),
 		).toBeUndefined();
 	});
 

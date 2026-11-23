@@ -10,6 +10,7 @@ import {
 	confinedJoin,
 	defineLibraryPlugin,
 	fileAccess,
+	isDir,
 	isFile,
 	listDir,
 	type ReadOnlyDb,
@@ -40,16 +41,21 @@ const ItchConfig = Schema.Struct({
 });
 
 /** Which of butler's executable flavors the host can run directly. */
-export type Platform = "linux" | "windows";
+export type Platform = "linux" | "windows" | "macos";
 
 const hostPlatform = (): Platform =>
-	process.platform === "win32" ? "windows" : "linux";
+	process.platform === "win32"
+		? "windows"
+		: process.platform === "darwin"
+			? "macos"
+			: "linux";
 
 /**
- * Candidate `butler.db` locations. On Linux: the itch app's config dir and its Flatpak. On Windows
- * the runner is LocalService, whose own %AppData% holds nothing, so every profile under
- * `%SystemDrive%\Users` is tried — the one the operator granted read access to answers. The drive
- * comes from the environment because Windows is not always installed on C.
+ * Candidate `butler.db` locations. On Linux: the itch app's config dir and its Flatpak; on macOS,
+ * its Application Support folder. On Windows the runner is LocalService, whose own %AppData% holds
+ * nothing, so every profile under `%SystemDrive%\Users` is tried — the one the operator granted
+ * read access to answers. The drive comes from the environment because Windows is not always
+ * installed on C.
  */
 const databaseCandidates = (): string[] => {
 	if (process.platform === "win32") {
@@ -65,6 +71,7 @@ const databaseCandidates = (): string[] => {
 	if (home) {
 		out.push(path.join(home, ".config/itch/db/butler.db"));
 		out.push(path.join(home, ".var/app/io.itch.itch/config/itch/db/butler.db"));
+		out.push(path.join(home, "Library/Application Support/itch/db/butler.db"));
 	}
 	return out;
 };
@@ -101,8 +108,9 @@ interface Candidate {
 
 /**
  * The candidate path butler's configurator found that this platform runs directly: the native
- * flavor (amd64 first), else a shell or batch script. `html`, `jar` and `love` need the itch app's
- * own runtime, so they yield nothing and the cave is skipped.
+ * flavor (amd64 first), else a shell or batch script. On macOS an app bundle comes first, then a
+ * bare binary, then a script. `html`, `jar` and `love` need the itch app's own runtime, so they
+ * yield nothing and the cave is skipped.
  */
 export const pickCandidate = (
 	verdict: string | null | undefined,
@@ -117,6 +125,13 @@ export const pickCandidate = (
 	const all = Array.isArray(parsed?.candidates)
 		? (parsed.candidates as (Candidate | null)[])
 		: [];
+	if (platform === "macos") {
+		const pick =
+			all.find((c) => c?.flavor === "app-macos") ??
+			all.find((c) => c?.flavor === "macos") ??
+			all.find((c) => c?.flavor === "script");
+		return pick?.path || undefined;
+	}
 	const native = platform === "linux" ? "linux" : "windows";
 	const script = platform === "linux" ? "script" : "windows-script";
 	const pick =
@@ -185,11 +200,12 @@ const httpsArt = (v: string | null): string | undefined =>
 
 /**
  * The launchable caves in one `butler.db`, for the given platform. Exported with the platform as
- * a parameter so both branches run under test on any OS.
+ * a parameter so every branch runs under test on any OS.
  *
  * A cave is skipped when its game is not classified `game`, when no candidate suits the platform,
  * or when the executable is gone. The candidate path comes from the database and is confined to
- * the install dir: an escape refuses the cave rather than publishing a launch outside it.
+ * the install dir: an escape refuses the cave rather than publishing a launch outside it. A macOS
+ * app bundle is a folder, opened whole by the `app` template; its install dir is its detect signal.
  */
 export const scanDb = (db: string, platform: Platform): ProviderEntry[] =>
 	withReadOnlyDb(db, (h) => {
@@ -203,7 +219,8 @@ export const scanDb = (db: string, platform: Platform): ProviderEntry[] =>
 			const rel = pickCandidate(row.verdict, platform);
 			if (!rel) continue;
 			const exe = confinedJoin(dir, rel);
-			if (!exe || !isFile(exe)) continue;
+			const bundle = platform === "macos" && rel.endsWith(".app");
+			if (!exe || !(bundle ? isDir(exe) : isFile(exe))) continue;
 			const portrait = httpsArt(row.still_cover_url) ?? httpsArt(row.cover_url);
 			// itch covers are landscape (≈630×500), so the same image is the header clients fall
 			// back to and the hero behind a detail view.
@@ -216,15 +233,17 @@ export const scanDb = (db: string, platform: Platform): ProviderEntry[] =>
 				title,
 				// The host runs the game itself, from our manifest's `game` template: it checks
 				// both paths against the directories this plugin may reach before spawning.
-				launch: {
-					kind: "exec",
-					value: "game",
-					args: [
-						{ name: "exe", value: exe },
-						{ name: "dir", value: dir },
-					],
-				},
-				detect: { install_dir: dir, exe },
+				launch: bundle
+					? { kind: "exec", value: "app", args: [{ name: "app", value: exe }] }
+					: {
+							kind: "exec",
+							value: "game",
+							args: [
+								{ name: "exe", value: exe },
+								{ name: "dir", value: dir },
+							],
+						},
+				detect: bundle ? { install_dir: dir } : { install_dir: dir, exe },
 				...(portrait
 					? { art: { portrait, ...(wide ? { header: wide, hero: wide } : {}) } }
 					: {}),
