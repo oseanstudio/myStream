@@ -104,10 +104,9 @@ interface Manifest {
 /**
  * Map one `.item` manifest to an entry, or `undefined` if it isn't a launchable game.
  *
- * The filter is Playnite's proven EXCLUSION list — skip `UE_*` Unreal Engine components, skip a
- * DLC/addon unless it is `addons/launchable` — rather than a positive `games`-category match, which
- * drops legitimate titles. Carried over from the Rust scanner unchanged, because the parity gate
- * compares exactly this set.
+ * The filter excludes rather than matching `games`, which drops legitimate titles: `UE_*` engine
+ * components, a DLC/addon unless it is `addons/launchable`, and anything Epic files as `hidden`
+ * (a game's content pack, such as "LEGO Fortnite content", which the launcher shows no tile for).
  */
 export const entryFromManifest = (
 	m: Manifest,
@@ -118,6 +117,7 @@ export const entryFromManifest = (
 	if (appName.startsWith("UE_")) return undefined; // an engine component, not a game
 
 	const cats = m.AppCategories ?? [];
+	if (cats.includes("hidden")) return undefined;
 	if (cats.includes("addons") && !cats.includes("addons/launchable")) {
 		return undefined; // non-launchable DLC
 	}

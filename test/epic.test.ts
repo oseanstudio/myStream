@@ -56,10 +56,21 @@ describe("the manifest filter", () => {
 		expect(e?.title).toBe("Solo");
 	});
 
-	test("drops engine components, non-launchable addons, and stale installs", () => {
+	test("drops engine components, non-launchable addons, hidden content, and stale installs", () => {
 		const install = installDir();
-		// The filter is Playnite's EXCLUSION list rather than a positive `games` match, which
-		// drops legitimate titles — the parity gate compares exactly this set.
+		// An exclusion list rather than a positive `games` match, which drops legitimate titles.
+		// Fortnite's content packs as a classic launcher writes them: only `hidden`.
+		expect(
+			entryFromManifest(
+				{
+					AppName: "94bc5ec13f8f438c97fdbef3e9019e27",
+					DisplayName: "LEGO® Fortnite content",
+					InstallLocation: install,
+					AppCategories: ["hidden"],
+				},
+				noArt,
+			),
+		).toBeUndefined();
 		expect(
 			entryFromManifest(
 				{
