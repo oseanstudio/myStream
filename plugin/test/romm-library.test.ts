@@ -16,6 +16,7 @@ test("a config with no root scans the common library folders, one naming roots d
 	const none = withCommonLibraries(resolveConfig({}), "/h");
 	expect(libraryFolders(none)).toEqual(commonLibraries("/h"));
 	expect(commonLibraries("/h", false)).toContain("/h/Emulation/roms");
+	expect(commonLibraries("/h", true)).not.toContain("/h/roms");
 	const mine = resolveConfig({ roots: [{ dir: "/games/roms" }] });
 	expect(withCommonLibraries(mine, "/h")).toBe(mine);
 });
