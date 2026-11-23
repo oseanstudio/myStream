@@ -153,6 +153,19 @@ describe("folder requests", () => {
 			path.join(root, "userdata"),
 		);
 	});
+
+	test("ask for Steam.app's folders under Application Support", () => {
+		const root = path.join(os.homedir(), "Library/Application Support/Steam");
+		const wanted = wantedDirs([]);
+		expect(wanted).toContainEqual({
+			path: path.join(root, "steamapps"),
+			files: true,
+		});
+		expect(wanted).toContainEqual({
+			path: path.join(root, "userdata", "*", "config"),
+			files: true,
+		});
+	});
 });
 
 describe("the launcher tiles", () => {

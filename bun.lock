@@ -5,7 +5,7 @@
     "": {
       "name": "@punktfunk/plugin-steam",
       "dependencies": {
-        "@punktfunk/plugin-kit": "^0.4.12",
+        "@punktfunk/plugin-kit": "^0.4.13",
         "effect": "4.0.0-beta.99",
       },
       "devDependencies": {
@@ -48,7 +48,7 @@
 
     "@punktfunk/host": ["@punktfunk/host@0.1.3", "https://git.unom.io/api/packages/unom/npm/%40punktfunk%2Fhost/-/0.1.3/host-0.1.3.tgz", { "optionalDependencies": { "undici": "^7.0.0" }, "peerDependencies": { "effect": "^4.0.0-beta.98" }, "bin": { "punktfunk-scripting": "dist/runner-cli.js" } }, "sha512-WpS0a3yavoqDBA3V8xSZW298HRUzF8TFuwSKf3hV1RFHZ2lM6V77E6mFJTej3p+B1wnNWzphtlY+WgcsUx/34A=="],
 
-    "@punktfunk/plugin-kit": ["@punktfunk/plugin-kit@0.4.12", "https://git.unom.io/api/packages/unom/npm/@punktfunk/plugin-kit/-/plugin-kit-0.4.12.tgz", { "peerDependencies": { "@punktfunk/host": "^0.1.3 || ^0.2.0", "effect": "^4.0.0-beta.98", "react": "^19.2.0" }, "optionalPeers": ["react"] }, "sha512-QHTr/1YaXI67xLvwzy44J1S9szGXVikotF9tp12I1wUxgEdc85YCRa/p8k8YGzsPZXvJ7F1yz1XbSoNVlyVfqQ=="],
+    "@punktfunk/plugin-kit": ["@punktfunk/plugin-kit@0.4.13", "https://git.unom.io/api/packages/unom/npm/@punktfunk/plugin-kit/-/plugin-kit-0.4.13.tgz", { "peerDependencies": { "@punktfunk/host": "^0.1.3 || ^0.2.0", "effect": "^4.0.0-beta.98", "react": "^19.2.0" }, "optionalPeers": ["react"] }, "sha512-44EKeHMjdKiWTgxqzhC6KhYedMMQFe25bonLKOICHHNpEgYQobmQ/LRObcevlGQ9cAV09Yzr5V6nmAjdFplXIw=="],
 
     "@standard-schema/spec": ["@standard-schema/spec@1.1.0", "", {}, "sha512-l2aFy5jALhniG5HgqrD6jXLi/rUWrKvqN/qJx6yoJsgKhblVd+iqqU4RCXavm/jPityDo5TCvKMnpjKnOriy0w=="],
 
