@@ -177,6 +177,19 @@ describe("slots", () => {
 		},
 	);
 
+	test("a slot keeps each file's modified time", async () => {
+		const when = new Date("2026-01-02T03:04:05Z");
+		await fs.utimes(path.join(cfgDir, "sub", "keys.cfg"), when, when);
+		await fs.utimes(cfgFile, when, when);
+		await slots.swapIn(launch("aa"));
+		await slots.restore(APP);
+		const kept = slots.copyOf(APP, "aa", cfgDir);
+		const keys = await fs.stat(path.join(kept, "sub", "keys.cfg"));
+		expect(keys.mtime.getTime()).toBe(when.getTime());
+		const ini = await fs.stat(slots.copyOf(APP, "aa", cfgFile));
+		expect(ini.mtime.getTime()).toBe(when.getTime());
+	});
+
 	test("scratch dirs never land in a slot", async () => {
 		await fs.mkdir(path.join(cfgDir, ".pf-slot-incoming"));
 		await slots.swapIn(launch("aa"));

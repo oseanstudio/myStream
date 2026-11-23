@@ -71,13 +71,25 @@ const isScratch = (p: string): boolean => {
 
 const rmrf = (p: string) => fs.rm(p, { recursive: true, force: true });
 
-const copy = (src: string, dst: string) =>
-	fs.cp(src, dst, {
-		recursive: true,
-		preserveTimestamps: true,
-		force: true,
-		filter: (s) => !isScratch(s),
-	});
+/**
+ * Copy `src` to a fresh `dst`, keeping file times and links and skipping scratch dirs. Not
+ * `fs.cp`: it stats every parent of `dst`, and the Windows sandbox grants none above our paths.
+ */
+const copy = async (src: string, dst: string): Promise<void> => {
+	const st = await fs.lstat(src);
+	if (st.isDirectory()) {
+		await fs.mkdir(dst);
+		for (const name of await fs.readdir(src)) {
+			const from = path.join(src, name);
+			if (!isScratch(from)) await copy(from, path.join(dst, name));
+		}
+	} else if (st.isSymbolicLink()) {
+		await fs.symlink(await fs.readlink(src), dst);
+	} else {
+		await fs.copyFile(src, dst);
+		await fs.utimes(dst, st.atime, st.mtime);
+	}
+};
 
 /** Copy a tracked path into the state dir through a temp: `dst` is the old copy or the new one. */
 const snapshot = async (src: string, dst: string): Promise<void> => {
