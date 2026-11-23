@@ -1,6 +1,6 @@
 {
 	"name": "@punktfunk/plugin-itch",
-	"version": "0.3.1",
+	"version": "0.3.2",
 	"private": false,
 	"type": "module",
 	"description": "Punktfunk plugin: adds the games the itch.io app installed to the host's library, with their cover art, launched straight from their install folder.",
