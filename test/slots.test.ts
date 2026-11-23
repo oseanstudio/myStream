@@ -190,6 +190,22 @@ describe("slots", () => {
 		expect(ini.mtime.getTime()).toBe(when.getTime());
 	});
 
+	test("a tracked folder that is a link keeps its files", async () => {
+		const real = path.join(tmp, "elsewhere", "config");
+		await write(path.join(real, "video.cfg"), "host video");
+		const linked = path.join(tmp, "game", "linked");
+		await fs.symlink(real, linked);
+		const l = { ...launch("aa"), paths: [linked] };
+		await slots.swapIn(l);
+		await write(path.join(real, "video.cfg"), "deck video");
+		await slots.restore(APP);
+		expect(await read(path.join(real, "video.cfg"))).toBe("host video");
+		await slots.swapIn(l);
+		expect(await read(path.join(real, "video.cfg"))).toBe("deck video");
+		await slots.restore(APP);
+		expect(await read(path.join(real, "video.cfg"))).toBe("host video");
+	});
+
 	test("scratch dirs never land in a slot", async () => {
 		await fs.mkdir(path.join(cfgDir, ".pf-slot-incoming"));
 		await slots.swapIn(launch("aa"));
