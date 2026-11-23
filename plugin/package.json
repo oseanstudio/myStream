@@ -1,6 +1,6 @@
 {
 	"name": "@punktfunk/plugin-rom-manager",
-	"version": "1.2.0",
+	"version": "1.2.1",
 	"private": false,
 	"type": "module",
 	"description": "Punktfunk plugin: lists ROMs from local folders and RomM servers, launches them through the host's emulators, and keeps their saves, add-ons and firmware in step — with a console-hosted web UI. The reference plugin built on @punktfunk/plugin-kit.",
