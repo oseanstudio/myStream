@@ -72,20 +72,24 @@ const isScratch = (p: string): boolean => {
 const rmrf = (p: string) => fs.rm(p, { recursive: true, force: true });
 
 /**
- * Copy `src` to a fresh `dst`, keeping file times and links and skipping scratch dirs. Not
- * `fs.cp`: it stats every parent of `dst`, and the Windows sandbox grants none above our paths.
+ * Copy `src` to a fresh `dst`, keeping file times, folder modes and links, and skipping scratch
+ * dirs, pipes and sockets. A tracked path that is a link or junction stands for its target, so
+ * `place` writes the same files back. Not `fs.cp`: it stats every parent of `dst`, and the
+ * Windows sandbox grants none above our paths.
  */
-const copy = async (src: string, dst: string): Promise<void> => {
-	const st = await fs.lstat(src);
+const copy = async (src: string, dst: string, top = true): Promise<void> => {
+	const st = top ? await fs.stat(src) : await fs.lstat(src);
 	if (st.isDirectory()) {
 		await fs.mkdir(dst);
 		for (const name of await fs.readdir(src)) {
 			const from = path.join(src, name);
-			if (!isScratch(from)) await copy(from, path.join(dst, name));
+			if (!isScratch(from)) await copy(from, path.join(dst, name), false);
 		}
+		if (process.platform !== "win32") await fs.chmod(dst, st.mode);
 	} else if (st.isSymbolicLink()) {
-		await fs.symlink(await fs.readlink(src), dst);
-	} else {
+		const dir = (await fs.stat(src).catch(() => undefined))?.isDirectory();
+		await fs.symlink(await fs.readlink(src), dst, dir ? "dir" : "file");
+	} else if (st.isFile()) {
 		await fs.copyFile(src, dst);
 		await fs.utimes(dst, st.atime, st.mtime);
 	}
