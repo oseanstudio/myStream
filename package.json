@@ -48,7 +48,8 @@
 		"schema": 1,
 		"id": "epic",
 		"reads": [
-			"%ProgramData%/Epic/EpicGamesLauncher/Data"
+			"%ProgramData%/Epic/EpicGamesLauncher/Data",
+			"~/Library/Application Support/Epic/EpicGamesLauncher/Data"
 		],
 		"network": false
 	}
