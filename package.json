@@ -1,6 +1,6 @@
 {
 	"name": "@punktfunk/plugin-epic",
-	"version": "0.1.6",
+	"version": "0.1.7",
 	"private": false,
 	"type": "module",
 	"description": "Punktfunk plugin: adds your installed Epic Games Store titles to the host's library, with their cover art.",
@@ -48,7 +48,8 @@
 		"schema": 1,
 		"id": "epic",
 		"reads": [
-			"%ProgramData%/Epic/EpicGamesLauncher/Data"
+			"%ProgramData%/Epic/EpicGamesLauncher/Data",
+			"~/Library/Application Support/Epic/EpicGamesLauncher/Data"
 		],
 		"network": false
 	}

@@ -9,6 +9,7 @@ import { Effect } from "effect";
 import {
 	type CatalogItem,
 	catalogIndex,
+	defaultDataDir,
 	detectLauncher,
 	entryFromManifest,
 	expandEnv,
@@ -278,6 +279,12 @@ describe("detecting the launcher", () => {
 
 	test("a Manifests folder means the launcher is here", async () => {
 		expect(await detect(dataDir(true))).toBe(true);
+	});
+
+	test("macOS keeps the Data folder in Application Support", () => {
+		expect(defaultDataDir("darwin", "/Users/a")).toBe(
+			"/Users/a/Library/Application Support/Epic/EpicGamesLauncher/Data",
+		);
 	});
 
 	test("a Data folder without Manifests, or none at all, means it is not", async () => {

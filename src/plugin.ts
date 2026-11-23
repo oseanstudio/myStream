@@ -10,9 +10,11 @@
 // the host still owns turning that into a `com.epicgames.launcher://` URI, so this plugin never
 // constructs a command line (D1).
 //
-// Runs under the plugin runner's principal — NT AUTHORITY\LocalService on Windows. Everything read
-// here lives under `%ProgramData%`, which was verified readable as LocalService on hardware
+// Runs under the plugin runner's principal — NT AUTHORITY\LocalService on Windows, where everything
+// read here lives under `%ProgramData%`, verified readable as LocalService on hardware
 // (2026-08-06); nothing reaches for HKCU or a user profile, neither of which that principal can see.
+// On macOS the runner is the user, and Epic's data is in their Application Support.
+import * as os from "node:os";
 import * as path from "node:path";
 import {
 	defineLibraryPlugin,
@@ -56,14 +58,22 @@ const EpicConfig = Schema.Struct({
 	),
 });
 
-/** `%ProgramData%\Epic\EpicGamesLauncher\Data` — machine-wide, and readable as LocalService. */
-const defaultDataDir = (): string =>
-	path.join(
-		process.env.ProgramData ?? "C:\\ProgramData",
-		"Epic",
-		"EpicGamesLauncher",
-		"Data",
-	);
+/**
+ * `%ProgramData%\Epic\EpicGamesLauncher\Data`, machine-wide and readable as LocalService. On
+ * macOS the launcher keeps the same folder in the user's Application Support.
+ */
+export const defaultDataDir = (
+	platform: string = process.platform,
+	home: string = os.homedir(),
+): string =>
+	platform === "darwin"
+		? path.join(home, "Library/Application Support/Epic/EpicGamesLauncher/Data")
+		: path.join(
+				process.env.ProgramData ?? "C:\\ProgramData",
+				"Epic",
+				"EpicGamesLauncher",
+				"Data",
+			);
 
 /** A variable by name in any case, as Windows reads `%programdata%`. */
 const envValue = (name: string): string | undefined =>
