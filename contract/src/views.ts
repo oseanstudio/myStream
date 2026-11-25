@@ -62,7 +62,7 @@ export const SourceView = Schema.Struct({
 	/** Its last failure, as one sentence. */
 	error: Nullable(Schema.String),
 	signIn: Nullable(SignIn),
-	/** A server: the people seen playing on a seat of their own, each with their RomM account. */
+	/** A server: the host's profiles besides the owner, each with the RomM account it syncs as. */
 	accounts: Schema.Array(
 		Schema.Struct({
 			/** The profile id. */
@@ -71,6 +71,10 @@ export const SourceView = Schema.Struct({
 			signedIn: Schema.Boolean,
 			user: Nullable(Schema.String),
 			signIn: Nullable(SignIn),
+			/** It plays on the owner's desktop, not a seat of its own. */
+			shared: Schema.Boolean,
+			/** The host no longer has this profile; only its sign-in is left. */
+			gone: Schema.Boolean,
 		}),
 	),
 });

@@ -53,7 +53,7 @@ const REPORT: SyncReport = {
 	overWarn: false,
 };
 
-const stubDeps = (raw: RawConfig = {}) => {
+const stubDeps = (raw: RawConfig = {}, profiles: unknown = []) => {
 	let file: RawConfig = {
 		roots: [{ dir: "/roms/snes", platform: "snes" }],
 		sources: [{ kind: "romm", url: "https://romm.lan", token: "rmm_secret" }],
@@ -129,7 +129,8 @@ const stubDeps = (raw: RawConfig = {}) => {
 	} as unknown as CacheStore<typeof CacheSchema>;
 	const asked: unknown[] = [];
 	const host: HostClientService = {
-		request: (_method, _path, body) => {
+		request: (_method, path, body) => {
+			if (path === "/profiles") return Effect.succeed(profiles);
 			asked.push(body);
 			const paths =
 				(body as { paths?: Array<{ path: string } | string> }).paths ?? [];
@@ -223,6 +224,43 @@ describe("every screen decodes on the client", () => {
 			["snes/B.sfc", "skipped", "no copy of snes9x on this host"],
 		]);
 		expect(games.items[0]?.source).toBe("folder:0");
+	});
+});
+
+describe("a server's accounts are the host's profiles", () => {
+	test("every other profile is listed; a sharer and a gone sign-in say so", async () => {
+		const stub = stubDeps(
+			{
+				sources: [
+					{
+						kind: "romm",
+						url: "https://romm.lan",
+						token: "rmm_secret",
+						accounts: { old: { token: "rmm_old", user: "ex" } },
+					},
+				],
+			},
+			[
+				{ id: "own", display_name: "Owner", owner: true, shared: false },
+				{ id: "mo", display_name: "mo", owner: false, shared: false },
+				{ id: "kid", display_name: "Kid", owner: false, shared: true },
+			],
+		);
+		const [, server] = Schema.decodeUnknownSync(Schema.Array(SourceView))(
+			await call("GET", "/api/sources", undefined, stub),
+		);
+		const rows = server?.accounts.map((a) => [
+			a.profile,
+			a.name,
+			a.shared,
+			a.gone,
+			a.signedIn,
+		]);
+		expect(rows).toEqual([
+			["mo", "mo", false, false, false],
+			["kid", "Kid", true, false, false],
+			["old", "old", false, true, true],
+		]);
 	});
 });
 
