@@ -46,6 +46,10 @@ import { hostIdsOf, localIdsOf, scanRomm } from "./romm.js";
 
 export const PROVIDER_ID = "rom-manager";
 
+/** The host turned a request down only because a list was full: ask again on the next sync. */
+export const overLimit = (outcome: string) =>
+	outcome.startsWith("refused:") && outcome.endsWith("_limit");
+
 export interface Computed {
 	readonly entries: ReadonlyArray<ProviderEntry>;
 	readonly report: SyncReport;
@@ -280,7 +284,7 @@ function make(): Effect.Effect<
 				Effect.provideService(HostClient, host),
 				Effect.tap((rows) =>
 					Effect.sync(() => {
-						askedFor = key;
+						if (!rows.some((r) => overLimit(r.outcome))) askedFor = key;
 						accessOutcomes.clear();
 						for (const r of rows) accessOutcomes.set(r.path, r.outcome);
 					}),
@@ -324,12 +328,15 @@ function make(): Effect.Effect<
 					Effect.tap((value) =>
 						Effect.sync(() => {
 							const rows = Array.isArray(value) ? value : [];
+							let full = false;
 							ids.forEach((id, i) => {
 								const row = rows[i] as { outcome?: unknown } | undefined;
-								if (typeof row?.outcome === "string")
+								if (typeof row?.outcome === "string") {
 									requestOutcomes.set(id, row.outcome);
+									full ||= overLimit(row.outcome);
+								}
 							});
-							askedEmulators = key;
+							if (!full) askedEmulators = key;
 						}),
 					),
 					Effect.catch((e) =>
