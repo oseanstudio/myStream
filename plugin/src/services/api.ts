@@ -71,6 +71,31 @@ export interface ApiDeps {
 	) => Effect.Effect<SaveDeps, Error>;
 }
 
+/**
+ * The host's profiles besides the owner, from `GET /profiles`. `shared`: it plays on the owner's
+ * desktop rather than a seat of its own. `undefined` from a host that doesn't say which is the
+ * owner's.
+ */
+export const peopleOf = (
+	value: unknown,
+): Array<{ id: string; name: string; shared: boolean }> | undefined => {
+	const rows = (Array.isArray(value) ? value : []) as Array<{
+		id?: unknown;
+		display_name?: unknown;
+		owner?: unknown;
+		shared?: unknown;
+	}>;
+	if (!rows.some((row) => typeof row.owner === "boolean")) return undefined;
+	return rows.flatMap((row) => {
+		if (typeof row.id !== "string" || row.owner === true) return [];
+		const name =
+			typeof row.display_name === "string" && row.display_name
+				? row.display_name
+				: row.id;
+		return [{ id: row.id, name, shared: row.shared === true }];
+	});
+};
+
 const fail = (message: string) => new ActionFailed({ message });
 const nothing = (what: string) => new NotFound({ what });
 const nul = <T>(v: T | undefined | null): T | null =>
@@ -211,9 +236,12 @@ export const makeApi = (
 				here: detected.some((d) => d.id === e),
 			}));
 			const cache = yield* deps.cache.get;
-			const ref = romIdOf(id);
+			// A local copy plays from disk; its saves follow the RomM title it is linked to.
+			const remote = cache.links?.[id]?.remote;
+			const synced = remote ?? id;
+			const ref = romIdOf(synced);
 			const files: Array<GameView["files"][number]> = [];
-			if (ref) {
+			if (ref && !remote) {
 				const rom = cache.romm?.[ref.serverKey]?.roms.find(
 					(r) => r.id === ref.romId,
 				);
@@ -243,7 +271,7 @@ export const makeApi = (
 			}
 			const reg2 = reg.emulators.get(emulator);
 			const syncs = reg2?.saves?.includes(game.system) ?? false;
-			const anchors = ref ? (cache.saveAnchors?.[id] ?? {}) : {};
+			const anchors = ref ? (cache.saveAnchors?.[synced] ?? {}) : {};
 			const units = syncs
 				? yield* deps.emulators
 						.units(
@@ -254,7 +282,7 @@ export const makeApi = (
 						.pipe(Effect.orElseSucceed(() => []))
 				: [];
 			const conflicts = Object.values(cache.conflicts ?? {}).filter(
-				(x) => x.externalId === id,
+				(x) => x.externalId === synced,
 			);
 			return {
 				game,
@@ -422,6 +450,19 @@ export const makeApi = (
 		const c = yield* config;
 		const cache = yield* deps.cache.get;
 		const all = yield* rows;
+		// Everyone besides the owner, as the host lists them now; the people once seen when it
+		// doesn't answer.
+		const listed = yield* deps.host.request("GET", "/profiles").pipe(
+			Effect.map(peopleOf),
+			Effect.orElseSucceed(() => undefined),
+		);
+		const people =
+			listed ??
+			Object.entries(cache.profiles ?? {}).map(([id, name]) => ({
+				id,
+				name,
+				shared: false,
+			}));
 		const count = (id: string) => {
 			const mine = all.filter((r) => r.source === id && r.state !== "skipped");
 			return {
@@ -460,9 +501,9 @@ export const makeApi = (
 			const key = b ? serverKey(b) : "";
 			const seen = cache.romm?.[key];
 			const p = deps.signIns.pending(key);
-			// Everyone seen on a seat of their own, and anyone signed in here whom the cache lost.
-			const people = new Set([
-				...Object.keys(cache.profiles ?? {}),
+			// A sign-in whose profile left the host stays listed, so it can be signed out.
+			const ids = new Set([
+				...people.map((x) => x.id),
 				...Object.keys(s.accounts ?? {}),
 			]);
 			return {
@@ -485,14 +526,17 @@ export const makeApi = (
 						? seen.error
 						: null,
 				signIn: pendingView(p),
-				accounts: [...people].map((id) => {
+				accounts: [...ids].map((id) => {
 					const a = s.accounts?.[id];
+					const person = people.find((x) => x.id === id);
 					return {
 						profile: id,
-						name: cache.profiles?.[id] ?? id,
+						name: person?.name ?? cache.profiles?.[id] ?? id,
 						signedIn: (a?.token.trim() ?? "") !== "",
 						user: nul(a?.user),
 						signIn: pendingView(deps.signIns.pending(key, id)),
+						shared: person?.shared ?? false,
+						gone: listed !== undefined && !person,
 					};
 				}),
 			};
