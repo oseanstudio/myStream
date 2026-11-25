@@ -261,7 +261,7 @@ const SignInCode = ({
 const signedInAs = (signedIn: boolean, user: string | null) =>
 	signedIn ? `Signed in${user ? ` as ${user}` : ""}` : "Not signed in";
 
-/** Whose saves sync as whom: the owner as this server's own sign-in, each seat as its person. */
+/** Whose saves sync as whom: the owner as this server's own sign-in, each profile as its own. */
 const Accounts = ({ source }: { source: SourceView }) => {
 	const start = useAction(signInAccount, "Couldn't start the sign-in.");
 	const out = useAction(signOutAccount, "Couldn't sign out.");
@@ -270,8 +270,8 @@ const Accounts = ({ source }: { source: SourceView }) => {
 		<div className="space-y-2">
 			<div className="text-sm font-medium">Accounts</div>
 			<p className="text-sm text-muted-foreground">
-				Everyone who plays on a seat of their own keeps their saves in their own
-				RomM account. Without one, their saves stay on their seat.
+				Each profile keeps its saves in the RomM account it signs in to here.
+				Without one, a profile's saves stay on this host.
 			</p>
 			<ul className="divide-y divide-border rounded-md border border-border">
 				<li className="flex flex-wrap items-center gap-2 px-3 py-2 text-sm">
@@ -285,10 +285,14 @@ const Accounts = ({ source }: { source: SourceView }) => {
 						<div className="flex flex-wrap items-center gap-2 text-sm">
 							<span className="font-medium">{a.name}</span>
 							<span className="text-muted-foreground">
-								{signedInAs(a.signedIn, a.user)}
+								{a.gone
+									? "No longer on this host"
+									: a.shared
+										? "Plays on the owner's desktop, with the owner's saves"
+										: signedInAs(a.signedIn, a.user)}
 							</span>
 							<span className="ml-auto" />
-							{a.signedIn ? (
+							{a.shared && !a.signedIn ? null : a.signedIn ? (
 								<Button
 									size="sm"
 									variant="outline"
@@ -317,7 +321,7 @@ const Accounts = ({ source }: { source: SourceView }) => {
 			</ul>
 			{source.accounts.length === 0 && (
 				<p className="text-sm text-muted-foreground">
-					A person shows here once they play on a seat of their own.
+					Every other profile on this host shows here.
 				</p>
 			)}
 		</div>
