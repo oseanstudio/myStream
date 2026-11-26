@@ -229,6 +229,45 @@ describe("scanRoot — folder-shaped platforms", () => {
 		);
 	});
 
+	test("a Wii U update or DLC folder is no game, and its files stay hidden", () => {
+		const appXml = (id: string) =>
+			`<app><title_id type="hexBinary" length="8">${id}</title_id></app>`;
+		const got = scan(
+			"/roms/wiiu",
+			{
+				"/roms/wiiu/Base/DKC [ARKP01]/code/rs10.rpx": "",
+				"/roms/wiiu/Base/DKC [ARKP01]/code/app.xml": appXml("0005000010138300"),
+				"/roms/wiiu/Upd/DKC (UPDATE DATA) (v17)/code/rs10.rpx": "",
+				"/roms/wiiu/Upd/DKC (UPDATE DATA) (v17)/code/app.xml":
+					appXml("0005000E10138300"),
+				"/roms/wiiu/Upd/MK8 (DLC)/code/aoc.rpx": "",
+				"/roms/wiiu/Upd/MK8 (DLC)/code/app.xml": appXml("0005000C1010ED00"),
+			},
+			wiiu,
+		);
+		expect(got.map((c) => c.relPath)).toEqual(["Base/DKC [ARKP01]"]);
+	});
+
+	test("a Switch dump named with its title id names the game, not its folder", () => {
+		const switchP = platform("switch");
+		const got = scan(
+			"/roms/switch",
+			{
+				"/roms/switch/Zelda SSHD/base/The Legend of Zelda Skyward Sword HD [01002DA013484000][v0].nsp":
+					"",
+				"/roms/switch/Smash/base/Smash Ultimate (01006A800016E000)(v0).nsp": "",
+			},
+			switchP,
+		);
+		expect(got.map((c) => [c.relPath, c.stem]).sort()).toEqual([
+			["Smash", "Smash"],
+			[
+				"Zelda SSHD",
+				"The Legend of Zelda Skyward Sword HD [01002DA013484000][v0]",
+			],
+		]);
+	});
+
 	test('markers ["*"] with minDepth 1 makes every subdirectory a game — never the root', () => {
 		const got = scan(
 			"/roms/scummvm",

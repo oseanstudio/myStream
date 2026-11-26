@@ -67,9 +67,9 @@ export interface RomCandidate {
 	/** Lowercase extension of `absPath` (e.g. `.sfc`); `""` when the launch target is a directory. */
 	ext: string;
 	/**
-	 * The name fed to the title parser: a file's basename without extension, or — for a
-	 * folder-shaped title — the game folder's own name, which is the only human-readable name a
-	 * PS3/Wii U/Vita dump carries.
+	 * The name fed to the title parser: a file's basename without extension. A folder-shaped title
+	 * uses the game folder's own name, the only human-readable one a PS3/Wii U/Vita dump carries,
+	 * unless its launch file carries a Switch title id.
 	 */
 	stem: string;
 	/** True for `.zip`/`.7z` — gated on emulator archive support at reconcile time. */
@@ -219,6 +219,26 @@ export const resolveMarker = (
 	return step(dir, segments, 0);
 };
 
+/**
+ * Whether a matched folder is a Wii U update or DLC rather than a game: `code/app.xml` names the
+ * title, and type `0005000E` is an update, `0005000C` a DLC. Neither boots alone.
+ */
+const isWiiUAddOn = (fsx: ScanFs, markerPath: string): boolean => {
+	try {
+		const xml = fsx.readText(
+			nodePath.join(nodePath.dirname(markerPath), "app.xml"),
+		);
+		const id = /<title_id[^>]*>\s*([0-9a-f]{16})/i
+			.exec(xml)?.[1]
+			?.toLowerCase();
+		return (
+			id?.startsWith("0005000e") === true || id?.startsWith("0005000c") === true
+		);
+	} catch {
+		return false;
+	}
+};
+
 /** A directory the folder pass claimed as exactly one game. */
 interface FolderHit {
 	/** The game's own directory. */
@@ -251,7 +271,10 @@ const scanFolderShape = (
 			for (const marker of spec.markers) {
 				const found = resolveMarker(fsx, dir, marker);
 				if (found !== undefined) {
-					hits.push({ dir, launchPath: wantsFolder ? dir : found });
+					// An add-on stays claimed, so its files never list as games of their own.
+					if (!isWiiUAddOn(fsx, found)) {
+						hits.push({ dir, launchPath: wantsFolder ? dir : found });
+					}
 					claimed.add(dir);
 					return; // this directory IS the game — nothing below it is a separate title
 				}
@@ -427,13 +450,18 @@ export const scanRoot = (
 		// the root's own directory name so the entry still has a stable id and a title.
 		const rel = toPosix(nodePath.relative(rootDir, hit.dir));
 		const relPath = rel === "" ? nodePath.basename(rootDir) : rel;
+		// A Switch dump named with its 16-digit title id took its name from the game; the folder
+		// around it is whatever someone typed ("Zelda SSHD").
+		const launchStem = stemOf(hit.launchPath);
 		out.push({
 			platform: platform.id,
 			rootDir,
 			absPath: hit.launchPath,
 			relPath,
 			ext: hit.launchPath === hit.dir ? "" : extOf(hit.launchPath),
-			stem: nodePath.basename(hit.dir),
+			stem: /\[[0-9a-f]{16}\]/i.test(launchStem)
+				? launchStem
+				: nodePath.basename(hit.dir),
 			isArchive: false,
 			isFolder: true,
 			gameDir: hit.dir,
