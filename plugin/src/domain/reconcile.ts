@@ -119,7 +119,7 @@ const externalIdFor = (
 		: `${id}/${ord}/${candidate.relPath}`;
 };
 
-/** Enumerate the titles a scan yields after excludes and optional region dedupe. Pure and cheap. */
+/** Enumerate the titles a scan yields after excludes, disc sets and optional region dedupe. Pure. */
 export const enumerateTitles = (
 	config: Config,
 	scan: RomCandidate[],
@@ -161,11 +161,36 @@ export const enumerateTitles = (
 		prepared.push({ candidate, platform, externalId, parsed, override });
 	}
 
-	// 2) Optional region dedupe (per platform, opt-in).
+	// 2) One entry per disc set: `(Disc 2)` beside `(Disc 1)` in the same folder is the same game.
+	const discOf = (p: EnumeratedTitle): number | undefined => {
+		if (p.candidate.remote) return undefined;
+		const tag = p.parsed.tags.find((t) => /^disc \d+$/i.test(t));
+		return tag === undefined ? undefined : Number(tag.slice(5));
+	};
+	const setKey = (p: EnumeratedTitle): string =>
+		`${p.platform.id}\0${p.candidate.gameDir}\0${p.parsed.displayTitle}`;
+	const firstDisc = new Map<string, number>();
+	for (const p of prepared) {
+		const disc = discOf(p);
+		if (disc === undefined) continue;
+		firstDisc.set(setKey(p), Math.min(disc, firstDisc.get(setKey(p)) ?? disc));
+	}
+	const games = prepared.filter((p) => {
+		const disc = discOf(p);
+		if (disc === undefined || disc === firstDisc.get(setKey(p))) return true;
+		skipped.push({
+			external_id: p.externalId,
+			title: p.parsed.displayTitle,
+			reason: "another disc of the same game",
+		});
+		return false;
+	});
+
+	// 3) Optional region dedupe (per platform, opt-in).
 	const dedupeSet = new Set(config.sync.dedupeRegions);
 	const survivors: EnumeratedTitle[] = [];
 	const byGroup = new Map<string, EnumeratedTitle[]>();
-	for (const p of prepared) {
+	for (const p of games) {
 		if (!dedupeSet.has(p.platform.id)) {
 			survivors.push(p);
 			continue;

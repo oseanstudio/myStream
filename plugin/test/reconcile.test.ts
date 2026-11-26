@@ -285,6 +285,21 @@ describe("computeDesired", () => {
 		).toHaveLength(1);
 	});
 
+	test("a disc set without a playlist lists once, as its first disc", () => {
+		const { entries, report } = run({}, [
+			cand("Forza 4 (Europe) (Disc 2) (Content Install Disc).sfc"),
+			cand("Forza 4 (Europe) (Disc 1) (Play Disc).sfc"),
+			cand("Other (Disc 2).sfc"),
+		]);
+		expect(entries.map((e) => e.external_id).sort()).toEqual([
+			"snes/Forza 4 (Europe) (Disc 1) (Play Disc).sfc",
+			"snes/Other (Disc 2).sfc",
+		]);
+		expect(report.skipped.map((s) => s.reason)).toEqual([
+			"another disc of the same game",
+		]);
+	});
+
 	test("scale guard truncates deterministically and reports it", () => {
 		const { entries, report } = run({ sync: { maxEntries: 1 } }, [
 			cand("B.sfc"),
