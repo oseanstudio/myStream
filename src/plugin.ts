@@ -1,6 +1,6 @@
 // The SteamGridDB source: covers, heroes and logos for every game in the library. It finds a game by
 // the operator's pin, the entry's SteamGridDB id, its Steam appid, then a title search that takes
-// the same name, else a hit holding every word of the title or held by it.
+// the same name, else a related one, preferring games from a console's own years.
 import {
 	defineMetadataPlugin,
 	type Image,
@@ -77,26 +77,102 @@ const normalize = (s: string): string =>
 /** "LocoRoco" and "Loco Roco" are one name. */
 const squash = (s: string): string => normalize(s).replace(/ /g, "");
 
-/** One name holds every word of the other: "SpikeOut" and "Spikeout: Final Edition". */
+/** The first number in a name, a sequel's: "2" in "Ratchet & Clank 2", not the '98 of an edition. */
+const sequelNumber = (s: string): string | undefined =>
+	normalize(s.replace(/['’]\d\d\b/g, ""))
+		.split(" ")
+		.find((w) => /^\d+$/.test(w) || /^(ii|iii|iv|vi|vii|viii|ix)$/.test(w));
+
+/**
+ * One name holds every word of the other ("SpikeOut" and "Spikeout: Final Edition"), and both
+ * carry the same sequel number, so "Ratchet & Clank" is not "Ratchet & Clank 2".
+ */
 const related = (a: string, b: string): boolean => {
 	const wa = new Set(normalize(a).split(" "));
 	const wb = new Set(normalize(b).split(" "));
-	return [...wa].every((w) => wb.has(w)) || [...wb].every((w) => wa.has(w));
+	const holds =
+		[...wa].every((w) => wb.has(w)) || [...wb].every((w) => wa.has(w));
+	return holds && sequelNumber(a) === sequelNumber(b);
+};
+
+/** First and last year of new games (9999: still getting them), by an entry's platform name. */
+const CONSOLE_YEARS: ReadonlyArray<readonly [number, number, ...string[]]> = [
+	[1983, 1995, "nes", "nintendo entertainment system"],
+	[1990, 2000, "snes", "super nintendo"],
+	[1996, 2002, "n64", "nintendo 64"],
+	[2001, 2007, "gamecube"],
+	[2006, 2019, "wii"],
+	[2012, 2019, "wii u"],
+	[2017, 9999, "switch", "nintendo switch"],
+	[2025, 9999, "switch 2", "nintendo switch 2"],
+	[1989, 2002, "game boy"],
+	[1998, 2003, "gbc", "game boy color"],
+	[2001, 2008, "gba", "game boy advance"],
+	[2004, 2015, "ds", "nintendo ds"],
+	[2011, 2020, "3ds", "nintendo 3ds"],
+	[1994, 2006, "ps1", "playstation"],
+	[2000, 2013, "ps2", "playstation 2"],
+	[2006, 2019, "ps3", "playstation 3"],
+	[2013, 9999, "ps4", "playstation 4"],
+	[2004, 2014, "psp", "playstation portable"],
+	[2011, 2020, "vita", "playstation vita"],
+	[1988, 1998, "genesis", "mega drive / genesis"],
+	[1994, 2000, "saturn"],
+	[1998, 2007, "dreamcast"],
+	[2001, 2008, "xbox"],
+	[2005, 2016, "xbox 360"],
+];
+const yearsByName = new Map(
+	CONSOLE_YEARS.flatMap(([first, last, ...names]) =>
+		names.map((n) => [n, [first, last] as const]),
+	),
+);
+
+/** The console years of an entry's platform, if it is a console this table knows. */
+export const consoleYears = (
+	e: LibraryEntry,
+): readonly [number, number] | undefined =>
+	e.platform ? yearsByName.get(e.platform.toLowerCase()) : undefined;
+
+/** The hits the console was alive for, else all: a port often keeps its original's older date. */
+const fitting = (
+	hits: ReadonlyArray<SgdbGame>,
+	years: readonly [number, number] | undefined,
+): ReadonlyArray<SgdbGame> => {
+	if (!years) return hits;
+	const inside = hits.filter((h) => {
+		const y = yearOf(h);
+		return y !== undefined && y >= years[0] && y <= years[1];
+	});
+	return inside.length > 0 ? inside : hits;
 };
 
 /**
  * Among search hits: the same name first, then the first related one in the search's order, the
  * entry's year deciding within either. A hit that only shares a word ("Disney", "Start") is another
- * game, and no cover beats its cover.
+ * game, and no cover beats its cover. On a console, hits from its years come first, and of two
+ * games with one name the earlier wins: a remake that reuses the name comes later.
  */
 export const bestHit = (
 	hits: ReadonlyArray<SgdbGame>,
 	title: string,
 	year: number | null | undefined,
+	years?: readonly [number, number],
 ): SgdbGame | undefined => {
-	const same = hits.filter((h) => squash(h.name) === squash(title));
+	const earliest = (a: SgdbGame, b: SgdbGame) =>
+		(yearOf(a) ?? Infinity) - (yearOf(b) ?? Infinity);
+	const named = fitting(
+		hits.filter((h) => squash(h.name) === squash(title)),
+		years,
+	);
+	const same = years ? [...named].sort(earliest) : named;
 	const pool =
-		same.length > 0 ? same : hits.filter((h) => related(h.name, title));
+		same.length > 0
+			? same
+			: fitting(
+					hits.filter((h) => related(h.name, title)),
+					years,
+				);
 	return (
 		(year != null ? pool.find((h) => yearOf(h) === year) : undefined) ?? pool[0]
 	);
@@ -133,8 +209,8 @@ export const plugin = defineMetadataPlugin({
 	title: "SteamGridDB",
 	configSchema: Config,
 	matching: "search",
-	// 2: a hit must share every word of one name, so verdicts made before that re-resolve.
-	matcherVersion: 2,
+	// 3: console years and sequel numbers, so verdicts made before them re-resolve.
+	matcherVersion: 3,
 	offers: { art: ["portrait", "header", "hero", "logo"] },
 	notReady: (cfg) =>
 		cfg.apiKey.trim()
@@ -154,7 +230,12 @@ export const plugin = defineMetadataPlugin({
 				if (g) return toMatch(g);
 			}
 			const hits = yield* sgdb.search(entry.title);
-			const hit = bestHit(hits, entry.title, entry.release_year);
+			const hit = bestHit(
+				hits,
+				entry.title,
+				entry.release_year,
+				consoleYears(entry),
+			);
 			return hit ? toMatch(hit) : null;
 		}),
 	fetch: (match, _entry, cfg) =>

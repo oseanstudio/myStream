@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { LibraryEntry } from "@punktfunk/plugin-kit/metadata";
 import { Effect, Exit } from "effect";
-import { bestHit, pickGrid, steamAppid } from "../src/plugin.js";
+import { bestHit, consoleYears, pickGrid, steamAppid } from "../src/plugin.js";
 import { type Fetch, makeClient } from "../src/sgdb.js";
 
 const entry = (
@@ -59,6 +59,50 @@ describe("matching", () => {
 		expect(pick("Luigis Mansion 2 HD", "Luigi's Mansion 2 HD")).toBe(
 			"Luigi's Mansion 2 HD",
 		);
+	});
+
+	test("a sequel number has to match", () => {
+		const hits = [
+			{ id: 1, name: "Ratchet & Clank" },
+			{ id: 2, name: "Virtua Striker 2" },
+		];
+		expect(bestHit(hits, "Ratchet & Clank 2", undefined)).toBeUndefined();
+		expect(bestHit(hits, "Virtua Striker 2 '98", undefined)?.id).toBe(2);
+		expect(bestHit(hits, "Ratchet & Clank: Size Matters", undefined)?.id).toBe(
+			1,
+		);
+	});
+
+	test("a console prefers games from its own years, the earlier of one name", () => {
+		const y = (year: number) => Date.UTC(year, 5, 1) / 1000;
+		const mw = [
+			{ id: 2012, name: "Need for Speed: Most Wanted", release_date: y(2012) },
+			{ id: 2005, name: "Need for Speed: Most Wanted", release_date: y(2005) },
+		];
+		const ps2 = consoleYears(entry("custom:a", { platform: "PS2" }));
+		const ps3 = consoleYears(entry("custom:b", { platform: "PlayStation 3" }));
+		expect(bestHit(mw, "Need for Speed: Most Wanted", undefined, ps2)?.id).toBe(
+			2005,
+		);
+		expect(
+			bestHit(
+				mw,
+				"Need for Speed: Most Wanted - A Criterion Game",
+				undefined,
+				ps3,
+			)?.id,
+		).toBe(2012);
+		// No console, no reordering: a PC entry keeps the search's order.
+		expect(bestHit(mw, "Need for Speed: Most Wanted", undefined)?.id).toBe(
+			2012,
+		);
+		// A port keeps its original's older date and still gets its cover.
+		const switchYears = consoleYears(entry("custom:c", { platform: "Switch" }));
+		const go = [{ id: 7, name: "Go Vacation", release_date: y(2011) }];
+		expect(bestHit(go, "GO Vacation", undefined, switchYears)?.id).toBe(7);
+		expect(
+			consoleYears(entry("custom:d", { platform: "Model 3" })),
+		).toBeUndefined();
 	});
 
 	test("grids split into a preferred portrait and header", () => {
