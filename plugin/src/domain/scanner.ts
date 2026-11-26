@@ -219,6 +219,26 @@ export const resolveMarker = (
 	return step(dir, segments, 0);
 };
 
+/**
+ * Whether a matched folder is a Wii U update or DLC rather than a game: `code/app.xml` names the
+ * title, and type `0005000E` is an update, `0005000C` a DLC. Neither boots alone.
+ */
+const isWiiUAddOn = (fsx: ScanFs, markerPath: string): boolean => {
+	try {
+		const xml = fsx.readText(
+			nodePath.join(nodePath.dirname(markerPath), "app.xml"),
+		);
+		const id = /<title_id[^>]*>\s*([0-9a-f]{16})/i
+			.exec(xml)?.[1]
+			?.toLowerCase();
+		return (
+			id?.startsWith("0005000e") === true || id?.startsWith("0005000c") === true
+		);
+	} catch {
+		return false;
+	}
+};
+
 /** A directory the folder pass claimed as exactly one game. */
 interface FolderHit {
 	/** The game's own directory. */
@@ -251,7 +271,10 @@ const scanFolderShape = (
 			for (const marker of spec.markers) {
 				const found = resolveMarker(fsx, dir, marker);
 				if (found !== undefined) {
-					hits.push({ dir, launchPath: wantsFolder ? dir : found });
+					// An add-on stays claimed, so its files never list as games of their own.
+					if (!isWiiUAddOn(fsx, found)) {
+						hits.push({ dir, launchPath: wantsFolder ? dir : found });
+					}
 					claimed.add(dir);
 					return; // this directory IS the game — nothing below it is a separate title
 				}
