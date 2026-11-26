@@ -16,6 +16,7 @@ import * as path from "node:path";
 import {
 	defineLibraryPlugin,
 	isDir,
+	listDir,
 	readJsonCapped,
 } from "@punktfunk/plugin-kit/library";
 import type { ProviderEntry } from "@punktfunk/plugin-kit/wire";
@@ -104,8 +105,18 @@ const RUNNERS = [
 /** One of {@link RUNNERS} — the pair of files plus the runner id that ends up in every entry id. */
 export type Runner = (typeof RUNNERS)[number];
 
-/** Candidate Heroic config roots: XDG config dir, the classic path, Flatpak, macOS. */
+/**
+ * Candidate Heroic config roots: XDG config dir, the classic path, Flatpak, macOS. On Windows the
+ * runner is LocalService, whose own %AppData% holds nothing, so every profile's
+ * `AppData\Roaming\heroic` is tried and the first one the operator granted answers.
+ */
 const rootCandidates = (): string[] => {
+	if (process.platform === "win32") {
+		const users = `${process.env.SystemDrive ?? "C:"}\\Users`;
+		return listDir(users).map((name) =>
+			path.join(users, name, "AppData\\Roaming\\heroic"),
+		);
+	}
 	const out: string[] = [];
 	const xdg = process.env.XDG_CONFIG_HOME;
 	if (xdg) out.push(path.join(xdg, "heroic"));
@@ -260,9 +271,12 @@ const cachedInstallDirs = (root: string, r: Runner): string[] => {
 /**
  * Every folder this plugin reads: the Heroic roots themselves, then the folders holding the install
  * dirs their current state names. Roots are unfiltered so the host can tell a sandboxed `missing`
- * from absent.
+ * from absent. `p` is the path rules of the host's OS, which Heroic's own files are written in.
  */
-export const wantedDirs = (cfg: { configRoot?: string }): string[] => {
+export const wantedDirs = (
+	cfg: { configRoot?: string },
+	p: typeof path.win32 = path,
+): string[] => {
 	const roots = configCandidates(cfg);
 	return [
 		...new Set([
@@ -271,21 +285,30 @@ export const wantedDirs = (cfg: { configRoot?: string }): string[] => {
 				RUNNERS.flatMap((r) => [
 					...installedPaths(root, r.installed).values(),
 					...cachedInstallDirs(root, r),
-				]).map(installRoot),
+				]).map((dir) => installRoot(dir, p)),
 			),
 		]),
 	];
 };
 
+/** `X:\Users\<name>`: a Windows profile folder, which the host never grants. */
+const windowsProfile = (dir: string): boolean =>
+	/^[a-z]:\\users\\[^\\]+\\?$/i.test(path.win32.normalize(dir));
+
 /**
  * The folder to ask for one install dir: its parent, so one grant covers every game installed
- * beside it. The home folder and `/` are never granted, so a game directly in either asks for itself.
+ * beside it. A home folder and a filesystem root are never granted, so a game directly in either
+ * asks for itself. On Windows every profile folder counts as a home: the runner's own is not the
+ * player's.
  */
-export const installRoot = (dir: string): string => {
-	const parent = path.dirname(dir);
-	return parent === os.homedir() || parent === path.dirname(parent)
-		? dir
-		: parent;
+export const installRoot = (
+	dir: string,
+	p: typeof path.win32 = path,
+): string => {
+	const parent = p.dirname(dir);
+	const home =
+		p.sep === "\\" ? windowsProfile(parent) : parent === os.homedir();
+	return home || parent === p.dirname(parent) ? dir : parent;
 };
 
 /** The installed titles of one runner: its library cache, with install state from its own store. */

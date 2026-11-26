@@ -214,6 +214,45 @@ describe("folder requests", () => {
 		expect(installRoot("/mnt/games/Quail")).toBe("/mnt/games");
 	});
 
+	test("a Windows install path asks for its folder by win32 rules", () => {
+		const win = path.win32;
+		expect(installRoot("C:\\Users\\ann\\Games\\Heroic\\Quail", win)).toBe(
+			"C:\\Users\\ann\\Games\\Heroic",
+		);
+		expect(installRoot("D:/Games/Quail", win)).toBe("D:/Games");
+		// A profile folder or a drive root is never granted, so the game asks for itself.
+		expect(installRoot("C:\\Users\\ann\\Quail", win)).toBe(
+			"C:\\Users\\ann\\Quail",
+		);
+		expect(installRoot("d:\\Quail", win)).toBe("d:\\Quail");
+	});
+
+	test("Heroic's Windows state asks for the folder holding each game", () => {
+		const winRoot = fs.mkdtempSync(path.join(os.tmpdir(), "pf-heroic-win-"));
+		const put = (rel: string, doc: unknown) => {
+			const file = path.join(winRoot, rel);
+			fs.mkdirSync(path.dirname(file), { recursive: true });
+			fs.writeFileSync(file, JSON.stringify(doc));
+		};
+		put(LEGENDARY.installed, {
+			Quail: {
+				app_name: "Quail",
+				install_path: "C:\\Users\\ann\\Games\\Heroic\\Quail",
+			},
+		});
+		put(GOG.installed, {
+			installed: [{ appName: "1207658930", install_path: "D:/GOG/Witcher" }],
+		});
+		try {
+			const dirs = wantedDirs({ configRoot: winRoot }, path.win32);
+			expect(dirs).toContain("C:\\Users\\ann\\Games\\Heroic");
+			expect(dirs).toContain("D:/GOG");
+			expect(dirs).not.toContain("C:\\Users\\ann\\Games\\Heroic\\Quail");
+		} finally {
+			fs.rmSync(winRoot, { recursive: true, force: true });
+		}
+	});
+
 	test("ask for Heroic's macOS config root", () => {
 		expect(wantedDirs({})).toContain(
 			path.join(os.homedir(), "Library/Application Support/heroic"),
