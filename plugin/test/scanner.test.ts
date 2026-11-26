@@ -248,6 +248,26 @@ describe("scanRoot — folder-shaped platforms", () => {
 		expect(got.map((c) => c.relPath)).toEqual(["Base/DKC [ARKP01]"]);
 	});
 
+	test("a Switch dump named with its title id names the game, not its folder", () => {
+		const switchP = platform("switch");
+		const got = scan(
+			"/roms/switch",
+			{
+				"/roms/switch/Zelda SSHD/base/The Legend of Zelda Skyward Sword HD [01002DA013484000][v0].nsp":
+					"",
+				"/roms/switch/Smash/base/Smash Ultimate (01006A800016E000)(v0).nsp": "",
+			},
+			switchP,
+		);
+		expect(got.map((c) => [c.relPath, c.stem]).sort()).toEqual([
+			["Smash", "Smash"],
+			[
+				"Zelda SSHD",
+				"The Legend of Zelda Skyward Sword HD [01002DA013484000][v0]",
+			],
+		]);
+	});
+
 	test('markers ["*"] with minDepth 1 makes every subdirectory a game — never the root', () => {
 		const got = scan(
 			"/roms/scummvm",

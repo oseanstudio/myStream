@@ -67,9 +67,9 @@ export interface RomCandidate {
 	/** Lowercase extension of `absPath` (e.g. `.sfc`); `""` when the launch target is a directory. */
 	ext: string;
 	/**
-	 * The name fed to the title parser: a file's basename without extension, or — for a
-	 * folder-shaped title — the game folder's own name, which is the only human-readable name a
-	 * PS3/Wii U/Vita dump carries.
+	 * The name fed to the title parser: a file's basename without extension. A folder-shaped title
+	 * uses the game folder's own name, the only human-readable one a PS3/Wii U/Vita dump carries,
+	 * unless its launch file carries a Switch title id.
 	 */
 	stem: string;
 	/** True for `.zip`/`.7z` — gated on emulator archive support at reconcile time. */
@@ -450,13 +450,18 @@ export const scanRoot = (
 		// the root's own directory name so the entry still has a stable id and a title.
 		const rel = toPosix(nodePath.relative(rootDir, hit.dir));
 		const relPath = rel === "" ? nodePath.basename(rootDir) : rel;
+		// A Switch dump named with its 16-digit title id took its name from the game; the folder
+		// around it is whatever someone typed ("Zelda SSHD").
+		const launchStem = stemOf(hit.launchPath);
 		out.push({
 			platform: platform.id,
 			rootDir,
 			absPath: hit.launchPath,
 			relPath,
 			ext: hit.launchPath === hit.dir ? "" : extOf(hit.launchPath),
-			stem: nodePath.basename(hit.dir),
+			stem: /\[[0-9a-f]{16}\]/i.test(launchStem)
+				? launchStem
+				: nodePath.basename(hit.dir),
 			isArchive: false,
 			isFolder: true,
 			gameDir: hit.dir,
