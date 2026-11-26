@@ -13,6 +13,14 @@ Nothing to configure: it finds Heroic's config folder in the usual places (`$XDG
 `~/.config/heroic`, Flatpak) and reads the library caches from there. If yours lives somewhere else,
 set the path in **Library → Game sources → Heroic → Settings**.
 
+## Windows: the Heroic folders
+
+The plugin runner can't see into user profiles, so on Windows the plugin asks for each profile's
+`%AppData%\heroic` under **Library → Game sources**, and then for the folder holding the installed
+games (`%UserProfile%\Games\Heroic` by default). **Allow** both for the account that plays. One
+profile's library is listed: the first one it can read. Games start through `Heroic.exe`, found
+under `Program Files` or the account's `AppData\Local\Programs`.
+
 ## What it replaces
 
 Punktfunk used to scan Heroic from inside the host. This plugin is that scanner, lifted out — so you
