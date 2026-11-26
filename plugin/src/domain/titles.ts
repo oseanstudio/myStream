@@ -1,7 +1,7 @@
 // No-Intro / TOSEC title parsing (design §5, M2). A ROM filename like
 // `Chrono Trigger (USA) (Rev 1) [!].sfc` carries a base title plus parenthetical/bracket tags. We
 // derive two names from it:
-//   - **displayTitle** — the human title for the library grid (`Chrono Trigger`, article-normalized).
+//   - **displayTitle** — the human title for the library grid (`Chrono Trigger`; see `tidyTitle`).
 //   - **noIntroName** — the original stem WITH tags, which is exactly how libretro-thumbnails names its
 //     box-art files, so the art matcher (design §7) keys on it.
 // Region / revision are kept as metadata for the art matcher's fallback ladder and for optional
@@ -41,7 +41,7 @@ const REGIONS = new Set([
 ]);
 
 export interface ParsedTitle {
-	/** Human display title (article-normalized, whitespace-collapsed). */
+	/** Human display title (see `tidyTitle`). */
 	displayTitle: string;
 	/** The original filename stem (with tags) — the libretro-thumbnails art key. */
 	noIntroName: string;
@@ -69,6 +69,65 @@ const normalizeArticle = (title: string): string => {
 	return m?.[1] && m[2] ? `${m[2]} ${m[1]}` : title;
 };
 
+/** A licensor's name ahead of the game's own (`Disney-Pixar Cars`): catalogs file it as `Cars`. */
+const BRAND_RE =
+	/^(?:Disney[-•·/ ]?Pixar|DreamWorks|Nickelodeon|Nick)\s+(?=\S)/i;
+
+const SMALL_WORDS = new Set([
+	"a",
+	"an",
+	"and",
+	"at",
+	"by",
+	"for",
+	"in",
+	"of",
+	"on",
+	"or",
+	"the",
+	"to",
+]);
+const isLoud = (word: string): boolean => /^[A-Z]{2,}[.!?]*$/.test(word);
+const capitalize = (word: string): string =>
+	word.charAt(0).toUpperCase() + word.slice(1);
+
+/**
+ * "MARIO KART 8" → "Mario Kart 8", the capitals Wii U dumps carry. Only a title in capitals or a run
+ * of two capital words changes, so "LEGO Batman" keeps its brand. A word of three letters or fewer
+ * stays (NES, HD), and so does a Roman numeral.
+ */
+const unshout = (title: string): string => {
+	const words = title.split(" ");
+	const loud = words.map(isLoud);
+	const allLoud = !/[a-z]/.test(title);
+	return words
+		.map((word, i) => {
+			if (!loud[i] || !(allLoud || loud[i - 1] || loud[i + 1])) return word;
+			const lower = word.toLowerCase();
+			const letters = lower.replace(/[^a-z]/g, "");
+			if (SMALL_WORDS.has(letters)) return i === 0 ? capitalize(lower) : lower;
+			return letters.length <= 3 || /^[ivxlcdm]+$/.test(letters)
+				? word
+				: capitalize(lower);
+		})
+		.join(" ");
+};
+
+/**
+ * The name a person reads: "Disney-Pixar Toy Story 2 - Buzz Lightyear to the Rescue!" →
+ * "Toy Story 2: Buzz Lightyear to the Rescue!". No-Intro writes ` - ` where the box has a colon and
+ * moves the article behind the title's first part; a trailing `v1.004` is a build, not the name.
+ */
+const tidyTitle = (base: string): string => {
+	const plain = base.replace(BRAND_RE, "").replace(/\s+v\d+(?:\.\d+)+$/i, "");
+	const dash = plain.indexOf(" - ");
+	const named =
+		dash < 0
+			? normalizeArticle(plain)
+			: `${normalizeArticle(plain.slice(0, dash))}: ${plain.slice(dash + 3)}`;
+	return unshout(named);
+};
+
 /**
  * Parse a ROM basename (WITHOUT its extension) into a display title + metadata. `stem` is the file
  * name minus extension; for disc sets it is the `.m3u`/`.cue` stem.
@@ -83,8 +142,7 @@ export const parseTitle = (stem: string): ParsedTitle => {
 	// Base title = everything before the first tag opener.
 	const openIdx = noIntroName.search(/\s*[([]/);
 	let base = openIdx >= 0 ? noIntroName.slice(0, openIdx) : noIntroName;
-	base = base.replace(/_/g, " ").replace(/\s+/g, " ").trim();
-	base = normalizeArticle(base);
+	base = tidyTitle(base.replace(/_/g, " ").replace(/\s+/g, " ").trim());
 
 	const regions: string[] = [];
 	let revision: string | undefined;
