@@ -1,6 +1,6 @@
 // The SteamGridDB source: covers, heroes and logos for every game in the library. It finds a game by
-// the operator's pin, the entry's SteamGridDB id, its Steam appid, then a title search that prefers
-// an exact name and the entry's release year.
+// the operator's pin, the entry's SteamGridDB id, its Steam appid, then a title search that takes
+// the same name, else a hit holding every word of the title or held by it.
 import {
 	defineMetadataPlugin,
 	type Image,
@@ -64,20 +64,39 @@ const labelOf = (g: SgdbGame): string => {
 	return year ? `${g.name} (${year})` : g.name;
 };
 
+/** Lower case without accents or apostrophes: "Pokémon" is "pokemon", "Bowser's" is "bowsers". */
 const normalize = (s: string): string =>
 	s
+		.normalize("NFD")
+		.replace(/\p{M}/gu, "")
 		.toLowerCase()
+		.replace(/['’]/g, "")
 		.replace(/[^a-z0-9]+/g, " ")
 		.trim();
 
-/** Among search hits: the same name first, then the entry's year, then the first hit. */
+/** "LocoRoco" and "Loco Roco" are one name. */
+const squash = (s: string): string => normalize(s).replace(/ /g, "");
+
+/** One name holds every word of the other: "SpikeOut" and "Spikeout: Final Edition". */
+const related = (a: string, b: string): boolean => {
+	const wa = new Set(normalize(a).split(" "));
+	const wb = new Set(normalize(b).split(" "));
+	return [...wa].every((w) => wb.has(w)) || [...wb].every((w) => wa.has(w));
+};
+
+/**
+ * Among search hits: the same name first, then the first related one in the search's order, the
+ * entry's year deciding within either. A hit that only shares a word ("Disney", "Start") is another
+ * game, and no cover beats its cover.
+ */
 export const bestHit = (
 	hits: ReadonlyArray<SgdbGame>,
 	title: string,
 	year: number | null | undefined,
 ): SgdbGame | undefined => {
-	const same = hits.filter((h) => normalize(h.name) === normalize(title));
-	const pool = same.length > 0 ? same : hits;
+	const same = hits.filter((h) => squash(h.name) === squash(title));
+	const pool =
+		same.length > 0 ? same : hits.filter((h) => related(h.name, title));
 	return (
 		(year != null ? pool.find((h) => yearOf(h) === year) : undefined) ?? pool[0]
 	);
@@ -114,6 +133,8 @@ export const plugin = defineMetadataPlugin({
 	title: "SteamGridDB",
 	configSchema: Config,
 	matching: "search",
+	// 2: a hit must share every word of one name, so verdicts made before that re-resolve.
+	matcherVersion: 2,
 	offers: { art: ["portrait", "header", "hero", "logo"] },
 	notReady: (cfg) =>
 		cfg.apiKey.trim()

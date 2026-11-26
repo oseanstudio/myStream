@@ -22,7 +22,7 @@ describe("matching", () => {
 		expect(steamAppid(entry("custom:abc"))).toBeUndefined();
 	});
 
-	test("the same name wins, then the entry's year, then the first hit", () => {
+	test("the same name wins, then the entry's year, then the first related hit", () => {
 		const y = (year: number) => Date.UTC(year, 5, 1) / 1000;
 		const hits = [
 			{ id: 1, name: "Hades II", release_date: y(2024) },
@@ -31,8 +31,34 @@ describe("matching", () => {
 		];
 		expect(bestHit(hits, "Hades", undefined)?.id).toBe(2);
 		expect(bestHit(hits, "Hades", 2020)?.id).toBe(3);
-		expect(bestHit(hits, "Something else", 2024)?.id).toBe(1);
+		expect(bestHit(hits, "Something else", 2024)).toBeUndefined();
 		expect(bestHit([], "Hades", 2018)).toBeUndefined();
+	});
+
+	test("a hit that only shares a word is another game", () => {
+		const named = (...names: string[]) =>
+			names.map((name, i) => ({ id: i + 1, name }));
+		const pick = (title: string, ...names: string[]) =>
+			bestHit(named(...names), title, undefined)?.name;
+		expect(
+			pick("Start the Party!", "Let's Start Managing the Department!"),
+		).toBeUndefined();
+		expect(
+			pick("Disney-Pixar Cars", "Disney•Pixar Brave: The Video Game"),
+		).toBeUndefined();
+		expect(
+			pick("Toy Story 3", "Toy Story 3: The Video Game", "Toy Story"),
+		).toBe("Toy Story 3: The Video Game");
+		expect(pick("Spikeout: Final Edition", "SpikeOut")).toBe("SpikeOut");
+		expect(pick("Loco Roco", "LocoRoco 2", "LocoRoco", "LOCO")).toBe(
+			"LocoRoco",
+		);
+		expect(pick("Pokemon Sword", "Pokémon Shield", "Pokémon Sword")).toBe(
+			"Pokémon Sword",
+		);
+		expect(pick("Luigis Mansion 2 HD", "Luigi's Mansion 2 HD")).toBe(
+			"Luigi's Mansion 2 HD",
+		);
 	});
 
 	test("grids split into a preferred portrait and header", () => {
