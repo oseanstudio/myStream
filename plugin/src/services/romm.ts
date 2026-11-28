@@ -4,6 +4,7 @@
 // the platform's firmware, installs the title's add-ons and brings its saves down.
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { type FolderFs, localFolder } from "@punktfunk/plugin-kit";
 import type { Config, Skipped } from "@rom-manager/contract";
 import { Effect, Result } from "effect";
 import type { Registry } from "../domain/registry.js";
@@ -27,12 +28,16 @@ import {
 	type Layout,
 	layoutOf,
 	missing,
+	noSizes,
+	platformDir,
+	sizesIn,
 	writePlaylist,
 } from "../domain/romm/layout.js";
 import { localCopies } from "../domain/romm/link.js";
 import type { RomCandidate } from "../domain/scanner.js";
 import type { Activity } from "./activity.js";
 import type { Cache } from "./cache.js";
+import { hostReadable } from "./folders.js";
 import type { HostEmulators } from "./host.js";
 import { type Profile, pullSaves } from "./saves.js";
 
@@ -82,6 +87,7 @@ export const scanRomm = (
 	registry: Registry,
 	fetchImpl?: Fetch,
 	local: ReadonlyArray<RomCandidate> = [],
+	folderOf: (dir: string) => FolderFs = () => localFolder(),
 ): Effect.Effect<RommScan> =>
 	Effect.gen(function* () {
 		const out: RommScan = {
@@ -200,12 +206,27 @@ export const scanRomm = (
 					});
 				}
 			}
+			const listed = roms.filter(
+				(x) => !copies.has(x.id) && !noFiles.has(x.id),
+			);
+			// One listing per platform folder says which titles are downloaded.
+			const sizes = yield* sizesIn(folderOf(r.root), [
+				...new Set(listed.map((rom) => platformDir(rom, r.root))),
+			]).pipe(
+				Effect.catch((e) =>
+					Effect.sync(() => {
+						out.lines.push(`romm ${r.base}: ${e.message}`);
+						return noSizes;
+					}),
+				),
+			);
 			const built = rommCandidates({
-				roms: roms.filter((x) => !copies.has(x.id) && !noFiles.has(x.id)),
+				roms: listed,
 				base: r.base,
 				serverKey: r.key,
 				root: r.root,
 				registry,
+				sizes,
 			});
 			out.candidates.push(...built.candidates);
 			out.skipped.push(...built.skipped);
@@ -277,8 +298,8 @@ export const inFlight = new Map<string, Job>();
 /** What a download tells its caller as it goes. */
 export interface DownloadHooks {
 	readonly progress?: (job: Job) => void;
-	/** Once it ends: `error` absent when every file arrived. */
-	readonly end?: (job: Job, error?: unknown) => void;
+	/** Once it ends: `error` absent when every file arrived. The job is done when this is. */
+	readonly end?: (job: Job, error?: unknown) => void | Promise<void>;
 }
 
 /** Sum of a layout's known file sizes. */
@@ -286,9 +307,9 @@ export const sizeOf = (layout: Layout): number =>
 	layout.files.reduce((n, f) => n + Math.max(0, f.size), 0);
 
 /**
- * Fetch whatever of `layout` is missing, then write its playlist. `onProgress` hears the title's
- * bytes on disk (files already there count in full) and which file it is on, when there are
- * several.
+ * Fetch whatever of `layout` is missing into `folder`, then write its playlist. `onProgress`
+ * hears the title's bytes on disk (files already there count in full) and which file it is on,
+ * when there are several.
  */
 export const fetchFiles = async (
 	client: Pick<RommClient, "download">,
@@ -297,38 +318,46 @@ export const fetchFiles = async (
 	opts: {
 		signal?: AbortSignal;
 		onProgress?: (done: number, total: number, phase?: string) => void;
+		folder?: FolderFs;
 	} = {},
 ): Promise<void> => {
+	const folder = opts.folder ?? localFolder();
 	const total = sizeOf(layout);
-	const todo = missing(layout);
+	const todo = missing(
+		layout,
+		await Effect.runPromise(sizesIn(folder, [layout.dir])),
+	);
 	let base = total - todo.reduce((n, f) => n + Math.max(0, f.size), 0);
 	const count = layout.files.length;
 	for (const [i, f] of todo.entries()) {
 		const name = encodeURIComponent(f.rel.split("/").pop() ?? f.rel);
 		const phase =
 			count > 1 ? `File ${count - todo.length + i + 1} of ${count}` : undefined;
+		opts.signal?.throwIfAborted();
 		await client.download(
 			f.id !== undefined
 				? `/api/roms/${f.id}/files/content/${name}`
 				: `/api/roms/${romId}/content/${name}`,
-			`${layout.dir}/${f.rel}`,
+			path.join(layout.dir, f.rel),
 			{
 				...(opts.signal ? { signal: opts.signal } : {}),
 				onBytes: (n) => opts.onProgress?.(base + n, total, phase),
+				folder,
 			},
 		);
 		base += Math.max(0, f.size);
 	}
-	writePlaylist(layout);
+	await Effect.runPromise(writePlaylist(layout, folder));
 };
 
-/** `rom`'s download, started unless one already runs for `id`. */
+/** `rom`'s download into `folder`, started unless one already runs for `id`. */
 export const startDownload = (
 	id: string,
 	client: Pick<RommClient, "download">,
 	rom: Rom,
 	layout: Layout,
 	hooks: DownloadHooks = {},
+	folder?: FolderFs,
 ): Job => {
 	const running = inFlight.get(id);
 	if (running) return running;
@@ -344,11 +373,12 @@ export const startDownload = (
 			job.phase = phase;
 			hooks.progress?.(job);
 		},
+		...(folder ? { folder } : {}),
 	})
 		.then(
 			() => hooks.end?.(job),
-			(e) => {
-				hooks.end?.(job, e);
+			async (e) => {
+				await hooks.end?.(job, e);
 				throw e;
 			},
 		)
@@ -384,6 +414,8 @@ export interface HoldDeps {
 		externalId: string,
 		platform: string,
 	) => Effect.Effect<string | undefined>;
+	/** The way to a configured folder; the plugin's own disk by default. */
+	readonly folderOf?: (path: string) => FolderFs;
 }
 
 /** A folder game's launch file is the one its platform's marker names (`code/*.rpx`). */
@@ -481,38 +513,6 @@ const stageFirmware = (client: RommClient, platformId: number, dir: string) =>
 		}
 		return files.length;
 	});
-
-/** Files of `bios/<platform>` in a library folder, staged for the host like a server's. */
-export const stageLocalBios = (
-	biosDirs: ReadonlyArray<string>,
-	dir: string,
-) => {
-	let n = 0;
-	for (const from of biosDirs) {
-		let names: string[] = [];
-		try {
-			names = fs.readdirSync(from);
-		} catch {
-			continue;
-		}
-		for (const name of names) {
-			const src = path.join(from, name);
-			try {
-				if (!fs.statSync(src).isFile()) continue;
-				fs.mkdirSync(dir, { recursive: true });
-				const dest = path.join(dir, name);
-				if (
-					!fs.existsSync(dest) ||
-					fs.statSync(dest).size !== fs.statSync(src).size
-				) {
-					fs.copyFileSync(src, dest);
-				}
-				n++;
-			} catch {}
-		}
-	}
-	return n;
-};
 
 /**
  * A title's add-ons handed to its emulator once each: `files` are absolute paths by kind. What
@@ -627,7 +627,13 @@ export const rommHold = (
 		const layout = copy
 			? undefined
 			: layoutOf(rom, r.root, platform.folder?.markers);
-		if (layout && missing(layout).length > 0) {
+		const folderOf = deps.folderOf ?? (() => localFolder());
+		const sizes = layout
+			? yield* sizesIn(folderOf(r.root), [layout.dir]).pipe(
+					Effect.orElseSucceed(() => noSizes),
+				)
+			: noSizes;
+		if (layout && missing(layout, sizes).length > 0) {
 			deps.activity.add({
 				level: "warn",
 				game: externalId,
@@ -652,11 +658,15 @@ export const rommHold = (
 					title: title(rom),
 					emulator,
 					platform: platform.id,
-					files: Object.fromEntries(
-						Object.entries(layout.addons).map(([k, rels]) => [
-							k,
-							(rels ?? []).map((rel) => path.join(layout.dir, rel)),
-						]),
+					files: yield* hostReadable(
+						Object.fromEntries(
+							Object.entries(layout.addons).map(([k, rels]) => [
+								k,
+								(rels ?? []).map((rel) => path.join(layout.dir, rel)),
+							]),
+						),
+						folderOf,
+						deps.stateDir,
 					),
 				},
 				deps,

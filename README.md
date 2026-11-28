@@ -17,7 +17,7 @@ Think of it as [Steam ROM Manager](https://github.com/SteamGridDB/steam-rom-mana
   (`punktfunk-scripting`) enabled: it serves the emulator registry and the `emulator` launch kind.
   An older host keeps 0.13.
 - [Bun](https://bun.sh) (the runner is Bun).
-- `@punktfunk/host` **≥ 0.4.1** and `@punktfunk/plugin-kit` **≥ 0.13.1**, shared with the runner.
+- `@punktfunk/host` **≥ 0.4.1** and `@punktfunk/plugin-kit` **≥ 0.16.0**, shared with the runner.
 
 ## Install
 
@@ -66,6 +66,11 @@ bunx punktfunk-plugin-rom-manager detect     # the emulators the host has
 bunx punktfunk-plugin-rom-manager preview    # the desired library (no host write)
 bunx punktfunk-plugin-rom-manager sync       # reconcile into the live library
 ```
+
+On a Windows host a folder can be a mapped drive or a share (`Z:\roms`, `\\nas\games\roms`).
+Punktfunk opens it as the person signed in on the host, and games launch from it as you wrote
+it. While nobody is signed in there, or the share doesn't answer, its games stay listed as last
+seen and **Home** says so. A folder the host turns down shows there too, with the reason.
 
 ## RomM servers
 
@@ -219,7 +224,7 @@ before a UI change and after: the diff is the review. Both the stories and the s
 offline — fixture cover art is inline SVG precisely so a missing network cannot masquerade as a
 visual regression. CI builds Storybook on every push, so a story that stops rendering fails there.
 
-Requires `@punktfunk/host` ≥ 0.4.1 and `@punktfunk/plugin-kit` ≥ 0.13.1 at runtime (shared with the
+Requires `@punktfunk/host` ≥ 0.4.1 and `@punktfunk/plugin-kit` ≥ 0.16.0 at runtime (shared with the
 runner, not bundled). `@unom/*` + `@effect/atom-react` are build-time only — the SPA ships as static
 assets, so the published plugin carries no UI runtime dependencies.
 

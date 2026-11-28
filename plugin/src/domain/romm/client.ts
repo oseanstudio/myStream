@@ -1,11 +1,11 @@
 // The RomM API calls this plugin makes, with a client token (`rmm_…`) as the bearer. Listing is
 // paged by `limit`/`offset`; a ROM's files are downloaded one by one, so a disc set keeps its own
 // file names and a `.cue` still finds its tracks. A cut download resumes from its `.part`.
-import * as fs from "node:fs";
 import * as path from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { Schema } from "effect";
+import { type FolderFs, localFolder } from "@punktfunk/plugin-kit";
+import { Effect, Schema } from "effect";
 
 const TIMEOUT_MS = 30_000;
 const MAX_JSON_BYTES = 64 * 1024 * 1024;
@@ -584,21 +584,26 @@ export const makeClient = (
 		 * Save one file to `dest` through a `.part` file, so a cut download never looks complete,
 		 * and resume from that `.part` when one is there. No timeout: a disc image over a slow link
 		 * takes as long as it takes. `signal` stops it with the `.part` kept; `onBytes` hears the
-		 * file's bytes on disk so far, resumed ones included.
+		 * file's bytes on disk so far, resumed ones included. `folder` holds `dest`.
 		 */
 		download: async (
 			p: string,
 			dest: string,
-			opts: { signal?: AbortSignal; onBytes?: (bytes: number) => void } = {},
+			opts: {
+				signal?: AbortSignal;
+				onBytes?: (bytes: number) => void;
+				folder?: FolderFs;
+			} = {},
 		): Promise<void> => {
-			fs.mkdirSync(path.dirname(dest), { recursive: true });
+			const folder = opts.folder ?? localFolder();
+			await Effect.runPromise(folder.mkdir(path.dirname(dest)));
 			const part = `${dest}.part`;
-			let have = 0;
-			try {
-				have = fs.statSync(part).size;
-			} catch {
-				have = 0;
-			}
+			const have = await Effect.runPromise(
+				folder.stat(part).pipe(
+					Effect.map((s) => s?.size ?? 0),
+					Effect.orElseSucceed(() => 0),
+				),
+			);
 			const res = await get(
 				p,
 				have > 0 ? { range: `bytes=${have}-` } : {},
@@ -620,16 +625,16 @@ export const makeClient = (
 				const from = Readable.fromWeb(
 					res.body as import("node:stream/web").ReadableStream,
 				);
-				const to = fs.createWriteStream(part, { flags: append ? "a" : "w" });
+				const to = folder.createWriteStream(part, { append });
 				if (opts.signal) {
 					await pipeline(from, counted, to, { signal: opts.signal });
 				} else {
 					await pipeline(from, counted, to);
 				}
 			} else {
-				fs.writeFileSync(part, "");
+				await Effect.runPromise(folder.writeFile(part, ""));
 			}
-			fs.renameSync(part, dest);
+			await Effect.runPromise(folder.rename(part, dest));
 		},
 	};
 };

@@ -9,6 +9,7 @@ import {
 	rommCandidates,
 } from "../src/domain/romm/candidates.js";
 import type { Rom } from "../src/domain/romm/client.js";
+import { noSizes } from "../src/domain/romm/layout.js";
 import { registryWith } from "./registry.js";
 
 const RA: DetectedEmulator = {
@@ -62,6 +63,7 @@ const build = (roms: Rom[]) =>
 		serverKey: "romm.lan",
 		root: "/dl",
 		registry: registryWith("retroarch", "pcsx2"),
+		sizes: noSizes,
 	});
 
 const desired = (roms: Rom[], detected: DetectedEmulator[]) => {

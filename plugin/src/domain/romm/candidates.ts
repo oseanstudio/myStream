@@ -6,7 +6,7 @@ import type { Skipped } from "@rom-manager/contract";
 import type { Registry } from "../registry.js";
 import type { RemoteTitle, RomCandidate } from "../scanner.js";
 import type { Rom } from "./client.js";
-import { isComplete, type Layout, layoutOf } from "./layout.js";
+import { isComplete, type Layout, layoutOf, type Sizes } from "./layout.js";
 
 const ARCHIVE_EXTS = new Set([".zip", ".7z"]);
 
@@ -58,7 +58,8 @@ export const platformOfRom = (registry: Registry, rom: Rom) =>
 
 /**
  * Every ROM of a server as a candidate. A ROM on a system the registry lacks, one RomM lost from
- * its disk, or one whose file names are unsafe is reported, not listed.
+ * its disk, or one whose file names are unsafe is reported, not listed. `sizes` are the files in
+ * the download folder.
  */
 export const rommCandidates = (params: {
 	roms: ReadonlyArray<Rom>;
@@ -66,8 +67,9 @@ export const rommCandidates = (params: {
 	serverKey: string;
 	root: string;
 	registry: Registry;
+	sizes: Sizes;
 }): RommCandidates => {
-	const { roms, base, serverKey, root, registry } = params;
+	const { roms, base, serverKey, root, registry, sizes } = params;
 	const candidates: RomCandidate[] = [];
 	const skipped: Skipped[] = [];
 	for (const rom of roms) {
@@ -172,7 +174,7 @@ export const rommCandidates = (params: {
 							},
 						}
 					: {}),
-				install: installOf(layout, rom, root),
+				install: installOf(layout, rom, root, sizes),
 			},
 		});
 	}
@@ -184,12 +186,13 @@ const installOf = (
 	layout: Layout,
 	rom: Rom,
 	root: string,
+	sizes: Sizes,
 ): NonNullable<RemoteTitle["install"]> => {
 	const size =
 		layout.files.reduce((n, f) => n + Math.max(0, f.size), 0) ||
 		(rom.fs_size_bytes ?? 0);
 	return {
-		state: isComplete(layout) ? "installed" : "missing",
+		state: isComplete(layout, sizes) ? "installed" : "missing",
 		...(size > 0 ? { size_bytes: size } : {}),
 		target: root,
 	};

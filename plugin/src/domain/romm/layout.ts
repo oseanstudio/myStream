@@ -1,8 +1,14 @@
 // A RomM ROM on this host's disk: which of its files are the game, where each one goes under the
 // download folder, the one the emulator opens, and whether the download is complete. A disc set
 // with no playlist gets one written, so RetroArch can swap discs.
-import * as fs from "node:fs";
 import * as path from "node:path";
+import {
+	type FolderError,
+	type FolderFs,
+	type FolderUnreachable,
+	localFolder,
+} from "@punktfunk/plugin-kit";
+import { Effect } from "effect";
 import { type DirEnt, resolveMarker, type ScanFs } from "../scanner.js";
 import type { Rom } from "./client.js";
 
@@ -88,6 +94,10 @@ export const safeRel = (rel: string): string | undefined => {
 const folderName = (s: string): string =>
 	s.replace(/[^A-Za-z0-9._-]+/g, "_") || "roms";
 
+/** `<download folder>/<platform folder>`: where a platform's titles download. */
+export const platformDir = (rom: Rom, root: string): string =>
+	path.join(root, folderName(rom.platform_fs_slug));
+
 /**
  * The game's files, or `undefined` when none would be safe to write. `markers` are the platform's
  * folder markers: on a folder-shaped system the file one names is what the emulator opens.
@@ -97,7 +107,7 @@ export const layoutOf = (
 	root: string,
 	markers: ReadonlyArray<string> = [],
 ): Layout | undefined => {
-	const dir = path.join(root, folderName(rom.platform_fs_slug), String(rom.id));
+	const dir = path.join(platformDir(rom, root), String(rom.id));
 	const base = rom.full_path ?? "";
 	const relOf = (f: { full_path: string; file_name: string }) =>
 		safeRel(
@@ -158,24 +168,62 @@ export const layoutOf = (
 	return target ? withAddons({ dir, files, target }) : undefined;
 };
 
+/** A file's size by absolute path; `undefined` when no file is there. */
+export type Sizes = (file: string) => number | undefined;
+
+export const noSizes: Sizes = () => undefined;
+
+/** The sizes of every file under `dirs`, one listing each. A folder that isn't there holds none. */
+export const sizesIn = (
+	folder: FolderFs,
+	dirs: ReadonlyArray<string>,
+): Effect.Effect<Sizes, FolderUnreachable> =>
+	Effect.forEach(
+		dirs,
+		(dir) =>
+			folder.tree(dir, 32).pipe(
+				Effect.map((t) =>
+					t.entries.flatMap((e) =>
+						e.dir ? [] : [[path.join(dir, e.path), e.size] as const],
+					),
+				),
+				Effect.catch((e: FolderError) =>
+					e._tag === "FolderUnreachable" ? Effect.fail(e) : Effect.succeed([]),
+				),
+			),
+		{ concurrency: 4 },
+	).pipe(
+		Effect.map((lists) => {
+			const by = new Map(lists.flat());
+			return (file: string) => by.get(path.normalize(file));
+		}),
+	);
+
 /** The files still missing or short. */
-export const missing = (l: Layout): LocalFile[] =>
+export const missing = (l: Layout, sizes: Sizes): LocalFile[] =>
 	l.files.filter((f) => {
-		try {
-			const st = fs.statSync(path.join(l.dir, f.rel));
-			return !(st.isFile() && (f.size <= 0 || st.size === f.size));
-		} catch {
-			return true;
-		}
+		const size = sizes(path.join(l.dir, f.rel));
+		return size === undefined || (f.size > 0 && size !== f.size);
 	});
 
 /** Every file there at its full size, and the playlist written. */
-export const isComplete = (l: Layout): boolean =>
-	missing(l).length === 0 &&
-	(!l.playlist || fs.existsSync(path.join(l.dir, l.target)));
+export const isComplete = (l: Layout, sizes: Sizes): boolean =>
+	missing(l, sizes).length === 0 &&
+	(!l.playlist || sizes(path.join(l.dir, l.target)) !== undefined);
 
-export const writePlaylist = (l: Layout): void => {
-	if (!l.playlist) return;
-	fs.mkdirSync(l.dir, { recursive: true });
-	fs.writeFileSync(path.join(l.dir, l.target), `${l.playlist.join("\n")}\n`);
-};
+export const writePlaylist = (
+	l: Layout,
+	folder: FolderFs = localFolder(),
+): Effect.Effect<void, FolderError> =>
+	l.playlist
+		? folder
+				.mkdir(l.dir)
+				.pipe(
+					Effect.andThen(
+						folder.writeFile(
+							path.join(l.dir, l.target),
+							`${l.playlist.join("\n")}\n`,
+						),
+					),
+				)
+		: Effect.void;

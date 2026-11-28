@@ -2,12 +2,15 @@ import { afterAll, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { localFolder } from "@punktfunk/plugin-kit";
+import { Effect } from "effect";
 import type { Rom, RomFile } from "../src/domain/romm/client.js";
 import {
 	isComplete,
 	layoutOf,
 	missing,
 	safeRel,
+	sizesIn,
 	writePlaylist,
 } from "../src/domain/romm/layout.js";
 import { registryWith } from "./registry.js";
@@ -190,21 +193,25 @@ describe("on disk", () => {
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), "romm-"));
 	afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
 
-	test("complete once every file has its size and the playlist is written", () => {
+	test("complete once every file has its size and the playlist is written", async () => {
 		const l = layoutOf(
 			rom({ files: [file(1, "Disc 1.chd"), file(2, "Disc 2.chd")] }),
 			root,
 		);
 		if (!l) throw new Error("no layout");
-		expect(missing(l).map((f) => f.rel)).toEqual(["Disc 1.chd", "Disc 2.chd"]);
+		const sizes = () => Effect.runPromise(sizesIn(localFolder(), [l.dir]));
+		expect(missing(l, await sizes()).map((f) => f.rel)).toEqual([
+			"Disc 1.chd",
+			"Disc 2.chd",
+		]);
 		fs.mkdirSync(l.dir, { recursive: true });
 		fs.writeFileSync(path.join(l.dir, "Disc 1.chd"), "abc");
 		fs.writeFileSync(path.join(l.dir, "Disc 2.chd"), "ab");
-		expect(missing(l).map((f) => f.rel)).toEqual(["Disc 2.chd"]);
+		expect(missing(l, await sizes()).map((f) => f.rel)).toEqual(["Disc 2.chd"]);
 		fs.writeFileSync(path.join(l.dir, "Disc 2.chd"), "abc");
-		expect(isComplete(l)).toBe(false);
-		writePlaylist(l);
-		expect(isComplete(l)).toBe(true);
+		expect(isComplete(l, await sizes())).toBe(false);
+		await Effect.runPromise(writePlaylist(l));
+		expect(isComplete(l, await sizes())).toBe(true);
 		expect(fs.readFileSync(path.join(l.dir, l.target), "utf8")).toBe(
 			"Disc 1.chd\nDisc 2.chd\n",
 		);

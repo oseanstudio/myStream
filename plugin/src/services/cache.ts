@@ -93,6 +93,25 @@ export const CacheSchema = Schema.Struct({
 			}),
 		),
 	),
+	/** Each root's titles from its last scan, by folder: what a root that can't be read lists. */
+	listings: Schema.optionalKey(
+		Schema.Record(
+			Schema.String,
+			Schema.Array(
+				Schema.Struct({
+					platform: Schema.String,
+					rootDir: Schema.String,
+					absPath: Schema.String,
+					relPath: Schema.String,
+					ext: Schema.String,
+					stem: Schema.String,
+					isArchive: Schema.Boolean,
+					isFolder: Schema.Boolean,
+					gameDir: Schema.String,
+				}),
+			),
+		),
+	),
 	/** Add-ons installed into an emulator, by `<emulator>/<file path>@<size>`. */
 	addons: Schema.optionalKey(Schema.Record(Schema.String, Schema.Number)),
 	/** The last list each RomM server gave, by server key: what a launch or an outage falls back to. */

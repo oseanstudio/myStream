@@ -7,8 +7,12 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as nodePath from "node:path";
 import {
+	type AccessRequestOutcome,
+	type FolderFs,
+	folderFor,
 	HostClient,
 	type LastSync,
+	localFolder,
 	makeSyncEngine,
 	ProviderClient,
 	requestAccess,
@@ -21,7 +25,6 @@ import {
 	type DetectedEmulator,
 	type EngineStatus,
 	type RegistryPayload,
-	type RomRoot,
 	resolveConfig,
 	type SyncReport,
 } from "@rom-manager/contract";
@@ -32,15 +35,15 @@ import { makeRegistry, type Registry } from "../domain/registry.js";
 import {
 	inside,
 	libraryFolders,
-	libraryRoots,
 	listedOnly,
 	platformOfFolder,
 	systemRoots,
 	withCommonLibraries,
 } from "../domain/romm/library.js";
-import { type RomCandidate, realScanFs, scanRoot } from "../domain/scanner.js";
+import { type DirEnt, realScanFs, type ScanFs } from "../domain/scanner.js";
 import { type Cache, RomCache } from "./cache.js";
 import { RomConfig } from "./config.js";
+import { holderOf, listFolders, type Unread } from "./folders.js";
 import { makeHostEmulators } from "./host.js";
 import { hostIdsOf, localIdsOf, scanRomm } from "./romm.js";
 
@@ -59,14 +62,20 @@ export interface Computed {
 }
 
 /** A title's add-on files on disk, found beside a folder game (`update/`, `dlc/`). */
-export type LocalAddons = Partial<Record<"update" | "dlc", string[]>>;
+export type LocalAddons = Partial<
+	Record<"update" | "dlc", ReadonlyArray<string>>
+>;
 
 export interface RomSyncService {
 	readonly engine: SyncEngine<SyncReport>;
 	/** The last compute's entries, report and titles; a compute when there is none yet. */
 	readonly preview: Effect.Effect<Computed, unknown>;
-	/** The host's answer for each folder this plugin asked to reach, by folder. */
+	/** The host's answer for each folder this plugin asked to reach, by folder as configured. */
 	readonly access: Effect.Effect<Record<string, string>>;
+	/** The way to a path under a configured folder: the host's for a network folder. */
+	readonly folderOf: (path: string) => FolderFs;
+	/** Folders the last scan couldn't read, listing what they listed before. */
+	readonly unread: Effect.Effect<Record<string, Unread>>;
 	/** The host's registry, with each platform's default on this host. */
 	readonly registry: Effect.Effect<Registry, unknown>;
 	/** The copies the host has, fresh. */
@@ -93,41 +102,33 @@ export class RomSync extends Context.Service<RomSync, RomSyncService>()(
 	> = Layer.effect(RomSync)(make());
 }
 
-const subfolders = (dir: string): string[] => {
-	try {
-		return fs
-			.readdirSync(dir, { withFileTypes: true })
-			.filter((e) => e.isDirectory() && !e.name.startsWith("."))
-			.map((e) => e.name);
-	} catch {
-		return [];
-	}
-};
-
-const filesUnder = (dir: string): string[] => {
+const filesUnder = (fsx: ScanFs, dir: string): string[] => {
 	const out: string[] = [];
 	const visit = (d: string, depth: number) => {
-		let entries: fs.Dirent[] = [];
+		let entries: DirEnt[] = [];
 		try {
-			entries = fs.readdirSync(d, { withFileTypes: true });
+			entries = fsx.readDir(d);
 		} catch {
 			return;
 		}
 		for (const e of entries) {
 			const p = nodePath.join(d, e.name);
-			if (e.isDirectory() && depth < 4) visit(p, depth + 1);
-			else if (e.isFile() && !e.name.startsWith(".")) out.push(p);
+			if (e.isDir && depth < 4) visit(p, depth + 1);
+			else if (e.isFile && !e.name.startsWith(".")) out.push(p);
 		}
 	};
 	visit(dir, 0);
 	return out.sort();
 };
 
-/** `update/` and `dlc/` beside a folder game's files. */
-export const addonsBeside = (gameDir: string): LocalAddons => {
+/** `update/` and `dlc/` beside a folder game's files, off the disk or a root's listing. */
+export const addonsBeside = (
+	gameDir: string,
+	fsx: ScanFs = realScanFs,
+): LocalAddons => {
 	const out: LocalAddons = {};
 	for (const kind of ["update", "dlc"] as const) {
-		const files = filesUnder(nodePath.join(gameDir, kind));
+		const files = filesUnder(fsx, nodePath.join(gameDir, kind));
 		if (files.length > 0) out[kind] = files;
 	}
 	return out;
@@ -192,39 +193,6 @@ function make(): Effect.Effect<
 				})),
 			);
 
-		const rootsOf = (config: Config, c: Cache, reg: Registry) => [
-			...systemRoots(config),
-			...libraryRoots(config, subfolders, platformOfFolder(reg, known(c))),
-		];
-
-		const scanAll = (
-			roots: ReadonlyArray<RomRoot & { platform: string }>,
-			reg: Registry,
-			lines: string[],
-		): RomCandidate[] => {
-			const out: RomCandidate[] = [];
-			for (const root of roots) {
-				const platform =
-					reg.platforms.get(root.platform) ?? reg.find(root.platform);
-				if (!platform) {
-					lines.push(
-						`scan: ${root.dir} is for "${root.platform}", which no emulator here plays`,
-					);
-					continue;
-				}
-				try {
-					out.push(
-						...scanRoot(realScanFs, root.dir, platform, [
-							...(root.excludes ?? []),
-						]),
-					);
-				} catch (e) {
-					lines.push(`scan: ${root.dir}: ${e}`);
-				}
-			}
-			return out;
-		};
-
 		// A RomM download folder the runner cannot write into. Inside the sandbox an unbound
 		// folder is simply missing, which is the same ask.
 		const unwritable = (dirs: ReadonlyArray<string>): string[] =>
@@ -255,9 +223,14 @@ function make(): Effect.Effect<
 			);
 		};
 
-		// Ask only when the unusable set changes; the host owns granting it.
+		// Ask only when the unusable set changes; the host owns granting it. Each answer brings the
+		// way to its folder: the host's own for a network folder.
 		let askedFor: string | undefined;
-		const accessOutcomes = new Map<string, string>();
+		const access = new Map<
+			string,
+			{ readonly outcome: AccessRequestOutcome; readonly fs: FolderFs }
+		>();
+		const folderOf = (p: string) => holderOf(access, p)?.fs ?? localFolder();
 		const requestFolders = (config: Config) => {
 			const writes = unwritable(
 				config.sources
@@ -275,21 +248,33 @@ function make(): Effect.Effect<
 			if (key === askedFor) return Effect.void;
 			if (dirs.length === 0 && writes.length === 0) {
 				askedFor = key;
+				access.clear();
 				return Effect.void;
 			}
+			const asked = [...dirs, ...writes];
 			return requestAccess(
 				[...dirs, ...writes.map((path) => ({ path, write: true }))],
 				"ROM Manager",
 			).pipe(
-				Effect.provideService(HostClient, host),
-				Effect.tap((rows) =>
-					Effect.sync(() => {
-						if (!rows.some((r) => overLimit(r.outcome))) askedFor = key;
-						accessOutcomes.clear();
-						for (const r of rows) accessOutcomes.set(r.path, r.outcome);
+				Effect.flatMap((rows) =>
+					Effect.gen(function* () {
+						// No restart follows a network grant or a sign-in: ask again on the next sync.
+						const again = rows.some(
+							(r) =>
+								overLimit(r.outcome) ||
+								r.outcome === "unreachable" ||
+								(r.network === true && r.outcome === "pending"),
+						);
+						if (!again) askedFor = key;
+						access.clear();
+						// A row per folder, in the order asked; its own path is the host's spelling.
+						for (const [i, r] of rows.entries()) {
+							const dir = rows.length === asked.length ? asked[i] : r.path;
+							if (dir) access.set(dir, { outcome: r, fs: yield* folderFor(r) });
+						}
 					}),
 				),
-				Effect.asVoid,
+				Effect.provideService(HostClient, host),
 			);
 		};
 
@@ -349,21 +334,35 @@ function make(): Effect.Effect<
 		// What the last compute linked: the apply that follows maps the host's ids through it.
 		let links: Record<string, { remote: string; dir: string }> = {};
 		let last: Computed | undefined;
+		let unread: Record<string, Unread> = {};
+		const texts = new Map<string, { stamp: string; text: string }>();
 
 		const compute = Effect.gen(function* () {
 			const config = withCommonLibraries(yield* cfg.load);
 			yield* requestFolders(config);
 			const detected = yield* emulators.detected;
 			const reg = yield* registryWith(detected, config);
-			const lines: string[] = [];
 			const c = yield* cache.get;
-			const roots = rootsOf(config, c, reg);
-			const scan = scanAll(roots, reg, lines);
-			const remote = yield* scanRomm(config, cache, reg, undefined, scan);
-			yield* flush([...lines, ...remote.lines]);
+			const scan = yield* listFolders(config, reg, {
+				folderOf,
+				outcomeOf: (dir) => holderOf(access, dir)?.outcome.outcome,
+				platformOf: platformOfFolder(reg, known(c)),
+				last: c.listings ?? {},
+				texts,
+			});
+			unread = scan.unread;
+			const remote = yield* scanRomm(
+				config,
+				cache,
+				reg,
+				undefined,
+				scan.candidates,
+				folderOf,
+			);
+			yield* flush([...scan.lines, ...remote.lines]);
 			const result = computeDesired({
 				config,
-				scan: [...listedOnly(remote.local, roots), ...remote.candidates],
+				scan: [...listedOnly(remote.local, scan.roots), ...remote.candidates],
 				detected: [...detected],
 				registry: reg,
 				skipped: remote.skipped,
@@ -383,20 +382,28 @@ function make(): Effect.Effect<
 				].sort(),
 			);
 			links = result.links;
-			// Add-ons beside each local folder game, for its launch to install.
+			// Add-ons beside each local folder game, for its launch to install. A root listed from
+			// its last scan keeps the add-ons found then.
 			const localAddons: Record<string, LocalAddons> = {};
 			for (const cand of remote.local) {
 				if (!cand.isFolder) continue;
-				const found = addonsBeside(cand.gameDir);
-				if (Object.keys(found).length > 0) {
-					const id = result.entries.find(
-						(e) => e.detect?.install_dir === cand.gameDir,
-					)?.external_id;
-					if (id) localAddons[id] = found;
-				}
+				const id = result.entries.find(
+					(e) => e.detect?.install_dir === cand.gameDir,
+				)?.external_id;
+				if (!id) continue;
+				const fsx = scan.scanFs.get(cand.rootDir);
+				const found = fsx
+					? addonsBeside(cand.gameDir, fsx)
+					: c.localAddons?.[id];
+				if (found && Object.keys(found).length > 0) localAddons[id] = found;
 			}
 			yield* cache
-				.update((x) => ({ ...x, links: result.links, localAddons }))
+				.update((x) => ({
+					...x,
+					links: result.links,
+					localAddons,
+					listings: scan.listings,
+				}))
 				.pipe(Effect.ignore);
 			last = {
 				entries: result.entries,
@@ -483,7 +490,13 @@ function make(): Effect.Effect<
 					? Effect.succeed(last)
 					: compute.pipe(Effect.map(() => last as Computed)),
 			),
-			access: Effect.sync(() => Object.fromEntries(accessOutcomes)),
+			access: Effect.sync(() =>
+				Object.fromEntries(
+					[...access].map(([dir, a]) => [dir, a.outcome.outcome]),
+				),
+			),
+			folderOf,
+			unread: Effect.sync(() => unread),
 			registry,
 			detected: emulators.detected,
 			requests: Effect.sync(() => Object.fromEntries(requestOutcomes)),

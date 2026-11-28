@@ -15,7 +15,7 @@
 	"dependencies": {
 		"@effect/atom-react": "4.0.1",
 		"@fontsource-variable/geist": "^5.2.9",
-		"@punktfunk/plugin-kit": "^0.13.1",
+		"@punktfunk/plugin-kit": "^0.16.0",
 		"@unom/app-ui": "^0.2.1",
 		"@unom/style": "^0.4.4",
 		"@unom/ui": "^0.9.2",

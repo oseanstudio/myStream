@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { DownloadRow } from "@punktfunk/plugin-kit";
+import { type DownloadRow, localFolder } from "@punktfunk/plugin-kit";
 import { resolveConfig } from "@rom-manager/contract";
 import { Effect, Exit } from "effect";
 import type { RommClient } from "../src/domain/romm/client.js";
@@ -71,7 +71,10 @@ const setup = (
 		resync: () => {
 			synced++;
 		},
-		freeBytes: () => opts.free,
+		folderOf: () => ({
+			...localFolder(),
+			free: () => Effect.succeed(opts.free),
+		}),
 		registry: Effect.succeed(registryWith()),
 		client: () =>
 			({

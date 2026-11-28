@@ -7,11 +7,12 @@
 // the rule that replaced the whole-config PUT: each action changes one thing, and a token never
 // goes back to the page.
 import { describe, expect, test } from "bun:test";
-import type {
-	CacheStore,
-	ConfigService,
-	HostClientService,
-	SyncEngine,
+import {
+	type CacheStore,
+	type ConfigService,
+	type HostClientService,
+	localFolder,
+	type SyncEngine,
 } from "@punktfunk/plugin-kit";
 import {
 	EngineStatus,
@@ -89,6 +90,8 @@ const stubDeps = (raw: RawConfig = {}, profiles: unknown = []) => {
 			},
 		}),
 		access: Effect.succeed({ "/roms/snes": "pending" }),
+		folderOf: () => localFolder(),
+		unread: Effect.succeed({}),
 		registry: Effect.succeed(registryWith("retroarch")),
 		detected: Effect.succeed([
 			{
