@@ -1,7 +1,7 @@
 // The ROM scanner (design §5): walk a ROM root, apply excludes, and reduce the file tree to launchable
 // candidates — folding multi-disc `.m3u` playlists and `.cue`/`.gdi` sheets so a disc set is ONE entry,
-// not one per track. The filesystem is injected (`ScanFs`) so the whole thing is unit-testable against
-// a synthetic tree with zero real I/O.
+// not one per track. The filesystem is injected (`ScanFs`): the disk, or a listing a network folder
+// gave, so the scan itself stays synchronous.
 
 import * as fs from "node:fs";
 import * as nodePath from "node:path";
@@ -486,6 +486,48 @@ export const scanRoot = (
 		});
 	}
 	return out;
+};
+
+// ---------------------------------------------------------------- listed ScanFs
+
+/** Whether a scan of a `platform` root reads this file's text: a playlist, a sheet, `app.xml`. */
+export const readsText = (platform: Platform, name: string): boolean =>
+	(platform.disc === true &&
+		(extOf(name) === ".m3u" || SHEET_EXT.has(extOf(name)))) ||
+	(platform.folder !== undefined && lc(name) === "app.xml");
+
+/**
+ * A listing of `root` (`/`-separated paths below it) and the texts fetched from it, as the
+ * scanner reads a disk. A folder or text that isn't in the listing reads as unreadable.
+ */
+export const listedScanFs = (
+	root: string,
+	entries: ReadonlyArray<{ readonly path: string; readonly dir: boolean }>,
+	texts: ReadonlyMap<string, string>,
+): ScanFs => {
+	const kids = new Map<string, DirEnt[]>([["", []]]);
+	for (const e of entries) if (e.dir) kids.set(e.path, []);
+	for (const e of entries) {
+		const at = e.path.lastIndexOf("/");
+		kids.get(at < 0 ? "" : e.path.slice(0, at))?.push({
+			name: e.path.slice(at + 1),
+			isDir: e.dir,
+			isFile: !e.dir,
+		});
+	}
+	const relOf = (p: string) => toPosix(nodePath.relative(root, p));
+	return {
+		readDir(dir) {
+			const found = kids.get(relOf(dir));
+			if (!found) throw new Error(`${dir} isn't listed`);
+			return found;
+		},
+		readText(file) {
+			const text = texts.get(relOf(file));
+			if (text === undefined) throw new Error(`${file} isn't fetched`);
+			return text;
+		},
+	};
 };
 
 // ---------------------------------------------------------------- real ScanFs

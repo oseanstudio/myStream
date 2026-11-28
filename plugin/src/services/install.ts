@@ -1,13 +1,17 @@
 // The host's install, pause, cancel and remove for a RomM title (`POST /__install`), and each
 // download's progress for its Downloads list and the clients' launch screen. A title's files live
-// in `<download folder>/<platform>/<rom id>`; nothing outside that folder is ever removed.
-import * as fs from "node:fs";
+// in `<download folder>/<platform>/<rom id>`; nothing outside that folder is ever removed. The
+// download folder is reached through its `FolderFs`: the host's own for a network folder.
 import * as path from "node:path";
 import {
 	type DownloadReporter,
 	type DownloadRow,
+	type FolderError,
+	type FolderFs,
+	FolderUnreachable,
 	type InstallAsk,
 	InstallRefused,
+	localFolder,
 	NotMyTitle,
 	type ServeUiInstall,
 } from "@punktfunk/plugin-kit";
@@ -18,6 +22,9 @@ import {
 	type Layout,
 	layoutOf,
 	missing,
+	noSizes,
+	type Sizes,
+	sizesIn,
 } from "../domain/romm/layout.js";
 import type { Activity } from "./activity.js";
 import {
@@ -33,7 +40,10 @@ import {
 } from "./romm.js";
 
 export interface InstallDeps
-	extends Pick<HoldDeps, "config" | "client" | "fetchImpl" | "registry"> {
+	extends Pick<
+		HoldDeps,
+		"config" | "client" | "fetchImpl" | "registry" | "folderOf"
+	> {
 	readonly cache: CacheLike;
 	readonly activity?: Activity;
 	readonly reporter: Pick<DownloadReporter, "set">;
@@ -41,49 +51,51 @@ export interface InstallDeps
 	readonly resync: () => void;
 	/** Ask the host to let this plugin write into a folder. */
 	readonly requestWrite?: (path: string) => Effect.Effect<unknown>;
-	/** Free bytes under a folder, or `undefined` when it can't tell. */
-	readonly freeBytes?: (dir: string) => number | undefined;
 }
 
 const GB = 1e9;
 const gb = (n: number) => `${(n / GB).toFixed(n >= 10 * GB ? 0 : 1)} GB`;
 
-const freeBytesOf = (dir: string): number | undefined => {
-	try {
-		const s = fs.statfsSync(dir);
-		return s.bavail * s.bsize;
-	} catch {
-		return undefined;
-	}
-};
-
 /** Bytes still to fetch: missing files less what their `.part` already holds. */
-const remaining = (layout: Layout): number =>
-	missing(layout).reduce((n, f) => {
-		let part = 0;
-		try {
-			part = fs.statSync(`${layout.dir}/${f.rel}.part`).size;
-		} catch {}
-		return n + Math.max(0, f.size - part);
-	}, 0);
+const remaining = (layout: Layout, sizes: Sizes): number =>
+	missing(layout, sizes).reduce(
+		(n, f) =>
+			n +
+			Math.max(
+				0,
+				f.size - (sizes(path.join(layout.dir, `${f.rel}.part`)) ?? 0),
+			),
+		0,
+	);
 
 /** Why a download failed, as the end of "{title} didn't download — …". */
 const why = (e: unknown): string => {
-	const code = (e as { code?: unknown } | null)?.code;
+	if (e instanceof FolderUnreachable) {
+		return e.reason === "signed_out"
+			? "nobody is signed in on the host to reach the download folder"
+			: "the download folder's share didn't answer";
+	}
+	const of = (x: unknown) => (x as { code?: unknown } | null)?.code;
+	const code = of(e) ?? of((e as { cause?: unknown } | null)?.cause);
 	if (code === "ENOSPC") return "the download folder's disk is full";
-	if (code === "EACCES" || code === "EPERM" || code === "EROFS") {
+	if (
+		code === "EACCES" ||
+		code === "EPERM" ||
+		code === "EROFS" ||
+		(e as { _tag?: unknown } | null)?._tag === "FolderDenied"
+	) {
 		return "ROM Manager can't write to the download folder";
 	}
 	return e instanceof Error ? e.message : String(e);
 };
 
 /** Remove a title's own folder, only when it lies under the download folder. */
-const removeTitle = (layout: Layout, root: string) => {
+const removeTitle = (layout: Layout, root: string, folder: FolderFs) => {
 	const rel = path.relative(root, layout.dir);
 	if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) {
-		throw new Error(`${layout.dir} is not inside ${root}`);
+		return Effect.die(new Error(`${layout.dir} is not inside ${root}`));
 	}
-	fs.rmSync(layout.dir, { recursive: true, force: true });
+	return folder.rm(layout.dir);
 };
 
 const rowOf = (
@@ -103,12 +115,13 @@ const rowOf = (
 export const makeInstall = (deps: InstallDeps): ServeUiInstall => {
 	const refuse = (message: string) =>
 		Effect.fail(new InstallRefused({ message }));
+	const refused = (e: unknown) => new InstallRefused({ message: why(e) });
 
-	/** The title behind an ask, its record and where its files go. */
+	/** The title behind an ask, its record, where its files go and the way there. */
 	const target = (ask: InstallAsk) =>
 		Effect.gen(function* () {
 			const t = yield* resolveRomm(ask.externalId, deps).pipe(
-				Effect.mapError((e) => new InstallRefused({ message: why(e) })),
+				Effect.mapError(refused),
 			);
 			if (!t) {
 				return yield* Effect.fail(
@@ -139,16 +152,36 @@ export const makeInstall = (deps: InstallDeps): ServeUiInstall => {
 					`${title(rom)}'s file names aren't safe to write.`,
 				);
 			}
-			return { ...t, rom, layout, id: ask.externalId };
+			const folder = (deps.folderOf ?? (() => localFolder()))(t.r.root);
+			return { ...t, rom, layout, folder, id: ask.externalId };
 		});
 
-	const hooks = (id: string, layout: Layout, root: string): DownloadHooks => ({
+	/** The title's files as they are now. */
+	const sizesOf = (t: { folder: FolderFs; layout: Layout }) =>
+		sizesIn(t.folder, [t.layout.dir]);
+
+	/** A download folder that refused a step, as the sentence the player reads. */
+	const folderRefusal = (root: string) => (e: FolderError) =>
+		e._tag !== "FolderUnreachable"
+			? Effect.fail(refused(e))
+			: refuse(
+					e.reason === "signed_out"
+						? `ROM Manager can't reach ${root} — nobody is signed in on the host. Sign in there, then try again.`
+						: `ROM Manager can't reach ${root} — the share didn't answer. Check the server, then try again.`,
+				);
+
+	const hooks = (
+		id: string,
+		layout: Layout,
+		root: string,
+		folder: FolderFs,
+	): DownloadHooks => ({
 		progress: (job) => deps.reporter.set(rowOf(id, job, "downloading")),
-		end: (job, error) => {
+		end: async (job, error) => {
 			if (job.stop === "pause") {
 				deps.reporter.set(rowOf(id, job, "paused"));
 			} else if (job.stop === "cancel") {
-				removeTitle(layout, root);
+				await Effect.runPromise(removeTitle(layout, root, folder));
 				deps.reporter.set({ externalId: id, state: "cancelled", doneBytes: 0 });
 			} else if (error) {
 				deps.reporter.set(rowOf(id, job, "failed", why(error)));
@@ -170,7 +203,10 @@ export const makeInstall = (deps: InstallDeps): ServeUiInstall => {
 				if (inFlight.has(ask.externalId)) return;
 				const t = yield* target(ask);
 				const total = sizeOf(t.layout);
-				if (isComplete(t.layout)) {
+				const sizes = yield* sizesOf(t).pipe(
+					Effect.catch(folderRefusal(t.r.root)),
+				);
+				if (isComplete(t.layout, sizes)) {
 					deps.reporter.set({
 						externalId: t.id,
 						state: "done",
@@ -181,16 +217,20 @@ export const makeInstall = (deps: InstallDeps): ServeUiInstall => {
 					return;
 				}
 				// Room and permission before the first byte: the player reads this sentence.
-				try {
-					fs.mkdirSync(t.layout.dir, { recursive: true });
-				} catch {
+				const made = yield* t.folder.mkdir(t.layout.dir).pipe(Effect.result);
+				if (made._tag === "Failure") {
+					if (made.failure._tag === "FolderUnreachable") {
+						return yield* folderRefusal(t.r.root)(made.failure);
+					}
 					if (deps.requestWrite) yield* deps.requestWrite(t.r.root);
 					return yield* refuse(
 						`Allow ROM Manager to write to ${t.r.root} in the console (Library → Sources), then try again.`,
 					);
 				}
-				const need = remaining(t.layout);
-				const free = (deps.freeBytes ?? freeBytesOf)(t.r.root);
+				const need = remaining(t.layout, sizes);
+				const free = yield* t.folder
+					.free(t.r.root)
+					.pipe(Effect.orElseSucceed(() => undefined));
 				if (free !== undefined && need > free) {
 					return yield* refuse(
 						`Not enough space in ${t.r.root}: it needs ${gb(need)} and ${gb(free)} is free.`,
@@ -202,7 +242,8 @@ export const makeInstall = (deps: InstallDeps): ServeUiInstall => {
 					t.client,
 					t.rom,
 					t.layout,
-					hooks(t.id, t.layout, t.r.root),
+					hooks(t.id, t.layout, t.r.root, t.folder),
+					t.folder,
 				);
 				deps.reporter.set(rowOf(t.id, job, "downloading"));
 			}),
@@ -218,10 +259,13 @@ export const makeInstall = (deps: InstallDeps): ServeUiInstall => {
 				// Nothing runs here (a restart): what is on disk is what a resume continues from.
 				const t = yield* target(ask);
 				const total = sizeOf(t.layout);
+				const sizes = yield* sizesOf(t).pipe(
+					Effect.orElseSucceed(() => noSizes),
+				);
 				deps.reporter.set({
 					externalId: t.id,
 					state: "paused",
-					doneBytes: Math.max(0, total - remaining(t.layout)),
+					doneBytes: Math.max(0, total - remaining(t.layout, sizes)),
 					...(total > 0 ? { totalBytes: total } : {}),
 				});
 			}),
@@ -236,7 +280,9 @@ export const makeInstall = (deps: InstallDeps): ServeUiInstall => {
 					return;
 				}
 				const t = yield* target(ask);
-				removeTitle(t.layout, t.r.root);
+				yield* removeTitle(t.layout, t.r.root, t.folder).pipe(
+					Effect.catch(folderRefusal(t.r.root)),
+				);
 				deps.reporter.set({
 					externalId: t.id,
 					state: "cancelled",
@@ -258,10 +304,15 @@ export const makeInstall = (deps: InstallDeps): ServeUiInstall => {
 						`${title(t.rom)} plays from your own folder. ROM Manager only removes what it downloaded.`,
 					);
 				}
-				if (!fs.existsSync(t.layout.dir)) {
+				const here = yield* t.folder
+					.stat(t.layout.dir)
+					.pipe(Effect.catch(folderRefusal(t.r.root)));
+				if (!here) {
 					return yield* refuse(`${title(t.rom)} isn't downloaded.`);
 				}
-				removeTitle(t.layout, t.r.root);
+				yield* removeTitle(t.layout, t.r.root, t.folder).pipe(
+					Effect.catch(folderRefusal(t.r.root)),
+				);
 				yield* Effect.logInfo(`romm: removed ${title(t.rom)}`);
 				deps.resync();
 			}),

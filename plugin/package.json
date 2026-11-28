@@ -42,7 +42,7 @@
 	},
 	"dependencies": {
 		"@punktfunk/host": "^0.4.1",
-		"@punktfunk/plugin-kit": "^0.13.1",
+		"@punktfunk/plugin-kit": "^0.16.0",
 		"effect": "4.0.1"
 	},
 	"devDependencies": {

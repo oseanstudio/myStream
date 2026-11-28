@@ -2,7 +2,6 @@
 // assembles one screen from the last compute, the cache and the host; each action changes one
 // thing through the config service and resyncs. Built from live service values, so the handlers
 // share the plugin runtime's singletons.
-import * as fs from "node:fs";
 import * as path from "node:path";
 import {
 	type CacheStore,
@@ -39,10 +38,11 @@ import { effectiveLaunch } from "../domain/reconcile.js";
 import type { Registry } from "../domain/registry.js";
 import { romIdOf } from "../domain/romm/candidates.js";
 import { baseUrl, makeClient, serverKey } from "../domain/romm/client.js";
-import { layoutOf, missing } from "../domain/romm/layout.js";
+import { layoutOf, missing, noSizes, sizesIn } from "../domain/romm/layout.js";
 import type { Activity } from "./activity.js";
 import type { CacheSchema } from "./cache.js";
-import type { Computed, RomSyncService } from "./engine.js";
+import { type Computed, overLimit, type RomSyncService } from "./engine.js";
+import { type Unread, under } from "./folders.js";
 import type { HostEmulators } from "./host.js";
 import { inFlight } from "./romm.js";
 import { type Profile, resolveConflict, type SaveDeps } from "./saves.js";
@@ -101,18 +101,72 @@ const nothing = (what: string) => new NotFound({ what });
 const nul = <T>(v: T | undefined | null): T | null =>
 	v === undefined ? null : v;
 
-const freeBytesOf = (dir: string): number | null => {
-	try {
-		const s = fs.statfsSync(dir);
-		return s.bavail * s.bsize;
-	} catch {
-		return null;
+/** What the host's refusal of a folder means to the person, and the next move. */
+const refusedText = (dir: string, rule: string): string => {
+	switch (rule) {
+		case "not_directory":
+			return `ROM Manager can't use ${dir} — there is no folder there. Check the path under Sources.`;
+		case "broad_root":
+			return `ROM Manager can't use ${dir} — the host doesn't open a whole drive or share. Choose a folder inside it under Sources.`;
+		case "protected_path":
+			return `ROM Manager can't use ${dir} — the host keeps that folder from plugins. Choose another folder under Sources.`;
+		case "write_not_owned":
+			return `ROM Manager can't download into ${dir} — another account owns it. Choose a folder of your own under Sources.`;
+		default:
+			return `ROM Manager can't use ${dir} — the host turned it down. Choose another folder under Sources.`;
 	}
 };
 
-const under = (child: string, parent: string) => {
-	const rel = path.relative(parent, child);
-	return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+const unreadText = (dir: string, why: Unread): string =>
+	why === "signed_out"
+		? `ROM Manager couldn't open ${dir} — nobody is signed in on the host. Its games stay listed as last seen until someone signs in.`
+		: why === "offline"
+			? `ROM Manager couldn't open ${dir} — the share didn't answer. Its games stay listed as last seen; check that the server is on.`
+			: `ROM Manager couldn't read ${dir}. Its games stay listed as last seen; check that the folder is still there.`;
+
+/**
+ * A notice per folder the operator named that the host refused or the last scan couldn't read.
+ * A folder ROM Manager tried on its own (a common library folder) raises none.
+ */
+export const folderNotices = (
+	config: Config,
+	access: Readonly<Record<string, string>>,
+	unread: Readonly<Record<string, Unread>>,
+): Problem[] => {
+	const named = [
+		...config.roots.map((r, n) => ({ dir: r.dir.trim(), id: `folder:${n}` })),
+		...config.sources.flatMap((s, n) =>
+			s.enabled
+				? [s.libraryFolder, s.downloadFolder].flatMap((d) =>
+						d?.trim() ? [{ dir: d.trim(), id: `server:${n}` }] : [],
+					)
+				: [],
+		),
+	];
+	const sourceOf = (dir: string) => named.find((x) => under(dir, x.dir))?.id;
+	const out: Problem[] = [];
+	for (const [dir, outcome] of Object.entries(access)) {
+		const id = sourceOf(dir);
+		if (!id || !outcome.startsWith("refused:") || overLimit(outcome)) continue;
+		out.push({
+			id: `refused:${dir}`,
+			kind: "access",
+			text: refusedText(dir, outcome.slice("refused:".length)),
+			action: "Change",
+			target: `source:${id}`,
+		});
+	}
+	for (const [dir, why] of Object.entries(unread)) {
+		if (!sourceOf(dir)) continue;
+		out.push({
+			id: `unread:${dir}`,
+			kind: "access",
+			text: unreadText(dir, why),
+			action: null,
+			target: null,
+		});
+	}
+	return out;
 };
 
 /** Which folder or server a title came from. */
@@ -253,8 +307,12 @@ export const makeApi = (
 					rom && source?.downloadFolder
 						? layoutOf(rom, source.downloadFolder, platform?.folder?.markers)
 						: undefined;
-				if (layout) {
-					const gone = new Set(missing(layout).map((f) => f.rel));
+				if (layout && source?.downloadFolder) {
+					const sizes = yield* sizesIn(
+						deps.sync.folderOf(source.downloadFolder),
+						[layout.dir],
+					).pipe(Effect.orElseSucceed(() => noSizes));
+					const gone = new Set(missing(layout, sizes).map((f) => f.rel));
 					const kindOf = (rel: string) =>
 						Object.entries(layout.addons ?? {}).find(([, rels]) =>
 							rels?.includes(rel),
@@ -496,6 +554,21 @@ export const makeApi = (
 		}));
 		const pendingView = (p: Pending | undefined) =>
 			p ? { code: p.code, url: p.url, expiresAt: p.expiresAt } : null;
+		// A share that doesn't answer holds the page no longer than this.
+		const free = yield* Effect.forEach(
+			c.sources,
+			(s) =>
+				s.downloadFolder
+					? deps.sync
+							.folderOf(s.downloadFolder)
+							.free(s.downloadFolder)
+							.pipe(
+								Effect.timeout("3 seconds"),
+								Effect.orElseSucceed(() => undefined),
+							)
+					: Effect.succeed(undefined),
+			{ concurrency: 4 },
+		);
 		const servers: SourceView[] = c.sources.map((s, n) => {
 			const b = baseUrl(s.url);
 			const key = b ? serverKey(b) : "";
@@ -519,7 +592,7 @@ export const makeApi = (
 				downloadFolder: nul(s.downloadFolder),
 				libraryFolder: nul(s.libraryFolder),
 				saves: s.saves,
-				freeBytes: s.downloadFolder ? freeBytesOf(s.downloadFolder) : null,
+				freeBytes: nul(free[n]),
 				listedAt: seen?.at ? seen.at : null,
 				error:
 					seen?.error && (seen.failedAt ?? 0) >= (seen.at ?? 0)
@@ -607,9 +680,8 @@ export const makeApi = (
 				target: null,
 			});
 		}
-		const waiting = Object.values(yield* deps.sync.access).filter(
-			(o) => o === "pending",
-		).length;
+		const access = yield* deps.sync.access;
+		const waiting = Object.values(access).filter((o) => o === "pending").length;
 		if (waiting > 0) {
 			out.push({
 				id: "access",
@@ -619,6 +691,7 @@ export const makeApi = (
 				target: null,
 			});
 		}
+		out.push(...folderNotices(yield* config, access, yield* deps.sync.unread));
 		for (const s of yield* systems.pipe(
 			Effect.orElseSucceed((): SystemView[] => []),
 		)) {
@@ -943,13 +1016,26 @@ export const makeApi = (
 					if (at?.kind === "folder") {
 						const dir = c.roots[at.n]?.dir;
 						if (!dir) return yield* Effect.fail(nothing("source"));
-						const ok = fs.existsSync(dir);
+						const seen = yield* deps.sync
+							.folderOf(dir)
+							.stat(dir)
+							.pipe(Effect.result);
+						const ok = seen._tag === "Success" && seen.success?.kind === "dir";
+						const reason =
+							seen._tag === "Failure" &&
+							seen.failure._tag === "FolderUnreachable"
+								? seen.failure.reason
+								: undefined;
 						return {
 							ok,
 							version: null,
 							text: ok
 								? "ROM Manager can read this folder."
-								: "ROM Manager can't see this folder yet. Allow it in the console.",
+								: reason === "signed_out"
+									? "ROM Manager can't open this folder while nobody is signed in on the host."
+									: reason === "offline"
+										? "ROM Manager can't open this folder — the share didn't answer. Check the server, then test again."
+										: "ROM Manager can't see this folder yet. Allow it in the console.",
 						};
 					}
 					const s = at ? c.sources[at.n] : undefined;

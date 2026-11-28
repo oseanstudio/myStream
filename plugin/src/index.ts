@@ -213,6 +213,7 @@ const plugin = definePluginKit({
 				void Effect.runPromise(sync.engine.sync("manual").pipe(Effect.ignore));
 			},
 			requestWrite,
+			folderOf: sync.folderOf,
 		});
 
 		const holdDeps = {
@@ -224,6 +225,7 @@ const plugin = definePluginKit({
 			stateDir,
 			deviceId,
 			emulatorOf: sync.emulatorOf,
+			folderOf: sync.folderOf,
 		};
 
 		const signIns = makeSignIns({ config, activity, version: pkg.version });
