@@ -1,6 +1,6 @@
 {
 	"name": "@punktfunk/plugin-ubisoft",
-	"version": "0.2.2",
+	"version": "0.2.3",
 	"private": false,
 	"type": "module",
 	"description": "Punktfunk plugin: adds your installed Ubisoft Connect games to the host's library, launching them through Ubisoft Connect.",
