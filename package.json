@@ -1,6 +1,6 @@
 {
 	"name": "@punktfunk/plugin-heroic",
-	"version": "0.3.5",
+	"version": "0.3.6",
 	"private": false,
 	"type": "module",
 	"description": "Punktfunk plugin: adds your installed Heroic Games Launcher titles (Epic, GOG, Amazon) to the host's library, with their cover art.",
@@ -38,8 +38,9 @@
 		"check": "bunx biome check ."
 	},
 	"dependencies": {
-		"@punktfunk/plugin-kit": "^0.4.8",
-		"effect": "4.0.0-beta.99"
+		"@punktfunk/host": "^0.6.0",
+		"@punktfunk/plugin-kit": "^0.16.1",
+		"effect": "4.0.1"
 	},
 	"devDependencies": {
 		"@biomejs/biome": "^2.5.2",
