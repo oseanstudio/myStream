@@ -1,6 +1,6 @@
 {
 	"name": "@punktfunk/plugin-stats-black-box",
-	"version": "0.1.1",
+	"version": "0.1.2",
 	"private": false,
 	"type": "module",
 	"description": "Punktfunk plugin: records the host's streaming stats during every stream and keeps the last twenty recordings, so a bad session can be looked at afterwards.",
