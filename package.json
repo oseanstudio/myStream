@@ -1,6 +1,6 @@
 {
 	"name": "@punktfunk/plugin-stats-black-box",
-	"version": "0.1.1",
+	"version": "0.1.2",
 	"private": false,
 	"type": "module",
 	"description": "Punktfunk plugin: records the host's streaming stats during every stream and keeps the last twenty recordings, so a bad session can be looked at afterwards.",
@@ -40,9 +40,9 @@
 		"prepublishOnly": "bun run build"
 	},
 	"dependencies": {
-		"@punktfunk/host": "^0.3.0",
-		"@punktfunk/plugin-kit": "^0.7.0",
-		"effect": "4.0.0-beta.99"
+		"@punktfunk/host": "^0.6.0",
+		"@punktfunk/plugin-kit": "^0.16.1",
+		"effect": "4.0.1"
 	},
 	"devDependencies": {
 		"@biomejs/biome": "^2.5.2",
