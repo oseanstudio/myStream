@@ -1,6 +1,6 @@
 {
 	"name": "@punktfunk/plugin-windows-games",
-	"version": "0.1.4",
+	"version": "0.1.5",
 	"private": false,
 	"type": "module",
 	"description": "Punktfunk plugin: adds every game Windows recognised through Game Bar and no launcher owns (standalone installs, portable folders, DRM-free downloads) to the host's library.",
