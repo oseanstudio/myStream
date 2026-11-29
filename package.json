@@ -1,6 +1,6 @@
 {
 	"name": "@punktfunk/plugin-epic",
-	"version": "0.1.8",
+	"version": "0.1.9",
 	"private": false,
 	"type": "module",
 	"description": "Punktfunk plugin: adds your installed Epic Games Store titles to the host's library, with their cover art.",
@@ -36,8 +36,9 @@
 		"check": "bunx biome check ."
 	},
 	"dependencies": {
-		"@punktfunk/plugin-kit": "^0.4.6",
-		"effect": "4.0.0-beta.99"
+		"@punktfunk/host": "^0.6.0",
+		"@punktfunk/plugin-kit": "^0.16.1",
+		"effect": "4.0.1"
 	},
 	"devDependencies": {
 		"@biomejs/biome": "^2.5.2",
