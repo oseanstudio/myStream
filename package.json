@@ -1,6 +1,6 @@
 {
 	"name": "@punktfunk/plugin-amazon",
-	"version": "0.2.1",
+	"version": "0.2.2",
 	"private": false,
 	"type": "module",
 	"description": "Punktfunk plugin: adds your installed Amazon Games titles to the host's library, launched through the Amazon Games app.",
@@ -37,8 +37,9 @@
 		"check": "bunx biome check ."
 	},
 	"dependencies": {
-		"@punktfunk/plugin-kit": "^0.4.12",
-		"effect": "4.0.0-beta.99"
+		"@punktfunk/host": "^0.6.0",
+		"@punktfunk/plugin-kit": "^0.16.1",
+		"effect": "4.0.1"
 	},
 	"devDependencies": {
 		"@biomejs/biome": "^2.5.2",
