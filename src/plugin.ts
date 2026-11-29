@@ -18,6 +18,9 @@ export const plugin = defineMetadataPlugin({
 	title: "Libretro",
 	configSchema: Schema.Struct({}),
 	matching: "exact",
+	// 2: box art comes from the libretro-thumbnails repositories, so a miss the old server gave
+	// is asked again.
+	matcherVersion: 2,
 	offers: {
 		art: ["portrait"],
 		meta: ["developer", "publisher", "genres", "release_year", "players"],
@@ -30,16 +33,20 @@ export const plugin = defineMetadataPlugin({
 		);
 	},
 	fetch: (match) =>
-		Effect.tryPromise(async () => {
-			const parsed = splitLibretroId(match.key);
-			if (!parsed) return {};
-			const [portrait, meta] = await Promise.all([
-				findBoxart(parsed.system, parsed.name),
-				db.lookup(parsed.system, parsed.name),
-			]);
-			return {
-				...(portrait ? { art: { portrait } } : {}),
-				...(meta ? { meta } : {}),
-			};
+		Effect.tryPromise({
+			try: async () => {
+				const parsed = splitLibretroId(match.key);
+				if (!parsed) return {};
+				const [portrait, meta] = await Promise.all([
+					findBoxart(parsed.system, parsed.name),
+					db.lookup(parsed.system, parsed.name),
+				]);
+				return {
+					...(portrait ? { art: { portrait } } : {}),
+					...(meta ? { meta } : {}),
+				};
+			},
+			// As thrown, so the kit sees a rate limit and stops the round.
+			catch: (e) => e,
 		}),
 });

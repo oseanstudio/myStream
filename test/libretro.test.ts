@@ -3,9 +3,12 @@
 import { describe, expect, test } from "bun:test";
 import { type DatFetcher, LibretroDb, parseDat } from "../src/db.js";
 import {
+	type Answer,
 	boxartUrl,
+	canaryUrl,
 	candidateNames,
 	findBoxart,
+	linkTarget,
 	sanitizeName,
 } from "../src/thumbs.js";
 import { parseNoIntro, splitLibretroId } from "../src/titles.js";
@@ -50,19 +53,61 @@ describe("names", () => {
 
 describe("box art", () => {
 	const name = parseNoIntro("Chrono Trigger (USA) (Rev 1)");
-	test("the first hit on the ladder wins", async () => {
-		const hit = boxartUrl(SNES, "Chrono Trigger (USA)");
-		expect(
-			await findBoxart(SNES, name, async (u) => (u === hit ? "hit" : "miss")),
-		).toBe(hit);
+	/** A source that is up: it has the canary, and `covers` beside it. */
+	const source =
+		(covers: Record<string, Answer> = {}) =>
+		async (u: string): Promise<Answer> =>
+			covers[u] ?? (u === canaryUrl ? "hit" : "miss");
+
+	test("a cover lives in its system's repository", () => {
+		expect(boxartUrl(SNES, "Chrono Trigger (USA)")).toBe(
+			"https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Super_Nintendo_Entertainment_System/master/Named_Boxarts/Chrono%20Trigger%20(USA).png",
+		);
 	});
 
-	test("definite misses everywhere is no art", async () => {
-		expect(await findBoxart(SNES, name, async () => "miss")).toBeUndefined();
+	test("the first hit on the ladder wins", async () => {
+		const hit = boxartUrl(SNES, "Chrono Trigger (USA)");
+		expect(await findBoxart(SNES, name, source({ [hit]: "hit" }))).toBe(hit);
+	});
+
+	test("definite misses on a source that is up is no art", async () => {
+		expect(await findBoxart(SNES, name, source())).toBeUndefined();
+	});
+
+	test("a source that lost the canary is broken, not empty", async () => {
+		await expect(findBoxart(SNES, name, async () => "miss")).rejects.toThrow();
 	});
 
 	test("an unknown answer throws, so the lookup is retried", async () => {
 		await expect(findBoxart(SNES, name, async () => "error")).rejects.toThrow();
+	});
+
+	test("a linked cover is followed once", async () => {
+		const exact = boxartUrl(SNES, "Chrono Trigger (USA) (Rev 1)");
+		const target = boxartUrl(SNES, "Chrono Trigger (USA)");
+		const linked = source({
+			[exact]: { link: "Chrono Trigger (USA).png" },
+			[target]: "hit",
+		});
+		expect(await findBoxart(SNES, name, linked)).toBe(target);
+		// A link to a link is not followed, and the ladder goes on to its next name.
+		const looped = source({ [exact]: { link: "Chrono Trigger (USA).png" } });
+		expect(await findBoxart(SNES, name, looped)).toBeUndefined();
+	});
+
+	test("a link names one file in the same folder", () => {
+		expect(linkTarget("Final Fantasy VII (USA).png\n")).toBe(
+			"Final Fantasy VII (USA).png",
+		);
+		for (const text of [
+			"../other/x.png",
+			"sub/x.png",
+			"x.txt",
+			"",
+			"<html>not a link</html>",
+		]) {
+			expect(linkTarget(text)).toBeUndefined();
+		}
 	});
 });
 
