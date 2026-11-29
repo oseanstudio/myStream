@@ -1,6 +1,6 @@
 {
 	"name": "@punktfunk/plugin-waydroid",
-	"version": "0.1.1",
+	"version": "0.1.2",
 	"private": false,
 	"type": "module",
 	"description": "Punktfunk plugin: adds the Android apps installed in Waydroid to the host's library.",
