@@ -1,6 +1,6 @@
 {
 	"name": "@punktfunk/plugin-rockstar",
-	"version": "0.2.1",
+	"version": "0.2.2",
 	"private": false,
 	"type": "module",
 	"description": "Punktfunk plugin: adds the games the Rockstar Games Launcher installed to the host's library, launched through the launcher.",
