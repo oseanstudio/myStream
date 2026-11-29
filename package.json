@@ -1,6 +1,6 @@
 {
 	"name": "@punktfunk/plugin-lutris",
-	"version": "0.2.3",
+	"version": "0.2.4",
 	"private": false,
 	"type": "module",
 	"description": "Punktfunk plugin: adds your installed Lutris games to the host's library, with their cover art, and ends the session when you quit the game.",
