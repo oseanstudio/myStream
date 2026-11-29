@@ -1,6 +1,6 @@
 {
 	"name": "@punktfunk/plugin-play-history",
-	"version": "0.1.1",
+	"version": "0.1.2",
 	"private": false,
 	"type": "module",
 	"description": "Punktfunk plugin: records how long each game is played and on which device, and shows it on the game's page in the console.",
