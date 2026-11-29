@@ -13,7 +13,7 @@ import {
 	HttpApiEndpoint,
 	HttpApiGroup,
 	HttpApiSchema,
-} from "effect/unstable/httpapi";
+} from "effect/http-api";
 import { EngineStatus, SyncReport } from "./domain.js";
 import { ConfigInvalid, ExportUnavailable, SyncInProgress } from "./errors.js";
 

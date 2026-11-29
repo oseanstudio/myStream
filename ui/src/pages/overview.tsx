@@ -24,7 +24,7 @@ import { Skeleton } from "@unom/ui/skeleton";
 import { Spinner } from "@unom/ui/spinner";
 import { toast } from "@unom/ui/toast";
 import { Cause, Exit } from "effect";
-import { AsyncResult } from "effect/unstable/reactivity";
+import { AsyncResult } from "effect/reactivity";
 import {
 	Download,
 	Image,

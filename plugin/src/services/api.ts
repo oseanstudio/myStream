@@ -18,8 +18,8 @@ import {
 	sseRoute,
 } from "@punktfunk/plugin-kit";
 import { Effect, Layer } from "effect";
-import { HttpRouter, HttpServerResponse } from "effect/unstable/http";
-import { HttpApiBuilder } from "effect/unstable/httpapi";
+import { HttpRouter, HttpServerResponse } from "effect/http";
+import { HttpApiBuilder } from "effect/http-api";
 import type { PlayniteSyncService } from "./engine.js";
 
 export interface ApiDeps {

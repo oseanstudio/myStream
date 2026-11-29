@@ -3,13 +3,13 @@
 import { Schema } from "effect";
 
 /** PUT /api/config body failed schema validation. → 400 */
-export class ConfigInvalid extends Schema.TaggedErrorClass<ConfigInvalid>()(
+export class ConfigInvalid extends Schema.TaggedError<ConfigInvalid>()(
 	"ConfigInvalid",
 	{ issues: Schema.String },
 ) {}
 
 /** A sync pass is already running (the trigger was coalesced). → 409 */
-export class SyncInProgress extends Schema.TaggedErrorClass<SyncInProgress>()(
+export class SyncInProgress extends Schema.TaggedError<SyncInProgress>()(
 	"SyncInProgress",
 	{},
 ) {}
@@ -19,7 +19,7 @@ export class SyncInProgress extends Schema.TaggedErrorClass<SyncInProgress>()(
  * with a schema this plugin does not understand. → 503, because it is a "the other half
  * isn't installed yet" state rather than a server fault: the UI turns it into onboarding.
  */
-export class ExportUnavailable extends Schema.TaggedErrorClass<ExportUnavailable>()(
+export class ExportUnavailable extends Schema.TaggedError<ExportUnavailable>()(
 	"ExportUnavailable",
 	{ message: Schema.String },
 ) {}

@@ -5,8 +5,8 @@
 // of fixture code without any conditional imports in the data layer.
 import type { EngineStatus } from "@playnite/contract";
 import type { Layer } from "effect";
-import type { HttpClient } from "effect/unstable/http";
-import type { Atom } from "effect/unstable/reactivity";
+import type { HttpClient } from "effect/http";
+import type { Atom } from "effect/reactivity";
 
 export type MockHttpLayerFactory = (
 	get: Atom.AtomContext,

@@ -1,6 +1,6 @@
 // Mock-mode switches. Fixture-free ON PURPOSE: this module sits in the production
 // import graph (client.ts reads apiModeAtom), so it must never pull in fixtures.
-import { Atom } from "effect/unstable/reactivity";
+import { Atom } from "effect/reactivity";
 
 export type ApiMode = "mock" | "live";
 

@@ -4,7 +4,7 @@
 
 import { EngineStatus, EVENTS_EVENT, EVENTS_PATH } from "@playnite/contract";
 import { sseAtom } from "@punktfunk/plugin-kit/react";
-import { AsyncResult, Atom } from "effect/unstable/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { installedMockStatusStream } from "@/mocks/register";
 import { apiModeAtom } from "@/mocks/scenario";
 import { Api, prefix } from "./client";
