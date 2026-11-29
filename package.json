@@ -37,9 +37,9 @@
 		"prepublishOnly": "bun run build"
 	},
 	"dependencies": {
-		"@punktfunk/host": "^0.1.6",
-		"@punktfunk/plugin-kit": "^0.4.4",
-		"effect": "4.0.0-beta.102"
+		"@punktfunk/host": "^0.6.0",
+		"@punktfunk/plugin-kit": "^0.16.1",
+		"effect": "4.0.1"
 	},
 	"devDependencies": {
 		"@biomejs/biome": "^2.5.2",
