@@ -1,6 +1,6 @@
 {
 	"name": "@punktfunk/plugin-igdb",
-	"version": "0.1.1",
+	"version": "0.1.2",
 	"private": false,
 	"type": "module",
 	"description": "Punktfunk Art & Metadata source: descriptions, developers, publishers, release years, genres, player counts and covers from IGDB for every game in the host library.",
