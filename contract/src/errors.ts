@@ -4,19 +4,19 @@
 import { Schema } from "effect";
 
 /** PUT /api/config body failed schema validation. → 400 */
-export class ConfigInvalid extends Schema.TaggedErrorClass<ConfigInvalid>()(
+export class ConfigInvalid extends Schema.TaggedError<ConfigInvalid>()(
 	"ConfigInvalid",
 	{ issues: Schema.String },
 ) {}
 
 /** The VirtualHere client could not be reached (not installed, not running, no reply). → 503 */
-export class ClientUnreachable extends Schema.TaggedErrorClass<ClientUnreachable>()(
+export class ClientUnreachable extends Schema.TaggedError<ClientUnreachable>()(
 	"ClientUnreachable",
 	{ detail: Schema.String },
 ) {}
 
 /** A rule id in the request does not exist in config. → 404 */
-export class RuleNotFound extends Schema.TaggedErrorClass<RuleNotFound>()(
+export class RuleNotFound extends Schema.TaggedError<RuleNotFound>()(
 	"RuleNotFound",
 	{ ruleId: Schema.String },
 ) {}

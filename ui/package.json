@@ -9,13 +9,13 @@
 		"typecheck": "tsc --noEmit"
 	},
 	"dependencies": {
-		"@effect/atom-react": "4.0.0-beta.99",
+		"@effect/atom-react": "4.0.1",
 		"@fontsource-variable/geist": "^5.2.9",
-		"@punktfunk/plugin-kit": "^0.2.0",
+		"@punktfunk/plugin-kit": "^0.16.1",
 		"@unom/app-ui": "^0.2.0",
 		"@unom/style": "^0.4.4",
 		"@unom/ui": "^0.9.1",
-		"effect": "4.0.0-beta.102",
+		"effect": "4.0.1",
 		"lucide-react": "^0.469.0",
 		"motion": "^12.42.2",
 		"react": "^19.2.7",

@@ -12,7 +12,7 @@ import type {
 } from "@virtualhere/contract";
 import { resolveConfig } from "@virtualhere/contract";
 import { Effect, Layer, Stream } from "effect";
-import { HttpRouter } from "effect/unstable/http";
+import { HttpRouter } from "effect/http";
 import type { VhIpcService } from "../src/ipc/index.js";
 import { type ApiDeps, makeApi } from "../src/services/api.js";
 import type { BinderService } from "../src/services/binder.js";

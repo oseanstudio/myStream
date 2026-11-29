@@ -10,7 +10,7 @@ import {
 	resolveConfig,
 } from "@virtualhere/contract";
 import { Cause, Exit } from "effect";
-import { AsyncResult } from "effect/unstable/reactivity";
+import { AsyncResult } from "effect/reactivity";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { errorText } from "@/lib/errors";
 import { configAtom, SAVE_CONFIG_KEYS, saveConfig } from "./atoms";

@@ -5,7 +5,7 @@
 import { ResultGate } from "@punktfunk/plugin-kit/react";
 import { Button } from "@unom/ui/button";
 import { EmptyState } from "@unom/ui/empty-state";
-import type { AsyncResult } from "effect/unstable/reactivity";
+import type { AsyncResult } from "effect/reactivity";
 import { TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
 import { errorText } from "@/lib/errors";

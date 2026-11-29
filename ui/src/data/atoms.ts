@@ -3,7 +3,7 @@
 // invalidation is per-call: `set({ ..., reactivityKeys: [...KEYS] })`).
 import { sseAtom } from "@punktfunk/plugin-kit/react";
 import { EVENTS_EVENT, EVENTS_PATH, PluginStatus } from "@virtualhere/contract";
-import type { Atom } from "effect/unstable/reactivity";
+import type { Atom } from "effect/reactivity";
 import { Api, prefix } from "./client";
 
 // ── Queries ────────────────────────────────────────────────────────────────────

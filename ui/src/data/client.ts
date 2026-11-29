@@ -3,12 +3,8 @@
 // endpoints, payloads and errors all flow from @virtualhere/contract.
 import { resolvePluginBase } from "@punktfunk/plugin-kit/react";
 import { VirtualHereApi } from "@virtualhere/contract";
-import {
-	FetchHttpClient,
-	HttpClient,
-	HttpClientRequest,
-} from "effect/unstable/http";
-import { AtomHttpApi } from "effect/unstable/reactivity";
+import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import { AtomHttpApi } from "effect/reactivity";
 
 /**
  * "/plugin-ui/<id>" behind the console proxy, "" in dev — Vite serves at "/", so relative

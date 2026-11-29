@@ -18,7 +18,7 @@ import {
 import { toast } from "@unom/ui/toast";
 import type { Held, PluginStatus } from "@virtualhere/contract";
 import { Cause, Exit } from "effect";
-import { AsyncResult } from "effect/unstable/reactivity";
+import { AsyncResult } from "effect/reactivity";
 import { PlugZap, Usb } from "lucide-react";
 import { Gate } from "@/components/gate";
 import {

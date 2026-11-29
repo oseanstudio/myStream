@@ -18,8 +18,8 @@ import {
 	VirtualHereApi,
 } from "@virtualhere/contract";
 import { Effect, Layer } from "effect";
-import type { HttpRouter } from "effect/unstable/http";
-import { HttpApiBuilder } from "effect/unstable/httpapi";
+import type { HttpRouter } from "effect/http";
+import { HttpApiBuilder } from "effect/http-api";
 import { listSaysNotAService, parseDeviceList } from "../domain/parse.js";
 import type { VhIpcService } from "../ipc/index.js";
 import { type BinderService, ruleById } from "./binder.js";
