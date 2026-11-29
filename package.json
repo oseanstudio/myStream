@@ -1,6 +1,6 @@
 {
 	"name": "@punktfunk/plugin-desktop",
-	"version": "0.2.2",
+	"version": "0.2.3",
 	"private": false,
 	"type": "module",
 	"description": "Punktfunk plugin: adds every Linux desktop entry and Flatpak that calls itself a game to the host's library, with its icon as art.",
@@ -38,8 +38,9 @@
 		"check": "bunx biome check ."
 	},
 	"dependencies": {
-		"@punktfunk/plugin-kit": "^0.5.2",
-		"effect": "4.0.0-beta.99"
+		"@punktfunk/host": "^0.6.0",
+		"@punktfunk/plugin-kit": "^0.16.1",
+		"effect": "4.0.1"
 	},
 	"devDependencies": {
 		"@biomejs/biome": "^2.5.2",
