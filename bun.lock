@@ -24,7 +24,7 @@
     },
     "plugin": {
       "name": "@punktfunk/plugin-virtualhere",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "bin": {
         "punktfunk-plugin-virtualhere": "./dist/cli.js",
       },
