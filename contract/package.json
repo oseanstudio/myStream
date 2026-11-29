@@ -14,11 +14,11 @@
 	},
 	"peerDependencies": {
 		"effect": "^4.0.1",
-		"@punktfunk/plugin-kit": "^0.16.0"
+		"@punktfunk/plugin-kit": "^0.16.1"
 	},
 	"devDependencies": {
 		"effect": "4.0.1",
-		"@punktfunk/plugin-kit": "^0.16.0",
+		"@punktfunk/plugin-kit": "^0.16.1",
 		"typescript": "^5.9.3",
 		"@types/bun": "^1.3.0"
 	}
