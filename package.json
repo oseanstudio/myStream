@@ -1,6 +1,6 @@
 {
 	"name": "@punktfunk/plugin-libretro",
-	"version": "0.1.2",
+	"version": "0.1.3",
 	"private": false,
 	"type": "module",
 	"description": "Punktfunk Art & Metadata source: libretro box art and libretro-database details for ROM Manager's games.",
