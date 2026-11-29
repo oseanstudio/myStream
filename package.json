@@ -1,6 +1,6 @@
 {
 	"name": "@punktfunk/plugin-desktop",
-	"version": "0.2.2",
+	"version": "0.2.3",
 	"private": false,
 	"type": "module",
 	"description": "Punktfunk plugin: adds every Linux desktop entry and Flatpak that calls itself a game to the host's library, with its icon as art.",
