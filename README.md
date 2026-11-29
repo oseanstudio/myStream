@@ -1,7 +1,7 @@
 # punktfunk-plugin-libretro
 
 An Art & Metadata source for the [punktfunk](https://git.unom.io/unom/punktfunk) host: box art from
-[libretro-thumbnails](https://thumbnails.libretro.com) and developer, publisher, genres, release
+[libretro-thumbnails](https://github.com/libretro-thumbnails) and developer, publisher, genres, release
 year and players from [libretro-database](https://github.com/libretro/libretro-database) for the
 games [ROM Manager](https://git.unom.io/unom/punktfunk-plugin-rom-manager) lists. No key, no
 account.
@@ -21,6 +21,10 @@ ROM Manager sends each ROM's `ids.libretro`: `<libretro system>/<No-Intro name>`
 `Nintendo - Super Nintendo Entertainment System/Chrono Trigger (USA)`. Box art is looked up down a
 name ladder: the exact name, the base title with its own region, with USA, World, Europe and Japan,
 then the bare title. Details use the exact name, then the region-tagged and bare base title.
+
+Box art comes from the libretro-thumbnails repositories on GitHub, one per system. A game counts
+as having none only while the source still serves a cover it has held for years: a source that
+stopped answering leaves every game for the next round.
 
 Folder-shaped platforms (PS3, Wii U, Vita, Xbox 360) have no libretro data. The database files are
 kept for 30 days in the plugin's state folder. A network error leaves the game for the next round
