@@ -24,7 +24,7 @@
     },
     "plugin": {
       "name": "@punktfunk/plugin-playnite",
-      "version": "0.4.10",
+      "version": "0.4.11",
       "bin": {
         "punktfunk-plugin-playnite": "./dist/cli.js",
       },

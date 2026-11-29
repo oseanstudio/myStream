@@ -1,6 +1,6 @@
 {
 	"name": "@punktfunk/plugin-playnite",
-	"version": "0.4.10",
+	"version": "0.4.11",
 	"private": false,
 	"type": "module",
 	"description": "Punktfunk plugin: syncs your Playnite library into the host game library as a provider — every store and emulator Playnite manages, launched back through Playnite, with a console-hosted web UI. Pairs with the bundled Playnite exporter extension. Built on @punktfunk/plugin-kit.",
