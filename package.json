@@ -1,6 +1,6 @@
 {
 	"name": "@punktfunk/plugin-amazon",
-	"version": "0.2.1",
+	"version": "0.2.2",
 	"private": false,
 	"type": "module",
 	"description": "Punktfunk plugin: adds your installed Amazon Games titles to the host's library, launched through the Amazon Games app.",
