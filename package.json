@@ -1,6 +1,6 @@
 {
 	"name": "@punktfunk/plugin-xbox",
-	"version": "0.1.12",
+	"version": "0.1.13",
 	"private": false,
 	"type": "module",
 	"description": "Punktfunk plugin: adds your installed Xbox / Game Pass titles to the host library.",
@@ -36,8 +36,9 @@
 		"check": "bunx biome check ."
 	},
 	"dependencies": {
-		"@punktfunk/plugin-kit": "^0.4.12",
-		"effect": "4.0.0-beta.99",
+		"@punktfunk/host": "^0.6.0",
+		"@punktfunk/plugin-kit": "^0.16.1",
+		"effect": "4.0.1",
 		"fast-xml-parser": "^5.2.5"
 	},
 	"devDependencies": {
