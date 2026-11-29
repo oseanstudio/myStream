@@ -1,6 +1,6 @@
 {
 	"name": "@punktfunk/plugin-steam",
-	"version": "0.3.6",
+	"version": "0.3.7",
 	"private": false,
 	"type": "module",
 	"description": "Punktfunk plugin: adds your installed Steam games and non-Steam shortcuts to the host library, with their art and Big Picture.",
