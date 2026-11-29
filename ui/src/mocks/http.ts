@@ -8,8 +8,8 @@ import {
 	HttpClient,
 	type HttpClientRequest,
 	HttpClientResponse,
-} from "effect/unstable/http";
-import { Atom, type AtomRegistry } from "effect/unstable/reactivity";
+} from "effect/http";
+import { Atom, type AtomRegistry } from "effect/reactivity";
 import * as fx from "./fixtures";
 import { registerMocks } from "./register";
 import { type Scenario, scenarioAtom } from "./scenario";

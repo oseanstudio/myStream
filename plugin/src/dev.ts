@@ -11,7 +11,7 @@ import {
 	pluginInfoLayer,
 } from "@punktfunk/plugin-kit";
 import { Effect, Layer, ManagedRuntime } from "effect";
-import { HttpRouter } from "effect/unstable/http";
+import { HttpRouter } from "effect/http";
 import pkg from "../package.json" with { type: "json" };
 import { PLUGIN_NAME } from "./const.js";
 import { playniteLayer } from "./layer.js";
