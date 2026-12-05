@@ -47,7 +47,7 @@ jobs:
           /usr/libexec/PlistBuddy -c 'Delete :keychain-access-groups' "$entitlements"
           codesign --force --sign - --timestamp=none --entitlements "$entitlements" "$app"
           codesign --verify --deep --strict "$app"
-          lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/Punktfunk"
+          lipo "$app/Contents/MacOS/Punktfunk" -verify_arch arm64 x86_64
           ditto -c -k --sequesterRsrc --keepParent "$app" "$RUNNER_TEMP/myStream-macOS.zip"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
