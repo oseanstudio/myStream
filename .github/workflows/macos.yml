@@ -9,8 +9,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: macos-client-${{ github.ref }}
-  cancel-in-progress: true
+  group: macos-client-${{ github.sha }}
 
 jobs:
   package:
