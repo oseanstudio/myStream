@@ -1,0 +1,57 @@
+name: Build macOS client
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-client-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build the native core
+        env:
+          CODESIGN_IDENTITY: '-'
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          bash scripts/build-xcframework.sh
+
+      - name: Archive the macOS client
+        run: |
+          xcodebuild archive \
+            -project clients/apple/Punktfunk.xcodeproj -scheme Punktfunk \
+            -destination 'generic/platform=macOS' \
+            -archivePath "$RUNNER_TEMP/Punktfunk.xcarchive" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=NO ARCHS='arm64 x86_64' \
+            CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER"
+
+      - name: Sign and package the preview
+        run: |
+          app="$RUNNER_TEMP/Punktfunk.xcarchive/Products/Applications/Punktfunk.app"
+          entitlements="$RUNNER_TEMP/preview.entitlements"
+          cp clients/apple/Config/Punktfunk-macOS.entitlements "$entitlements"
+          # Without a provisioning profile the client uses the file keychain.
+          /usr/libexec/PlistBuddy -c 'Delete :keychain-access-groups' "$entitlements"
+          codesign --force --sign - --timestamp=none --entitlements "$entitlements" "$app"
+          codesign --verify --deep --strict "$app"
+          lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/Punktfunk"
+          ditto -c -k --sequesterRsrc --keepParent "$app" "$RUNNER_TEMP/myStream-macOS.zip"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: myStream-macOS
+          path: ${{ runner.temp }}/myStream-macOS.zip
+          if-no-files-found: error
