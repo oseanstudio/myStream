@@ -37,7 +37,7 @@
 	},
 	"dependencies": {
 		"@punktfunk/host": "^0.6.0",
-		"@punktfunk/plugin-kit": "^0.16.1",
+		"@punktfunk/plugin-kit": "^0.17.0",
 		"effect": "4.0.1"
 	},
 	"devDependencies": {
@@ -51,6 +51,12 @@
 		"reads": [
 			"%ProgramData%/Epic/EpicGamesLauncher/Data",
 			"~/Library/Application Support/Epic/EpicGamesLauncher/Data"
+		],
+		"files": [
+			"~/AppData/Local/com.epicgames.eglv2",
+			"~/AppData/Local/com.epicgames.eglv2/cache/prod",
+			"~/.local/share/com.epicgames.eglv2",
+			"~/Library/Application Support/com.epicgames.eglv2"
 		],
 		"network": false
 	}
