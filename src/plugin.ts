@@ -1,22 +1,20 @@
 // The Epic Games Store library source: your installed Epic titles, in the host's library.
 //
-// Everything below `scan` is Epic-specific parsing. Everything else — claiming the `epic` store so
-// these entries keep the ids the host's own scanner gave them, the sync engine, the `__config`
-// surface the console renders settings from, the console registration, and the `detect` / `scan` /
-// `parity` / `uninstall` CLI verbs — comes from `defineLibraryPlugin`.
+// Two launchers keep two records of installed games, and a box may hold both: the classic one's
+// `Data/Manifests/*.item` (Windows, macOS) and the new one's `com.epicgames.eglv2/installations.jsonl`
+// (Windows, Linux, macOS). Both name a game by the same app name, so one both report is one entry.
 //
-// Ported from the host's in-tree scanner (crates/punktfunk-host/src/library/epic.rs). The launch
-// VALUE (the `namespace:catalogItemId:appName` triple) and the `epic` launch kind are unchanged:
-// the host still owns turning that into a `com.epicgames.launcher://` URI, so this plugin never
-// constructs a command line (D1).
+// The launch value is the `namespace:catalogItemId:appName` triple of kind `epic`; the host turns it
+// into a `com.epicgames.launcher://` link, so this plugin never builds a command line (D1). The
+// store claim, sync engine, `__config` and CLI verbs come from `defineLibraryPlugin`.
 //
-// Runs under the plugin runner's principal — NT AUTHORITY\LocalService on Windows, where everything
-// read here lives under `%ProgramData%`, verified readable as LocalService on hardware
-// (2026-08-06); nothing reaches for HKCU or a user profile, neither of which that principal can see.
-// On macOS the runner is the user, and Epic's data is in their Application Support.
+// On Windows the runner is LocalService: it reads `%ProgramData%`, and each profile's new-launcher
+// folder through the manifest's `files` grant. On Linux and macOS it is the user.
 import * as os from "node:os";
 import * as path from "node:path";
+import type { AccessRequestPath } from "@punktfunk/plugin-kit";
 import {
+	confinedJoin,
 	defineLibraryPlugin,
 	dirAccess,
 	isDir,
@@ -26,6 +24,7 @@ import {
 	MAX_MANIFEST_BYTES,
 	readBytesCapped,
 	readJsonCapped,
+	readTextCapped,
 } from "@punktfunk/plugin-kit/library";
 import type { Artwork, ProviderEntry } from "@punktfunk/plugin-kit/wire";
 import { Effect, Schema } from "effect";
@@ -59,21 +58,24 @@ const EpicConfig = Schema.Struct({
 });
 
 /**
- * `%ProgramData%\Epic\EpicGamesLauncher\Data`, machine-wide and readable as LocalService. On
- * macOS the launcher keeps the same folder in the user's Application Support.
+ * The classic launcher's Data folder: `%ProgramData%\Epic\EpicGamesLauncher\Data`, machine-wide
+ * and readable as LocalService, or the same folder in a Mac user's Application Support. Linux
+ * never had the classic launcher.
  */
 export const defaultDataDir = (
 	platform: string = process.platform,
 	home: string = os.homedir(),
-): string =>
+): string | undefined =>
 	platform === "darwin"
 		? path.join(home, "Library/Application Support/Epic/EpicGamesLauncher/Data")
-		: path.join(
-				process.env.ProgramData ?? "C:\\ProgramData",
-				"Epic",
-				"EpicGamesLauncher",
-				"Data",
-			);
+		: platform === "win32"
+			? path.join(
+					process.env.ProgramData ?? "C:\\ProgramData",
+					"Epic",
+					"EpicGamesLauncher",
+					"Data",
+				)
+			: undefined;
 
 /** A variable by name in any case, as Windows reads `%programdata%`. */
 const envValue = (name: string): string | undefined =>
@@ -87,8 +89,36 @@ export const expandEnv = (p: string): string =>
 	p.replace(/%([^%]+)%/g, (whole, name: string) => envValue(name) ?? whole);
 
 /** The configured Data folder with its `%VARS%` expanded, else the standard one. */
-const dataDir = (cfg: { dataDir?: string }): string =>
+const dataDir = (cfg: { dataDir?: string }): string | undefined =>
 	cfg.dataDir?.trim() ? expandEnv(cfg.dataDir.trim()) : defaultDataDir();
+
+/** What the new launcher names its data folder on every OS. */
+const LAUNCHER_DATA = "com.epicgames.eglv2";
+
+/**
+ * The new launcher's data folders. Windows: one per profile, as the runner's own `%LocalAppData%`
+ * holds nothing. Linux: the XDG data home, which the sandbox passes on. macOS: Application Support.
+ */
+export const launcherRoots = (
+	platform: string = process.platform,
+	home: string = os.homedir(),
+	env: NodeJS.ProcessEnv = process.env,
+): string[] => {
+	if (platform === "win32") {
+		// `C:` plus `Users` alone would be a drive-relative path.
+		const users = path.join(`${env.SystemDrive ?? "C:"}${path.sep}`, "Users");
+		return listDir(users)
+			.filter((user) => isDir(path.join(users, user)))
+			.map((user) => path.join(users, user, "AppData", "Local", LAUNCHER_DATA));
+	}
+	if (platform === "darwin") {
+		return [path.join(home, "Library", "Application Support", LAUNCHER_DATA)];
+	}
+	const xdg = env.XDG_DATA_HOME;
+	const data =
+		xdg && path.isAbsolute(xdg) ? xdg : path.join(home, ".local", "share");
+	return [path.join(data, LAUNCHER_DATA)];
+};
 
 /** One `.item` manifest, in the fields this reads. */
 interface Manifest {
@@ -159,18 +189,93 @@ export const entryFromManifest = (
 	};
 };
 
+const ID = /^[A-Za-z0-9._-]+$/;
+const str = (v: unknown): string | undefined =>
+	typeof v === "string" && v ? v : undefined;
+
 /**
- * `catcache.bin` → catalogItemId → art (from each item's `keyImages`) and a little metadata.
+ * The records `installations.jsonl` still holds. The log is append-only: a later line for the same
+ * `installationId` replaces the earlier one, and a `deleted` line removes it. The header line
+ * carries no id and falls out.
+ */
+export const liveInstallations = (text: string): Record<string, unknown>[] => {
+	const live = new Map<string, Record<string, unknown>>();
+	for (const line of text.split("\n")) {
+		let rec: unknown;
+		try {
+			rec = JSON.parse(line);
+		} catch {
+			continue;
+		}
+		if (typeof rec !== "object" || rec === null) continue;
+		const r = rec as Record<string, unknown>;
+		const id = str(r.installationId);
+		if (!id) continue;
+		if (r.deleted === true) live.delete(id);
+		else live.set(id, r);
+	}
+	return [...live.values()];
+};
+
+/**
+ * Map one new-launcher record to an entry, or `undefined` if it isn't a launchable game.
+ * `artifactId` is the classic app name, so the id and launch value match a classic manifest's.
+ * The record names no title: the catalog does, and without it the install folder stands in.
+ */
+export const entryFromInstallation = (
+	r: Record<string, unknown>,
+	items: ReadonlyMap<string, CatalogItem>,
+): ProviderEntry | undefined => {
+	const app = str(r.artifactId);
+	const dir = str(r.dir);
+	if (!app || !dir || !ID.test(app) || app.startsWith("UE_")) return undefined;
+	// Still installing or updating, an add-on to another install, or a Fab asset.
+	if (r.complete !== true || r.isFab === true || str(r.parentInstallationId)) {
+		return undefined;
+	}
+	// The launcher leaves a record whose folder is gone. One the sandbox may not read stays.
+	if (dirAccess(dir) === "missing") return undefined;
+
+	const ns = str(r.namespace);
+	const cat = str(r.itemId);
+	// The file is user-writable and the value becomes a URI: anything off the charset is dropped.
+	const value =
+		ns && cat && ID.test(ns) && ID.test(cat) ? `${ns}:${cat}:${app}` : app;
+	const rel = str(r.launchExecutable);
+	const exe = rel ? confinedJoin(dir, rel) : undefined;
+	const item = cat ? items.get(cat) : undefined;
+
+	return {
+		external_id: app,
+		title: item?.title ?? path.basename(dir),
+		launch: { kind: "epic", value },
+		...(item?.art ? { art: item.art } : {}),
+		detect:
+			exe && isFile(exe) ? { exe, install_dir: dir } : { install_dir: dir },
+		platform: "PC",
+		...(item?.description ? { description: item.description } : {}),
+		...(item?.developer ? { developer: item.developer } : {}),
+	};
+};
+
+/** One entry per id, the first kept: a classic manifest names its game, so it goes first. */
+export const firstPerId = (entries: ProviderEntry[]): ProviderEntry[] => {
+	const seen = new Set<string>();
+	return entries.filter(
+		(e) => !seen.has(e.external_id) && seen.add(e.external_id),
+	);
+};
+
+/**
+ * The classic launcher's `catcache.bin` → catalogItemId → title, art and metadata.
  *
- * Best-effort by design: the format is community-reverse-engineered and can lag a fresh install, so
- * every failure path yields an empty map and titles simply show no art. Size-capped before the
- * base64 and JSON decodes each make another copy — a local unprivileged user can plant a file under
- * Epic's Users-writable data dir, and this runs on the host (security-review 2026-06-28 S4).
+ * Best-effort: the format is reverse-engineered and can lag a fresh install, so every failure
+ * yields an empty map and titles show no art. Size-capped before the base64 and JSON decodes each
+ * copy it: a local unprivileged user can plant a file in Epic's Users-writable data folder.
  */
 export const catalogIndex = (catcache: string): Map<string, CatalogItem> => {
-	const map = new Map<string, CatalogItem>();
 	const raw = readBytesCapped(catcache, MAX_CACHE_BYTES);
-	if (!raw) return map;
+	if (!raw) return new Map();
 
 	let items: unknown;
 	try {
@@ -179,11 +284,35 @@ export const catalogIndex = (catcache: string): Map<string, CatalogItem> => {
 		const b64 = Buffer.from(raw).toString("utf8");
 		items = JSON.parse(Buffer.from(b64, "base64").toString("utf8"));
 	} catch {
-		return map;
+		return new Map();
 	}
-	if (!Array.isArray(items)) return map;
+	return indexItems(Array.isArray(items) ? items : []);
+};
 
-	for (const item of items as Array<Record<string, unknown>>) {
+/**
+ * The new launcher's `cache/prod/catalog-cache.json` → catalogItemId → title, art and metadata.
+ * Plain JSON, `{ items: { <key>: { item } } }`, kept for the whole library. Each `item` has the
+ * fields a `catcache.bin` item has, so both read alike; it is keyed by its own `id`.
+ */
+export const launcherCatalogIndex = (
+	file: string,
+): Map<string, CatalogItem> => {
+	const cache = readJsonCapped<{ items?: unknown }>(file, MAX_CACHE_BYTES);
+	const items = cache?.items;
+	if (typeof items !== "object" || items === null) return new Map();
+	return indexItems(
+		Object.values(items).map((e) =>
+			typeof e === "object" && e !== null ? (e as { item?: unknown }).item : e,
+		),
+	);
+};
+
+/** Catalog items → their id → what a tile shows of them. Anything that isn't one is skipped. */
+const indexItems = (items: readonly unknown[]): Map<string, CatalogItem> => {
+	const map = new Map<string, CatalogItem>();
+	for (const raw of items) {
+		if (typeof raw !== "object" || raw === null) continue;
+		const item = raw as Record<string, unknown>;
 		const cat = (item.id ?? item.catalogItemId) as string | undefined;
 		if (typeof cat !== "string") continue;
 
@@ -216,21 +345,26 @@ export const catalogIndex = (catcache: string): Map<string, CatalogItem> => {
 		const description =
 			text(item.description) === text(item.title) ? "" : text(item.description);
 		const developer = text(item.developer);
-		if (Object.keys(art).length === 0 && !description && !developer) continue;
+		const title = text(item.title);
+		if (Object.keys(art).length === 0 && !description && !developer && !title) {
+			continue;
+		}
 		map.set(cat, {
 			...(Object.keys(art).length > 0 ? { art } : {}),
 			...(description ? { description } : {}),
 			...(developer ? { developer } : {}),
+			...(title ? { title } : {}),
 		});
 	}
 	return map;
 };
 
-/** What `catcache.bin` knows about one catalog item. */
+/** What a launcher's catalog cache knows about one catalog item. */
 export interface CatalogItem {
 	readonly art?: Artwork;
 	readonly description?: string;
 	readonly developer?: string;
+	readonly title?: string;
 }
 
 /** The tile that opens the Epic launcher itself (design D4), unless `launcher` is switched off. */
@@ -251,22 +385,76 @@ export const launcherEntries = (cfg: {
 			]
 		: [];
 
+/** The new launcher's catalog cache, below its data folder. */
+const CATALOG_DIR = path.join("cache", "prod");
+
 /**
- * Is the launcher here? A Manifests folder the sandbox may not open still means it is; only a
- * missing one means it is not. `denied` is logged, since the console cannot tell it from absent.
+ * Every installed title of both launchers: the classic Data folder's manifests, then each new
+ * launcher folder's log. `denied` names a new launcher folder that exists but may not be read.
  */
-export const detectLauncher = (cfg: {
-	dataDir?: string;
-}): Effect.Effect<boolean> =>
+export const scanLaunchers = (
+	classic: string | undefined,
+	roots: readonly string[],
+): { entries: ProviderEntry[]; denied: string[] } => {
+	// Each catalog parsed ONCE for the whole scan, not per title.
+	const items = new Map(
+		classic ? catalogIndex(path.join(classic, "Catalog", "catcache.bin")) : [],
+	);
+	for (const root of roots) {
+		const file = path.join(root, CATALOG_DIR, "catalog-cache.json");
+		for (const [id, item] of launcherCatalogIndex(file)) items.set(id, item);
+	}
+	const out: ProviderEntry[] = [];
+	for (const name of classic ? listDir(path.join(classic, "Manifests")) : []) {
+		if (!name.endsWith(".item")) continue;
+		// `.item` manifests are small JSON; the cap keeps a planted giant from OOMing us.
+		const m = readJsonCapped<Manifest>(
+			path.join(classic as string, "Manifests", name),
+			MAX_MANIFEST_BYTES,
+		);
+		if (!m) continue;
+		const entry = entryFromManifest(m, items);
+		if (entry) out.push(entry);
+	}
+	const denied: string[] = [];
+	for (const root of roots) {
+		const log = readTextCapped(
+			path.join(root, "installations.jsonl"),
+			MAX_CACHE_BYTES,
+		);
+		if (log === undefined) {
+			if (dirAccess(root) === "denied") denied.push(root);
+			continue;
+		}
+		for (const r of liveInstallations(log)) {
+			const entry = entryFromInstallation(r, items);
+			if (entry) out.push(entry);
+		}
+	}
+	return { entries: firstPerId(out), denied };
+};
+
+/**
+ * Is either launcher here? A folder the sandbox may not open still means it is; only a missing one
+ * means it is not. A closed Manifests folder is logged, since the console cannot tell it from absent.
+ */
+export const detectLauncher = (
+	cfg: { dataDir?: string },
+	roots: readonly string[] = launcherRoots(),
+): Effect.Effect<boolean> =>
 	Effect.gen(function* () {
-		const manifests = path.join(dataDir(cfg), "Manifests");
-		const access = dirAccess(manifests);
+		const data = dataDir(cfg);
+		const manifests = data && path.join(data, "Manifests");
+		const access = manifests ? dirAccess(manifests) : "missing";
 		if (access === "denied") {
 			yield* Effect.logWarning(
 				`the plugin runner can't open the Epic manifests folder ${manifests}`,
 			);
 		}
-		return access !== "missing";
+		return (
+			access !== "missing" ||
+			roots.some((root) => dirAccess(root) !== "missing")
+		);
 	});
 
 export const plugin = defineLibraryPlugin({
@@ -276,33 +464,40 @@ export const plugin = defineLibraryPlugin({
 	title: "Epic Games Launcher",
 	configSchema: EpicConfig,
 
-	detect: detectLauncher,
+	detect: (cfg) => detectLauncher(cfg),
 
 	scan: (cfg) =>
-		Effect.sync(() => {
-			const data = dataDir(cfg);
-			// Parse the catalog cache ONCE for the whole scan, not per title.
-			const items = catalogIndex(path.join(data, "Catalog", "catcache.bin"));
-			const out: ProviderEntry[] = [];
-			for (const name of listDir(path.join(data, "Manifests"))) {
-				if (!name.endsWith(".item")) continue;
-				// `.item` manifests are small JSON; the cap keeps a planted giant from OOMing us.
-				const m = readJsonCapped<Manifest>(
-					path.join(data, "Manifests", name),
-					MAX_MANIFEST_BYTES,
+		Effect.gen(function* () {
+			const { entries, denied } = scanLaunchers(dataDir(cfg), launcherRoots());
+			for (const root of denied) {
+				yield* Effect.logWarning(
+					`the plugin runner can't open the Epic launcher folder ${root}`,
 				);
-				if (!m) continue;
-				const entry = entryFromManifest(m, items);
-				if (entry) out.push(entry);
 			}
-			return out;
+			return entries;
 		}),
 
 	launchers: launcherEntries,
 
-	// Epic rewrites the manifest dir when a game is installed, removed or updated.
+	// The files of each new launcher folder and of its catalog, nothing below: the manifest names
+	// the usual ones, and this asks for one a moved XDG data home put elsewhere.
+	wants: (): AccessRequestPath[] =>
+		launcherRoots().flatMap((root) => [
+			{ path: root, files: true },
+			{ path: path.join(root, CATALOG_DIR), files: true },
+		]),
+
+	// Epic rewrites the manifest dir, and the new launcher its log, when a game is installed,
+	// removed or updated. The new launcher's folder also holds a Wine prefix per game on Linux,
+	// so it is watched without what is below it.
 	watchDirs: (cfg) => {
-		const manifests = path.join(dataDir(cfg), "Manifests");
-		return isDir(manifests) ? [manifests] : [];
+		const data = dataDir(cfg);
+		const manifests = data && path.join(data, "Manifests");
+		return [
+			...(manifests && isDir(manifests) ? [manifests] : []),
+			...launcherRoots()
+				.filter(isDir)
+				.map((root) => ({ path: root, recursive: false as const })),
+		];
 	},
 });
