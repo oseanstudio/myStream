@@ -218,6 +218,15 @@ export const liveInstallations = (text: string): Record<string, unknown>[] => {
 };
 
 /**
+ * Whether a folder that reads as missing is gone. Inside the Linux sandbox it may only be unbound:
+ * there a folder the sandbox doesn't bind reads as missing. Windows and macOS refuse it instead.
+ */
+export const missingProvesGone = (
+	platform: string = process.platform,
+	env: NodeJS.ProcessEnv = process.env,
+): boolean => !(platform === "linux" && env.PUNKTFUNK_MGMT_UNIX);
+
+/**
  * Map one new-launcher record to an entry, or `undefined` if it isn't a launchable game.
  * `artifactId` is the classic app name, so the id and launch value match a classic manifest's.
  * The record names no title: the catalog does, and without it the install folder stands in.
@@ -225,6 +234,7 @@ export const liveInstallations = (text: string): Record<string, unknown>[] => {
 export const entryFromInstallation = (
 	r: Record<string, unknown>,
 	items: ReadonlyMap<string, CatalogItem>,
+	missingIsGone: boolean = missingProvesGone(),
 ): ProviderEntry | undefined => {
 	const app = str(r.artifactId);
 	const dir = str(r.dir);
@@ -233,8 +243,8 @@ export const entryFromInstallation = (
 	if (r.complete !== true || r.isFab === true || str(r.parentInstallationId)) {
 		return undefined;
 	}
-	// The launcher leaves a record whose folder is gone. One the sandbox may not read stays.
-	if (dirAccess(dir) === "missing") return undefined;
+	// The launcher leaves a record whose folder is gone. One the sandbox may not see stays.
+	if (missingIsGone && dirAccess(dir) === "missing") return undefined;
 
 	const ns = str(r.namespace);
 	const cat = str(r.itemId);

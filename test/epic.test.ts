@@ -18,6 +18,7 @@ import {
 	launcherEntries,
 	launcherRoots,
 	liveInstallations,
+	missingProvesGone,
 	scanLaunchers,
 } from "../src/plugin.js";
 
@@ -447,6 +448,18 @@ describe("the new launcher's log", () => {
 		drop({ artifactId: "UE_5.6" });
 		drop({ artifactId: undefined });
 		drop({ dir: path.join(installDir(), "gone") }); // the launcher leaves stale records
+	});
+
+	test("inside the Linux sandbox a folder it can't see doesn't drop the game", () => {
+		const sock = { PUNKTFUNK_MGMT_UNIX: "/run/punktfunk/host.sock" };
+		expect(missingProvesGone("linux", sock)).toBe(false);
+		expect(missingProvesGone("linux", {})).toBe(true);
+		expect(missingProvesGone("win32", sock)).toBe(true);
+		expect(missingProvesGone("darwin", sock)).toBe(true);
+		const unbound = path.join(installDir(), "unbound");
+		const e = entryFromInstallation(record({ dir: unbound }), noArt, false);
+		expect(e?.external_id).toBe("art1");
+		expect(e?.detect).toEqual({ install_dir: unbound });
 	});
 
 	test("keeps the launch value to the URI charset and the detect hint inside the install", () => {
