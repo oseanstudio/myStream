@@ -14,7 +14,7 @@
 // `org.nspasteboard.TransientType` are never announced, never fetchable. Echo suppression: the
 // changeCount of every write WE make is recorded so the announce poll skips it (§3.4).
 //
-// Phase 1 formats only (text / RTF / HTML / PNG / JPEG / GIF). Files ride Phase 2.
+// Text and images sync through the pasteboard. iPhone files require an explicit paste.
 #if !os(tvOS)
 import Foundation
 import PunktfunkCore

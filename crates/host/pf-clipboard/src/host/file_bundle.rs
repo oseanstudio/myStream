@@ -56,9 +56,14 @@ pub(super) fn stage(bytes: &[u8]) -> Result<StagedFiles> {
         (1..=MAX_FILES).contains(&count),
         "invalid file clipboard count"
     );
-    let dir = tempfile::Builder::new()
-        .prefix("mystream-paste-")
-        .tempdir()?;
+    let mut builder = tempfile::Builder::new();
+    builder.prefix("mystream-paste-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o700));
+    }
+    let dir = builder.tempdir()?;
     let mut paths = Vec::with_capacity(count.into());
     for index in 0..count {
         let name_len = u16::from_be_bytes(read(&mut reader)?);
@@ -185,6 +190,12 @@ mod tests {
         assert!(files.paths[0].starts_with(files._dir.path()));
         assert_eq!(std::fs::read(&files.paths[0]).unwrap(), b"contents");
         assert!(!native_bytes(&files.paths, super::super::FILE_URLS).is_empty());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = files._dir.path().metadata().unwrap().permissions().mode();
+            assert_eq!(mode & 0o077, 0);
+        }
     }
 
     #[test]

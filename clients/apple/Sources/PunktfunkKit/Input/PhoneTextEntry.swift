@@ -22,7 +22,7 @@ final class PhoneTextEntry: UITextView, UITextViewDelegate {
         accessibilityElementsHidden = true
         autocapitalizationType = .none
         pasteConfiguration = UIPasteConfiguration(
-            acceptableTypeIdentifiers: [UTType.plainText.identifier, UTType.fileURL.identifier])
+            acceptableTypeIdentifiers: [UTType.plainText.identifier, UTType.fileURL.identifier, UTType.data.identifier])
         delegate = self
     }
 
@@ -65,7 +65,7 @@ final class PhoneTextEntry: UITextView, UITextViewDelegate {
 
     /// Keep Apple's regular text paste path. Files use the session's explicit clipboard offer.
     override func paste(itemProviders: [NSItemProvider]) {
-        guard itemProviders.contains(where: { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }) else {
+        guard itemProviders.contains(where: { PhoneFileBundle.isFile($0) }) else {
             super.paste(itemProviders: itemProviders)
             return
         }
