@@ -139,7 +139,9 @@ internal sealed class PreviewForm : Form
         Text = "myStream";
         StartPosition = FormStartPosition.CenterScreen;
         ClientSize = new Size(476, 276);
-        FormBorderStyle = FormBorderStyle.FixedDialog;
+        FormBorderStyle = FormBorderStyle.FixedSingle;
+        ShowInTaskbar = true;
+        Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         MaximizeBox = false;
         AutoScaleMode = AutoScaleMode.Font;
 
@@ -155,7 +157,7 @@ internal sealed class PreviewForm : Form
         apps.DisplayMember = "Title";
         apps.AccessibleName = Message("app");
         apps.Dock = DockStyle.Fill;
-        apps.SelectedIndexChanged += delegate { share.Enabled = host != null || apps.SelectedItem != null; };
+        apps.SelectedIndexChanged += delegate { share.Enabled = active != null || apps.SelectedItem != null; };
         layout.Controls.Add(apps, 0, 1);
         AddButton(layout, refresh, Message("refresh"), 1, RefreshApps);
         AddButton(layout, share, Message("start"), 2, ToggleSharing);
@@ -177,6 +179,7 @@ internal sealed class PreviewForm : Form
         Controls.Add(layout);
 
         AcceptButton = share;
+        Shown += async delegate { await StartHost(null); };
         FormClosed += delegate { timer.Stop(); timer.Dispose(); StopHost(); };
         timer.Interval = 350;
         timer.Tick += UpdateSession;
@@ -235,27 +238,35 @@ internal sealed class PreviewForm : Form
         }, IntPtr.Zero);
         apps.Items.Clear();
         apps.Items.AddRange(visible.OrderBy(window => window.Title, StringComparer.CurrentCultureIgnoreCase).ToArray());
-        SetIdle(visible.Count == 0 ? "empty" : "select");
+        share.Enabled = apps.SelectedItem != null;
+        if (host == null) status.Text = Message(visible.Count == 0 ? "empty" : "select");
     }
 
     private async void ToggleSharing(object sender, EventArgs args)
     {
-        if (host != null)
+        if (active != null)
         {
-            StopHost();
-            SetIdle("select");
+            await StartHost(null);
             return;
         }
 
-        active = apps.SelectedItem as AppWindow;
-        if (active == null || !active.IsLive())
+        var selected = apps.SelectedItem as AppWindow;
+        if (selected == null || !selected.IsLive())
         {
             RefreshApps(this, EventArgs.Empty);
             return;
         }
 
+        await StartHost(selected);
+    }
+
+    private async Task StartHost(AppWindow window)
+    {
+        StopHost();
         var start = HostCommand("serve --native-port " + NativePort + " --mgmt-bind 127.0.0.1:" + ManagementPort);
-        start.EnvironmentVariables["PUNKTFUNK_SINGLE_WINDOW"] = active.Id + ":" + active.Handle.ToInt64();
+        start.EnvironmentVariables["PUNKTFUNK_SINGLE_WINDOW"] = window == null
+            ? "waiting"
+            : window.Id + ":" + window.Handle.ToInt64();
         try
         {
             host = Process.Start(start);
@@ -265,9 +276,11 @@ internal sealed class PreviewForm : Form
             SetIdle("start_failed");
             return;
         }
-        apps.Enabled = false;
-        refresh.Enabled = false;
-        share.Text = Message("stop");
+        active = window;
+        apps.Enabled = active == null;
+        refresh.Enabled = active == null;
+        share.Enabled = active != null || apps.SelectedItem != null;
+        share.Text = Message(active == null ? "start" : "stop");
         await ArmPin(host);
     }
 
@@ -340,14 +353,14 @@ internal sealed class PreviewForm : Form
         catch (KeyNotFoundException) { return null; }
     }
 
-    private void UpdateSession(object sender, EventArgs args)
+    private async void UpdateSession(object sender, EventArgs args)
     {
         if (host == null) return;
-        if (!active.IsLive())
+        if (active != null && !active.IsLive())
         {
             StopHost();
             RefreshApps(this, EventArgs.Empty);
-            status.Text = Message("closed");
+            await StartHost(null);
         }
         else if (host.HasExited)
         {
@@ -377,6 +390,7 @@ internal sealed class PreviewForm : Form
         if (host != null)
         {
             EndProcess(host);
+            host.WaitForExit(2000);
             host.Dispose();
             host = null;
         }

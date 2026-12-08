@@ -17,7 +17,7 @@ The preview accepts regular files exposed by iOS paste providers. Each paste can
 
 ### View a Windows app window from Mac
 
-Open `myStream.exe` from the Windows preview. Choose an open app and select **Share app**. The launcher starts the host and shows the pairing PIN automatically. On your Mac, open the Windows PC's host card in myStream and enter the PIN. The launcher shows the host address for manual pairing if discovery is unavailable.
+Open `myStream.exe` from the Windows preview. The Windows PC appears in myStream on your Mac, and the launcher shows the pairing PIN. Choose an open app and select **Share app** to start capture. The launcher shows the host address for manual pairing if discovery is unavailable.
 
 The preview shares one window in SDR with audio and remote input off. It keeps its pairing separate from the regular host. Select **Stop sharing** to switch apps.
 
