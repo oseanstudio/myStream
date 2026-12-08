@@ -247,7 +247,7 @@ def main():
     if args.plugins_only:
         return
     if revision != base:
-        branch = f"automation/sync-{os.environ['GITHUB_RUN_ID']}"
+        branch = f"automation/sync-{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}"
         git("push", "origin", f"{revision}:refs/heads/{branch}")
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
         print(f"revision={revision}", f"base={base}", f"version={version}",
