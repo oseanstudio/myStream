@@ -95,5 +95,3 @@ jobs:
           fi
           bash .github/sync/publish-preview.sh "$tag" "$RUNNER_TEMP/preview/myStream-iOS.ipa" \
             --title "myStream iPhone ${REVISION:0:12}" --notes-file "$RUNNER_TEMP/ios-notes.md"
-          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json url,assets \
-            --jq '.assets[] | select(.name == "myStream-iOS.ipa") | .url' >> "$GITHUB_STEP_SUMMARY"
