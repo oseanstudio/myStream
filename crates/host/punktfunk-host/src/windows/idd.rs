@@ -42,8 +42,7 @@ pub(crate) fn topology_reassert_gen() -> u64 {
     crate::vdisplay::manager::topology_reassert_gen()
 }
 
-/// Windows `crate::capture::capture_virtual_output`: IDD-push on a display this host created,
-/// a capture worker on one it did not.
+/// Open the selected app window, a mirrored monitor, or a host-owned IDD display.
 pub(crate) fn capture_virtual_output(
     vout: crate::vdisplay::VirtualOutput,
     request: VirtualCaptureRequest,
@@ -65,9 +64,19 @@ pub(crate) fn capture_virtual_output(
         gamescope_cursor: _gamescope_cursor,
         mirrored,
     } = request;
+    let window = crate::window_capture::enabled()
+        .then(crate::window_capture::target)
+        .transpose()?;
+    if window.is_some()
+        && (!mirrored
+            || screen != 0
+            || vout.ownership != crate::vdisplay::DisplayOwnership::External)
+    {
+        anyhow::bail!("single-window capture requires one physical display anchor");
+    }
     // A monitor this host did not create is captured by a worker; the driver has no part in it.
     if vout.ownership == crate::vdisplay::DisplayOwnership::External {
-        return capture_external_output(vout, want, stream_hz, screen, mirrored);
+        return capture_external_output(vout, want, stream_hz, screen, mirrored, window);
     }
     let target = vout.win_capture.clone().ok_or_else(|| {
         anyhow::anyhow!(
@@ -150,19 +159,14 @@ pub(crate) fn capture_virtual_output(
         .map_err(|(e, _keep)| e.context("IDD-push capture open (no fallback)"))
 }
 
-/// Capture a monitor this session does not own: start a capture worker as the signed-in user
-/// and open the monitor in it. The absolute-input aim moves to that monitor, as the IDD-push
-/// open does for its own.
-///
-/// A `mirrored` session's worker gets the GPU scheduling class a session's encoder gets. A
-/// viewer of another session's display keeps the default, below the driver that encodes for
-/// its owner.
+/// Capture an app window or monitor in the signed-in user's worker. Monitor streams aim input.
 fn capture_external_output(
     vout: crate::vdisplay::VirtualOutput,
     want: OutputFormat,
     stream_hz: u32,
     screen: u8,
     mirrored: bool,
+    window: Option<pf_driver_proto::worker::WindowTarget>,
 ) -> Result<Box<dyn Capturer>> {
     let target = vout
         .win_capture
@@ -173,12 +177,15 @@ fn capture_external_output(
         .target(key)
         .and_then(|t| t.hdr)
         .unwrap_or(false);
-    crate::inject::aim_at_target(screen, key, vout.preferred_mode);
+    if window.is_none() {
+        crate::inject::aim_at_target(screen, key, vout.preferred_mode);
+    }
     let worker = crate::windows::capture_worker::spawn().context("start the capture worker")?;
     let source = pf_capture::WgcSource {
         gdi_name: target.gdi_name,
         target_id: target.target_id,
         hdr,
+        window,
     };
     pf_capture::open_wgc(
         worker,

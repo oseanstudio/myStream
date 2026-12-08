@@ -186,18 +186,34 @@ pub(crate) fn parse_serve_args(args: &[String]) -> Result<ServeArgs> {
     })
 }
 
-/// Everything `serve` writes before the planes start: the management, tray, person and plugin
-/// tokens, the plugin ACLs and grants, the endpoint file and the flag pins. Returns
-/// `(mgmt, native, gamestream)`.
-///
-/// The token exists before the endpoint file names it, and the config-dir ACLs converge before
-/// any runner grant. A first mint of the runner's token, or a moved endpoint, marks the runner
-/// for a restart. A moved endpoint also restarts a running console, which reads it only at start.
+/// Write credentials and configuration before starting the server planes.
+/// The window preview publishes only its local management endpoint. Normal hosts restrict
+/// config directory access before minting plugin grants and restart consumers after a port move.
 pub(crate) fn prepare_serve(args: ServeArgs) -> Result<(mgmt::Options, native::NativeServe, bool)> {
     let mut opts = mgmt::Options {
         bind: args.mgmt_bind,
         ..Default::default()
     };
+    if crate::window_capture::enabled() {
+        #[cfg(windows)]
+        crate::window_capture::target()?;
+        let config = pf_host_config::config();
+        anyhow::ensure!(
+            args.native.require_pairing,
+            "window capture requires pairing"
+        );
+        anyhow::ensure!(
+            !(args.gamestream || config.gamestream || args.webtransport || config.webtransport),
+            "window capture requires the native plane alone"
+        );
+        anyhow::ensure!(
+            opts.bind.ip().is_loopback(),
+            "window capture requires local management"
+        );
+        opts.token = Some(crate::mgmt_token::load_or_generate()?);
+        mgmt::publish_endpoint(opts.bind);
+        return Ok((opts, args.native, false));
+    }
     // Env (persisted), else the `mgmt-token` file, else generate. HTTPS+token even on loopback.
     if opts.token.is_none() {
         opts.token = Some(crate::mgmt_token::load_or_generate()?);

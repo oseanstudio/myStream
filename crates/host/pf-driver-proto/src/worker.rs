@@ -21,7 +21,7 @@ use bytemuck::{Pod, Zeroable};
 pub const MAGIC: u32 = u32::from_le_bytes(*b"PFCW");
 
 /// Bumped on any change to a body here. Not a floor: [`Hello`] must match exactly.
-pub const WORKER_PROTOCOL: u32 = 2;
+pub const WORKER_PROTOCOL: u32 = 3;
 
 /// Largest body either side accepts. The longest message is `SET_ENCODE` at 168 bytes; a
 /// length past this is a corrupt or hostile stream and ends the channel.
@@ -96,9 +96,7 @@ pub const OPEN_FP16: u32 = 1 << 0;
 /// [`OpenSource::flags`]: the capture draws the pointer into the picture.
 pub const OPEN_CURSOR: u32 = 1 << 1;
 
-/// Which monitor to capture, and how. The name is the host's, resolved from the target a moment
-/// ago: a name that no longer matches an output is [`SOURCE_NOT_FOUND`], and the host resolves
-/// again.
+/// Which source to capture. A window request requires both its handle and owning process.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Debug, PartialEq, Eq)]
 pub struct OpenSource {
@@ -108,6 +106,16 @@ pub struct OpenSource {
     pub frame_interval_100ns: u32,
     /// GDI device name (`\\.\DISPLAY1`), UTF-16, NUL-padded: `CCHDEVICENAME` is 32.
     pub gdi_name: [u16; 32],
+    /// Zeroed for monitor capture.
+    pub window: WindowTarget,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Debug, Default, PartialEq, Eq)]
+pub struct WindowTarget {
+    pub hwnd: u64,
+    pub pid: u32,
+    pub _pad: u32,
 }
 
 /// [`SourceReply::status`]: the capture is running.
@@ -185,7 +193,7 @@ const _: () = {
 
     assert!(size_of::<Frame>() == 16);
     assert!(size_of::<Hello>() == 40);
-    assert!(size_of::<OpenSource>() == 72);
+    assert!(size_of::<OpenSource>() == 88);
     assert!(size_of::<SourceReply>() == 36);
     assert!(size_of::<CtlReply>() == 4);
     assert!(size_of::<SourceChanged>() == 12);
@@ -262,15 +270,27 @@ mod tests {
             flags: OPEN_FP16 | OPEN_CURSOR,
             frame_interval_100ns: 83_333,
             gdi_name: gdi_name(r"\\.\DISPLAY10").unwrap(),
+            window: WindowTarget::default(),
         };
         let bytes = encode(kind::OPEN_SOURCE, 7, &open);
         let (frame, rest) = split(&bytes);
         assert_eq!(
             (frame.kind, frame.seq, frame.len),
-            (kind::OPEN_SOURCE, 7, 72)
+            (kind::OPEN_SOURCE, 7, size_of::<OpenSource>() as u32)
         );
         assert_eq!(body::<OpenSource>(rest), Some(open));
         assert_eq!(gdi_name_text(&open.gdi_name), r"\\.\DISPLAY10");
+        let window = OpenSource {
+            flags: OPEN_CURSOR,
+            window: WindowTarget {
+                hwnd: 0x10010,
+                pid: 542,
+                _pad: 0,
+            },
+            ..open
+        };
+        let bytes = encode(kind::OPEN_SOURCE, 8, &window);
+        assert_eq!(body::<OpenSource>(split(&bytes).1), Some(window));
     }
 
     /// The two encode messages are the driver's structs, byte for byte: that is what lets one

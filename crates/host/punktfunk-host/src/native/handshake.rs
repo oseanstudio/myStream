@@ -666,6 +666,10 @@ pub(super) async fn negotiate(
     recv: &mut super::link::CtlReader,
 ) -> Result<Negotiated> {
     let mut hello = n.first.hello.clone();
+    if crate::window_capture::enabled() {
+        use punktfunk_core::quic::{VIDEO_CAP_10BIT, VIDEO_CAP_444, VIDEO_CAP_HDR};
+        hello.video_caps &= !(VIDEO_CAP_10BIT | VIDEO_CAP_444 | VIDEO_CAP_HDR);
+    }
     // The encoder this handshake advertises and the session keeps; `resolved` is the profile.
     let encoder = crate::encode::resolve();
     // Pairing ran before this future: a client here is paired, or the host is `--open`.
@@ -878,6 +882,35 @@ async fn session_screen(
     joined: bool,
     compositor: Option<crate::vdisplay::Compositor>,
 ) -> Result<SessionScreen> {
+    #[cfg(windows)]
+    if crate::window_capture::enabled() {
+        use crate::vdisplay::{monitors, policy::DisplayTarget, Compositor};
+        anyhow::ensure!(
+            matches!(n.source, Punktfunk1Source::Virtual) && !joined,
+            "single-window capture requires an independent native session"
+        );
+        crate::window_capture::target()?;
+        return tokio::task::spawn_blocking(|| {
+            let heads = monitors::list(Compositor::Windows)?;
+            let head = heads
+                .into_iter()
+                .filter(|head| head.enabled && !head.managed)
+                .max_by_key(|head| head.primary)
+                .context("find an active physical display for window capture")?;
+            let target = DisplayTarget::Monitor(head.connector.clone());
+            anyhow::ensure!(
+                crate::vdisplay::mirrors(&target),
+                "window capture requires the unlocked desktop"
+            );
+            Ok(SessionScreen {
+                wanted: Some(target),
+                echo: Some(ScreenEcho::Monitor(head.connector)),
+                ..SessionScreen::default()
+            })
+        })
+        .await
+        .context("resolve the window capture display")?;
+    }
     let may_choose = n.grants & punktfunk_core::quic::GRANT_DISPLAY != 0;
     let wish = n.first.screen_wish.clone();
     let settled = if matches!(n.source, Punktfunk1Source::Virtual) {
