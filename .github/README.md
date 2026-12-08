@@ -15,6 +15,19 @@ Run a matching myStream host. In the host's web console, choose **Host → Strea
 
 The preview accepts regular files exposed by iOS paste providers. Each paste can contain up to 16 files and 64 MiB total. A stream can stage four file pastes before it needs to reconnect.
 
+### View a Windows app window from Mac
+
+Extract the Windows host preview and use the existing myStream client on your Mac. On your unlocked Windows desktop, open the app and run these commands from the extracted folder.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\start-window-preview.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\start-window-preview.ps1 -AppProcessId 1234
+```
+
+Replace `1234` with the listed process ID. In a second PowerShell window, run the same launcher command with `-Pair` to get a PIN. In myStream on Mac, add the Windows PC's LAN address with port `48100` and enter that PIN. Start the stream from the host card.
+
+The preview shares one window in SDR with audio and remote input off. It keeps its pairing separate from the regular host. To change apps, stop the preview with Ctrl+C and start it with the new process ID.
+
 ## Upstream updates
 
 [Sync Punktfunk upstream](https://github.com/oseanstudio/myStream/actions/workflows/upstream.yml) checks the canonical Gitea server twice an hour and can also run manually. The `upstream/punktfunk` branch tracks upstream development. When Punktfunk publishes a stable release, the workflow merges it with `main` on a candidate branch. The Apple client and native host builds must pass before the candidate can fast-forward `main`. A conflicting merge opens a draft PR. The [plugin catalog](../plugins/README.md) tracks the other unom repositories separately.

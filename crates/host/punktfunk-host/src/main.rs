@@ -176,6 +176,7 @@ mod serve_cli;
 mod session_plan;
 mod slug;
 mod spike;
+mod window_capture;
 // Session status, stats and log capture; the flat names keep `crate::session_status::*`.
 mod telemetry;
 mod tray_autostart;
