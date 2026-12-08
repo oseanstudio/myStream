@@ -603,7 +603,8 @@ struct ContentView: View {
         // prompt over the blurred stream). The session's mode picks native or panel fullscreen
         // and hides the title bar.
         .background(FullscreenController(
-            active: fullscreenAlways || (fullscreenForSession && model.connection != nil),
+            active: remoteStream == nil
+                && (fullscreenAlways || (fullscreenForSession && model.connection != nil)),
             stream: model.connection.map { CGSize(width: Int($0.width), height: Int($0.height)) },
             captured: model.mouseCaptured,
             spansDisplays: model.connection?.showsScreens == true,
