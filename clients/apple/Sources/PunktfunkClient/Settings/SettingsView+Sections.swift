@@ -1224,8 +1224,7 @@ extension SettingsView {
     #endif
 
     #if !os(tvOS)
-    /// Keyboard & mouse forwarding — applies wherever a hardware keyboard/mouse drives the stream
-    /// (always on macOS; an attached keyboard/mouse on iPad). Absent on tvOS (no such input path).
+    /// Keyboard and pointer forwarding controls, including the Mac shortcut mapping.
     @ViewBuilder var inputSection: some View {
         Section(L10n.prefsGroupKeyboardMouse) {
             #if os(macOS)
@@ -1258,6 +1257,9 @@ extension SettingsView {
                     }
                 }
             }
+            #if os(macOS)
+            Toggle(L10n.applePlayerSwapCommandControl, isOn: swapCommandControl)
+            #endif
             described(L10n.playerInvertScrollHint, field: "invert_scroll") {
                 Toggle(L10n.playerInvertScroll, isOn: scoped(SettingsFields.invertScroll))
             }
