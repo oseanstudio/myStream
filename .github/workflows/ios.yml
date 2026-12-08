@@ -1,0 +1,98 @@
+name: Build iPhone IPA
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['plugins/**', '.gitmodules', '.github/README.md']
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      revision:
+        type: string
+        required: true
+      upstream_version:
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: iphone-ipa-${{ inputs.revision || github.sha }}
+
+jobs:
+  package:
+    runs-on: xcode-27
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.revision || github.sha }}
+          persist-credentials: false
+
+      - name: Build the native core
+        env:
+          BUILD_IOS: '1'
+          CODESIGN_IDENTITY: '-'
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin aarch64-apple-ios aarch64-apple-ios-sim
+          bash scripts/build-xcframework.sh
+
+      - name: Archive for iPhone
+        run: |
+          xcodebuild archive \
+            -project clients/apple/Punktfunk.xcodeproj -scheme Punktfunk-iOS \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/myStream.xcarchive" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER"
+
+      - name: Package the unsigned IPA
+        run: |
+          shopt -s nullglob
+          apps=("$RUNNER_TEMP/myStream.xcarchive/Products/Applications/"*.app)
+          [[ ${#apps[@]} -eq 1 ]]
+          app=${apps[0]}
+          platform=$(plutil -extract CFBundleSupportedPlatforms.0 raw "$app/Info.plist")
+          [[ "$platform" == iPhoneOS ]]
+          mkdir -p "$RUNNER_TEMP/sideload/Payload"
+          ditto "$app" "$RUNNER_TEMP/sideload/Payload/$(basename "$app")"
+          ditto -c -k --keepParent "$RUNNER_TEMP/sideload/Payload" "$RUNNER_TEMP/myStream-iOS.ipa"
+          unzip -tq "$RUNNER_TEMP/myStream-iOS.ipa"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: myStream-iOS
+          path: ${{ runner.temp }}/myStream-iOS.ipa
+          if-no-files-found: error
+
+  publish:
+    needs: package
+    if: github.repository == 'oseanstudio/myStream' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: myStream-iOS
+      - name: Publish the sideload preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVISION: ${{ inputs.revision || github.sha }}
+          UPSTREAM_VERSION: ${{ inputs.upstream_version }}
+        run: |
+          [[ "$REVISION" =~ ^[0-9a-f]{40}$ ]]
+          tag="ios-${REVISION:0:12}"
+          if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            printf 'Unsigned iPhone IPA for sideloading with your Apple account.\n\n' > "$RUNNER_TEMP/ios-notes.md"
+            printf 'Source revision `%s`.\n' "$REVISION" >> "$RUNNER_TEMP/ios-notes.md"
+            if [[ -n "$UPSTREAM_VERSION" ]]; then
+              printf 'Punktfunk release `%s`.\n' "$UPSTREAM_VERSION" >> "$RUNNER_TEMP/ios-notes.md"
+            fi
+            gh release create "$tag" myStream-iOS.ipa --repo "$GITHUB_REPOSITORY" \
+              --target "$REVISION" --prerelease --title "myStream iPhone ${REVISION:0:12}" \
+              --notes-file "$RUNNER_TEMP/ios-notes.md"
+          fi
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json url,assets \
+            --jq '.assets[] | select(.name == "myStream-iOS.ipa") | .url' >> "$GITHUB_STEP_SUMMARY"

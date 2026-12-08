@@ -3,13 +3,19 @@ name: Build macOS client
 on:
   push:
     branches: [main]
+    paths-ignore: ['plugins/**', '.gitmodules', '.github/README.md']
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      revision:
+        type: string
+        required: true
 
 permissions:
   contents: read
 
 concurrency:
-  group: macos-client-${{ github.sha }}
+  group: macos-client-${{ inputs.revision || github.sha }}
 
 jobs:
   package:
@@ -18,6 +24,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.revision || github.sha }}
           persist-credentials: false
 
       - name: Build the native core

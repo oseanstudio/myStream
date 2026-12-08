@@ -1,0 +1,98 @@
+name: Sync Punktfunk upstream
+
+on:
+  schedule:
+    - cron: '17,47 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: punktfunk-upstream-sync
+
+jobs:
+  prepare:
+    if: github.repository == 'oseanstudio/myStream' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      revision: ${{ steps.sync.outputs.revision }}
+      base: ${{ steps.sync.outputs.base }}
+      version: ${{ steps.sync.outputs.version }}
+      core_changed: ${{ steps.sync.outputs.core_changed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Prepare upstream revisions
+        id: sync
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          python3 .github/sync/upstream.py
+
+  iphone:
+    needs: prepare
+    if: needs.prepare.outputs.core_changed == 'true'
+    uses: ./.github/workflows/ios.yml
+    permissions:
+      contents: write
+    with:
+      revision: ${{ needs.prepare.outputs.revision }}
+      upstream_version: ${{ needs.prepare.outputs.version }}
+
+  mac:
+    needs: prepare
+    if: needs.prepare.outputs.core_changed == 'true'
+    uses: ./.github/workflows/macos.yml
+    with:
+      revision: ${{ needs.prepare.outputs.revision }}
+
+  promote:
+    needs: [prepare, iphone, mac]
+    if: >-
+      always() && needs.prepare.result == 'success' &&
+      needs.prepare.outputs.revision != needs.prepare.outputs.base &&
+      (needs.prepare.outputs.core_changed != 'true' ||
+      (needs.iphone.result == 'success' && needs.mac.result == 'success'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.revision }}
+          fetch-depth: 0
+      - name: Fast-forward main after builds pass
+        run: |
+          git push origin HEAD:refs/heads/main
+          git push origin --delete "automation/sync-$GITHUB_RUN_ID"
+
+  replacements:
+    needs: [prepare, promote]
+    if: >-
+      always() && needs.prepare.result == 'success' &&
+      (needs.promote.result == 'success' || needs.promote.result == 'skipped')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Open draft PRs for matching upstream features
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          python3 .github/sync/replacements.py
