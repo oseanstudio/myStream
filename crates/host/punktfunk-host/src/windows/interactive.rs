@@ -48,7 +48,7 @@ fn query_process_session<E>(
 }
 
 /// The WTS session that contains this host process.
-pub(super) fn current_process_session_id() -> Result<u32> {
+pub(crate) fn current_process_session_id() -> Result<u32> {
     query_process_session(std::process::id(), |id, session| {
         // SAFETY: `id` names the live current process and `session` is a local out-parameter that
         // remains valid for this synchronous call.
