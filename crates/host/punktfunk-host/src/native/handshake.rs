@@ -884,27 +884,34 @@ async fn session_screen(
 ) -> Result<SessionScreen> {
     #[cfg(windows)]
     if crate::window_capture::enabled() {
-        use crate::vdisplay::{monitors, policy::DisplayTarget, Compositor};
+        use crate::vdisplay::policy::DisplayTarget;
         anyhow::ensure!(
             matches!(n.source, Punktfunk1Source::Virtual) && !joined,
             "single-window capture requires an independent native session"
         );
         crate::window_capture::target()?;
         return tokio::task::spawn_blocking(|| {
-            let heads = monitors::list(Compositor::Windows)?;
-            let head = heads
-                .into_iter()
-                .filter(|head| head.enabled && !head.managed)
+            let inventory = pf_win_display::display_events::snapshot_or_query();
+            let head = inventory
+                .targets
+                .iter()
+                .filter(|head| {
+                    head.active
+                        && !head.ours
+                        && !head.gdi_name.is_empty()
+                        && head.width > 0
+                        && head.height > 0
+                })
                 .max_by_key(|head| head.primary)
                 .context("find an active physical display for window capture")?;
-            let target = DisplayTarget::Monitor(head.connector.clone());
+            let target = DisplayTarget::Monitor(head.gdi_name.clone());
             anyhow::ensure!(
                 crate::vdisplay::mirrors(&target),
                 "window capture requires the unlocked desktop"
             );
             Ok(SessionScreen {
                 wanted: Some(target),
-                echo: Some(ScreenEcho::Monitor(head.connector)),
+                echo: Some(ScreenEcho::Monitor(head.gdi_name.clone())),
                 ..SessionScreen::default()
             })
         })
