@@ -26,6 +26,7 @@
 	"desktop_hostcard_save_failed": "Couldn't save the host — {reason}",
 	"desktop_hostcard_remove_failed": "Couldn't remove the host — {reason}",
 	"desktop_hostcard_create_shortcut": "Create shortcut…",
+	"desktop_lib_open_separate_window": "Open in separate window",
 	"desktop_hostcard_create_shortcut_hint": "An app launcher entry that connects to this host",
 	"desktop_hostcard_copy_link_hint": "A punktfunk:// link that connects to this host",
 	"desktop_shortcut_title": "Create shortcut",

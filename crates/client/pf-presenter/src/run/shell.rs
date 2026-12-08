@@ -101,7 +101,32 @@ impl Shell {
             if opts.fullscreen {
                 b.fullscreen();
             }
+            #[cfg(windows)]
+            if opts.app_window.is_some() {
+                b.hidden();
+            }
             b.build().context("SDL window")?
+        };
+        #[cfg(windows)]
+        let (window, app_properties) = {
+            let mut window = window;
+            let properties = opts.app_window.as_ref().and_then(|(app, id)| {
+                let hwnd = crate::win32::window_hwnd(&window)?;
+                // SAFETY: SDL owns this HWND until the window field drops after the store.
+                match unsafe {
+                    pf_client_core::windows_app::WindowProperties::stamp(hwnd.cast(), app, id)
+                } {
+                    Ok(properties) => Some(properties),
+                    Err(e) => {
+                        tracing::warn!(error = %e, "set app taskbar properties");
+                        None
+                    }
+                }
+            });
+            if opts.app_window.is_some() {
+                window.show();
+            }
+            (window, properties)
         };
         // SDL wheel input remains the fallback when native Wayland capture is unavailable.
         let scroll_routing = crate::scroll_routing::ScrollRouting::new(&window);
@@ -212,6 +237,8 @@ impl Shell {
             present_priority,
             presenter,
             scroll_routing,
+            #[cfg(windows)]
+            _app_properties: app_properties,
             window,
             sdl_events: events,
             sdl_video: video,

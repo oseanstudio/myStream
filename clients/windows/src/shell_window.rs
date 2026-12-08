@@ -107,6 +107,14 @@ pub(crate) fn restore() {
     }
 }
 
+pub(crate) fn close() {
+    if let Some(h) = shell_hwnd() {
+        use windows::Win32::winuser::{PostMessageW, WM_CLOSE};
+        // SAFETY: the message carries no pointer; the owner thread closes its own window.
+        let _ = unsafe { PostMessageW(Some(h), WM_CLOSE as u32, 0, 0) };
+    }
+}
+
 /// The shell window's top-left in desktop coordinates — passed to the spawned session
 /// (`--window-pos`) so its window opens on the SAME monitor, roughly where the shell is,
 /// and the visibility handoff reads as one window changing content. `None` while minimized:

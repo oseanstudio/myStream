@@ -301,6 +301,8 @@ pub fn run(target: Option<&str>) -> u8 {
     let settings_at_start = trust::Settings::load();
 
     let opts = pf_presenter::SessionOpts {
+        #[cfg(windows)]
+        app_window: None,
         window_title: window_label.map_or_else(
             || "Punktfunk".to_string(),
             |label| format!("Punktfunk · {label}"),

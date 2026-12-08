@@ -15,6 +15,10 @@ Run a matching myStream host. In the host's web console, choose **Host → Strea
 
 The preview accepts regular files exposed by iOS paste providers. Each paste can contain up to 16 files and 64 MiB total. A stream can stage four file pastes before it needs to reconnect.
 
+### Start a Library app from the Windows taskbar
+
+In the Windows Library, open a paired host's title menu and choose **Open in separate window**. Pin the resulting window on the taskbar to reconnect to that title. **Create shortcut** adds the same launch to the Desktop. The session uses the display assigned by the host.
+
 ## Upstream updates
 
 [Sync Punktfunk upstream](https://github.com/oseanstudio/myStream/actions/workflows/upstream.yml) checks the canonical Gitea server twice an hour and can also run manually. The `upstream/punktfunk` branch tracks upstream development. When Punktfunk publishes a stable release, the workflow merges it with `main` on a candidate branch. The Apple client and native host builds must pass before the candidate can fast-forward `main`. A conflicting merge opens a draft PR. The [plugin catalog](../plugins/README.md) tracks the other unom repositories separately.
