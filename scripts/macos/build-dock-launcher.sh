@@ -11,7 +11,7 @@ mkdir -p "$updater/Contents/MacOS"
 
 build_universal() {
     for arch in arm64 x86_64; do
-        xcrun --sdk macosx swiftc -O -target "$arch-apple-macos14.0" "$source/$1.swift" -o "$build/$arch"
+        xcrun --sdk macosx swiftc -parse-as-library -O -target "$arch-apple-macos14.0" "$source/$1.swift" -o "$build/$arch"
     done
     xcrun lipo -create "$build/arm64" "$build/x86_64" -output "$2"
 }

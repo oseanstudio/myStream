@@ -62,15 +62,19 @@ private func run(_ path: String, _ arguments: [String]) throws {
     guard process.terminationStatus == 0 else { throw InstallError() }
 }
 
-let args = CommandLine.arguments
-if args.count == 6 {
-    do {
-        try await install(args)
-    } catch {
-        NSApplication.shared.setActivationPolicy(.accessory)
-        NSApplication.shared.activate(ignoringOtherApps: true)
-        let alert = NSAlert()
-        alert.messageText = args[5]
-        alert.runModal()
+@main
+struct UpdaterMain {
+    @MainActor static func main() async {
+        let args = CommandLine.arguments
+        guard args.count == 6 else { return }
+        do {
+            try await install(args)
+        } catch {
+            NSApplication.shared.setActivationPolicy(.accessory)
+            NSApplication.shared.activate(ignoringOtherApps: true)
+            let alert = NSAlert()
+            alert.messageText = args[5]
+            alert.runModal()
+        }
     }
 }
