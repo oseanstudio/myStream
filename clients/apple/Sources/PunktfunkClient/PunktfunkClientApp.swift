@@ -96,6 +96,7 @@ struct PunktfunkClientApp: App {
         .commands {
             StreamCommands()
             MacNavigationCommands()
+            MacUpdateCommands()
         }
         #elseif !os(tvOS)
         .commands { StreamCommands() }
