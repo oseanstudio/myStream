@@ -8,7 +8,7 @@
 
 use std::mem::offset_of;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::time::Duration;
 
 use pf_driver_proto::encode::au::{self, AuHeader};
@@ -26,7 +26,7 @@ use windows::Graphics::Capture::{
 use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
 use windows::Graphics::DirectX::DirectXPixelFormat;
 use windows::Graphics::SizeInt32;
-use windows::Win32::Foundation::HMODULE;
+use windows::Win32::Foundation::{HMODULE, HWND};
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_UNKNOWN, D3D_FEATURE_LEVEL_11_0};
 use windows::Win32::Graphics::Direct3D11::{
     D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Multithread, ID3D11Texture2D,
@@ -36,16 +36,17 @@ use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT,
 };
 use windows::Win32::Graphics::Dxgi::{
-    CreateDXGIFactory1, IDXGIAdapter1, IDXGIDevice, IDXGIFactory1,
+    CreateDXGIFactory1, IDXGIAdapter1, IDXGIDevice, IDXGIFactory1, DXGI_OUTPUT_DESC,
 };
 use windows::Win32::Graphics::Gdi::{
-    EnumDisplaySettingsW, GetMonitorInfoW, DEVMODEW, ENUM_CURRENT_SETTINGS, HMONITOR, MONITORINFO,
-    MONITORINFOEXW,
+    EnumDisplaySettingsW, GetMonitorInfoW, MonitorFromWindow, DEVMODEW, ENUM_CURRENT_SETTINGS,
+    HMONITOR, MONITORINFO, MONITORINFOEXW, MONITOR_DEFAULTTONULL,
 };
 use windows::Win32::System::WinRT::Direct3D11::{
     CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess,
 };
 use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
+use windows::Win32::UI::WindowsAndMessaging::{GetWindowThreadProcessId, IsWindow};
 
 use crate::pool::{Offer, Pool};
 
@@ -64,8 +65,10 @@ fn failed(stage: &'static str) -> impl Fn(windows::core::Error) -> Refusal {
     }
 }
 
-/// The output named `gdi`, with the adapter that enumerates it.
-fn find_output(gdi: &str) -> Result<(IDXGIAdapter1, HMONITOR), Refusal> {
+/// Find the live adapter for a matching output.
+fn find_output(
+    matches: impl Fn(&DXGI_OUTPUT_DESC) -> bool,
+) -> Result<(IDXGIAdapter1, HMONITOR), Refusal> {
     // SAFETY: plain DXGI enumeration; each interface is the checked return of the call before.
     unsafe {
         let factory: IDXGIFactory1 = CreateDXGIFactory1().map_err(failed("factory"))?;
@@ -78,7 +81,7 @@ fn find_output(gdi: &str) -> Result<(IDXGIAdapter1, HMONITOR), Refusal> {
                 let Ok(desc) = output.GetDesc() else {
                     continue;
                 };
-                if proto::gdi_name_text(&desc.DeviceName).eq_ignore_ascii_case(gdi) {
+                if matches(&desc) {
                     return Ok((adapter, desc.Monitor));
                 }
             }
@@ -87,7 +90,33 @@ fn find_output(gdi: &str) -> Result<(IDXGIAdapter1, HMONITOR), Refusal> {
     Err((proto::SOURCE_NOT_FOUND, 0, "output"))
 }
 
-/// How often the captured monitor is checked for still being there.
+fn window_present(target: proto::WindowTarget) -> bool {
+    let Ok(hwnd) = usize::try_from(target.hwnd) else {
+        return false;
+    };
+    let hwnd = HWND(hwnd as *mut _);
+    let mut pid = 0;
+    // SAFETY: the OS validates this handle and writes only to the local PID.
+    unsafe {
+        IsWindow(Some(hwnd)).as_bool()
+            && GetWindowThreadProcessId(hwnd, Some(&mut pid)) != 0
+            && pid == target.pid
+    }
+}
+
+/// WGC clips the edge to the frame pool size. A 4:2:0 frame needs even dimensions.
+fn pool_size(size: SizeInt32, window: bool) -> SizeInt32 {
+    if window {
+        SizeInt32 {
+            Width: size.Width & !1,
+            Height: size.Height & !1,
+        }
+    } else {
+        size
+    }
+}
+
+/// Poll interval for a source that stops producing frames.
 const PRESENCE_EVERY: Duration = Duration::from_millis(250);
 
 /// Whether `monitor` is still the display named `gdi`. A removed monitor's handle stops
@@ -185,8 +214,9 @@ struct Feed {
     sink: Option<(Arc<Pool>, Arc<EncodeSession>)>,
     /// The newest frame, kept open for the next pool to open on.
     last: Option<Kept>,
-    /// The size the capture's buffers are, which a frame's content size is checked against.
+    /// The size of the frame pool and the encoder's input.
     size: (i32, i32),
+    ready: bool,
 }
 
 /// The capture's WinRT view of the D3D11 device.
@@ -201,6 +231,7 @@ unsafe impl Sync for CaptureDevice {}
 /// What the handler needs besides the feed: the pieces a resize rebuilds the buffers from.
 struct Shared {
     feed: Mutex<Feed>,
+    first_frame: Condvar,
     d3d: CaptureDevice,
     format: DirectXPixelFormat,
     /// QPC ticks per second, for the frames' 100 ns stamps.
@@ -210,29 +241,35 @@ struct Shared {
     /// The monitor the capture was opened on, as its handle value, and its name then.
     monitor: isize,
     gdi: [u16; 32],
-    /// Called once, when that monitor is gone.
+    window: Option<proto::WindowTarget>,
+    /// Called once after the capture target disappears.
     on_gone: Box<dyn Fn() + Send + Sync>,
     gone: AtomicBool,
 }
 
 impl Shared {
-    /// Whether the monitor is gone, saying so once and dropping the sink and the kept frame.
-    /// What the capture still delivers is not the source the session was opened on. The verdict
-    /// stays: a monitor that re-arrives can take the old one's handle and name, and is still
-    /// not the one this capture was opened on.
+    /// Retire a source once its window or monitor disappears.
     fn gone(&self, feed: &mut Feed) -> bool {
         if self.gone.load(Ordering::Acquire) {
             return true;
         }
-        if monitor_present(self.monitor, &self.gdi) {
+        if self
+            .window
+            .map_or_else(|| monitor_present(self.monitor, &self.gdi), window_present)
+        {
             return false;
         }
+        self.retire(feed);
+        true
+    }
+
+    fn retire(&self, feed: &mut Feed) {
         if !self.gone.swap(true, Ordering::AcqRel) {
             feed.sink = None;
             feed.last = None;
+            self.first_frame.notify_one();
             (self.on_gone)();
         }
-        true
     }
 
     /// The watch for a source that went quiet: a removed monitor sends no last frame to
@@ -276,6 +313,9 @@ impl Shared {
         // Taken before the drain: a free-threaded pool may call back on two threads at once,
         // and the frames must reach the session in the order they were captured.
         let mut feed = lock(&self.feed);
+        if self.gone.load(Ordering::Acquire) {
+            return;
+        }
         let mut newest = None;
         while let Ok(frame) = pool.TryGetNextFrame() {
             if let Some(older) = newest.replace(frame) {
@@ -285,14 +325,17 @@ impl Shared {
         let Some(frame) = newest else {
             return;
         };
-        let size = frame.ContentSize().unwrap_or(SizeInt32 {
+        let content = frame.ContentSize().unwrap_or(SizeInt32 {
             Width: feed.size.0,
             Height: feed.size.1,
         });
-        if (size.Width, size.Height) != feed.size && size.Width > 0 && size.Height > 0 {
-            // The source changed mode. Its frames no longer fit the buffers or the session.
+        let size = pool_size(content, self.window.is_some());
+        if self.window.is_some() && (size.Width <= 0 || size.Height <= 0) {
             let _ = frame.Close();
-            // A size that changed because the monitor was replaced is not this source's.
+            return;
+        }
+        if (size.Width, size.Height) != feed.size && size.Width > 0 && size.Height > 0 {
+            let _ = frame.Close();
             if self.gone(&mut feed) {
                 return;
             }
@@ -303,8 +346,11 @@ impl Shared {
                 .is_ok()
             {
                 feed.size = (size.Width, size.Height);
+                let announce = self.window.is_none() || feed.ready;
                 drop(feed);
-                (self.on_resize)(size.Width as u32, size.Height as u32);
+                if announce {
+                    (self.on_resize)(size.Width as u32, size.Height as u32);
+                }
             }
             return;
         }
@@ -316,6 +362,10 @@ impl Shared {
         let stamp = frame.SystemRelativeTime().map_or(0, |t| t.Duration.max(0));
         let qpc = (stamp as u128 * u128::from(self.qpc_hz) / 10_000_000) as u64;
         Self::offer(&feed, &tex, qpc);
+        if self.window.is_some() && feed.last.is_none() {
+            feed.ready = true;
+            self.first_frame.notify_one();
+        }
         feed.last = Some(Kept { frame, tex });
     }
 }
@@ -346,8 +396,7 @@ impl Drop for Source {
 }
 
 impl Source {
-    /// Open the capture `req` names. Every stage is a call that can hang; the host bounds the
-    /// whole open and ends this process when it runs over.
+    /// Open exactly the requested window or monitor within the host's worker deadline.
     pub fn open(
         req: &proto::OpenSource,
         on_resize: Box<dyn Fn(u32, u32) + Send + Sync>,
@@ -359,6 +408,10 @@ impl Source {
         if req.flags & !known != 0 || gdi.is_empty() || !terminated || req.frame_interval_100ns == 0
         {
             return Err((proto::SOURCE_BAD_REQUEST, 0, "request"));
+        }
+        let window = (req.window != proto::WindowTarget::default()).then_some(req.window);
+        if window.is_some_and(|w| w.hwnd == 0 || w.pid == 0 || w._pad != 0 || !window_present(w)) {
+            return Err((proto::SOURCE_NOT_FOUND, 0, "window"));
         }
         let fp16 = req.flags & proto::OPEN_FP16 != 0;
         let (format, dxgi_format) = if fp16 {
@@ -373,7 +426,18 @@ impl Source {
             )
         };
 
-        let (adapter, monitor) = find_output(&gdi)?;
+        let (adapter, monitor) = if let Some(w) = window {
+            // SAFETY: the window's owner was checked above. The OS validates it again.
+            let monitor = unsafe {
+                MonitorFromWindow(HWND(w.hwnd as usize as *mut _), MONITOR_DEFAULTTONULL)
+            };
+            if monitor.0.is_null() {
+                return Err((proto::SOURCE_NOT_FOUND, 0, "window-monitor"));
+            }
+            find_output(|desc| desc.Monitor == monitor)?
+        } else {
+            find_output(|desc| proto::gdi_name_text(&desc.DeviceName).eq_ignore_ascii_case(&gdi))?
+        };
         let (device, context) = make_device(&adapter).map_err(failed("device"))?;
         let adapter = AdapterId::of(&device).ok_or((proto::SOURCE_OPEN_FAILED, 0, "adapter"))?;
         let dxgi: IDXGIDevice = device.cast().map_err(failed("dxgi"))?;
@@ -383,10 +447,21 @@ impl Source {
             .map_err(failed("wrap"))?;
         let interop = windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()
             .map_err(failed("factory"))?;
-        // SAFETY: `monitor` came from this process's own DXGI enumeration a moment ago.
-        let item: GraphicsCaptureItem =
-            unsafe { interop.CreateForMonitor(monitor) }.map_err(failed("item"))?;
-        let size = item.Size().map_err(failed("size"))?;
+        // SAFETY: both targets were resolved in this desktop. WGC validates the selected handle.
+        let item: GraphicsCaptureItem = unsafe {
+            match window {
+                Some(w) => interop.CreateForWindow(HWND(w.hwnd as usize as *mut _)),
+                None => interop.CreateForMonitor(monitor),
+            }
+        }
+        .map_err(failed("item"))?;
+        if window.is_some_and(|w| !window_present(w)) {
+            return Err((proto::SOURCE_NOT_FOUND, 0, "window"));
+        }
+        let size = pool_size(item.Size().map_err(failed("size"))?, window.is_some());
+        if window.is_some() && (size.Width <= 0 || size.Height <= 0) {
+            return Err((proto::SOURCE_OPEN_FAILED, 0, "size"));
+        }
         let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&d3d, format, BUFFERS, size)
             .map_err(failed("pool"))?;
 
@@ -395,15 +470,29 @@ impl Source {
                 size: (size.Width, size.Height),
                 ..Feed::default()
             }),
+            first_frame: Condvar::new(),
             d3d: CaptureDevice(d3d),
             format,
             qpc_hz: qpc_frequency(),
             on_resize,
             monitor: monitor.0 as isize,
             gdi: req.gdi_name,
+            window,
             on_gone,
             gone: AtomicBool::new(false),
         });
+        if window.is_some() {
+            let closed = Arc::downgrade(&shared);
+            item.Closed(
+                &TypedEventHandler::<GraphicsCaptureItem, IInspectable>::new(move |_, _| {
+                    if let Some(shared) = closed.upgrade() {
+                        shared.retire(&mut lock(&shared.feed));
+                    }
+                    Ok(())
+                }),
+            )
+            .map_err(failed("closed"))?;
+        }
         let watched = Arc::downgrade(&shared);
         std::thread::Builder::new()
             .name("pf-cw-presence".into())
@@ -427,10 +516,13 @@ impl Source {
             ApiInformation::IsPropertyPresent(SESSION_CLASS, &HSTRING::from(p)).unwrap_or(false)
         };
         // The border may only be cleared after the access request; a refusal leaves it drawn.
-        let access =
+        let access = window.is_none().then(|| {
             GraphicsCaptureAccess::RequestAccessAsync(GraphicsCaptureAccessKind::Borderless)
-                .and_then(|op| op.join());
-        let borderless = has("IsBorderRequired") && session.SetIsBorderRequired(false).is_ok();
+                .and_then(|op| op.join())
+        });
+        let borderless = window.is_none()
+            && has("IsBorderRequired")
+            && session.SetIsBorderRequired(false).is_ok();
         session
             .SetIsCursorCaptureEnabled(req.flags & proto::OPEN_CURSOR != 0)
             .map_err(failed("cursor"))?;
@@ -444,18 +536,7 @@ impl Source {
                 .is_ok();
         session.StartCapture().map_err(failed("start"))?;
         let refresh_hz = refresh_hz(&req.gdi_name);
-        tracing::info!(
-            gdi = %gdi,
-            width = size.Width,
-            height = size.Height,
-            fp16,
-            refresh_hz,
-            access = ?access.map(|s| s.0),
-            borderless,
-            paced,
-            "capture source open"
-        );
-        Ok(Self {
+        let source = Self {
             device,
             context,
             adapter,
@@ -465,7 +546,34 @@ impl Source {
             pool,
             session,
             _item: item,
-        })
+        };
+        if window.is_some() {
+            // The first rendered frame has the actual window size after the compositor clips it.
+            let shared = &source.shared;
+            let (feed, _) = shared
+                .first_frame
+                .wait_timeout_while(lock(&shared.feed), Duration::from_secs(2), |feed| {
+                    feed.last.is_none() && !shared.gone.load(Ordering::Acquire)
+                })
+                .unwrap_or_else(|e| e.into_inner());
+            if feed.last.is_none() {
+                return Err((proto::SOURCE_OPEN_FAILED, 0, "first-frame"));
+            }
+        }
+        let (width, height) = source.size();
+        tracing::info!(
+            gdi = %gdi,
+            width,
+            height,
+            fp16,
+            refresh_hz,
+            window = window.is_some(),
+            access = ?access.map(|r| r.map(|s| s.0)),
+            borderless,
+            paced,
+            "capture source open"
+        );
+        Ok(source)
     }
 
     /// The size the capture's frames are now.

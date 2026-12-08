@@ -414,6 +414,10 @@ fn app(
     // caller without a credential gets 401, only the lane auth stamped is passed on, and a
     // library write a door passes to the owner never meets the 409 of the box copy.
     let routed = api_routes
+        .route(
+            "/api/v1/stream-sources",
+            axum::routing::get(crate::window_capture::list),
+        )
         .route_layer(middleware::from_fn_with_state(
             shared.clone(),
             own_account::gate,

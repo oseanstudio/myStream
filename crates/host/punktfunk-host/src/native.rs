@@ -335,11 +335,13 @@ pub(crate) async fn serve(
     // The door places every connect and runs no session, so it opens no audio, input or display
     // and the senders below reach nobody.
     let door = pf_paths::seat::role().is_door();
+    let window_preview = crate::window_capture::enabled();
+    let desktop_controls = !door && !window_preview;
     // A sinkless capturer handed session to session (`AudioCapSlot`, `park_audio_capture`).
     let audio_cap: AudioCapSlot = Arc::new(std::sync::Mutex::new(None));
     // Host-lifetime injector shared by every session: a portal session per stream session can
     // stall EIS setup on rapid KWin reconnects. Gamepads stay per-session.
-    let injector = (!door).then(crate::inject::InjectorService::start);
+    let injector = desktop_controls.then(crate::inject::InjectorService::start);
     let inj_sender = || {
         injector
             .as_ref()
@@ -347,12 +349,12 @@ pub(crate) async fn serve(
     };
     // A crashed host's claims left the box's audio defaults on its own nodes. Off-thread: a
     // sick PipeWire must not hold up serving; a session's claim waits on the same lock.
-    if !door {
+    if desktop_controls {
         std::thread::spawn(crate::audio::heal_audio_defaults);
     }
     // Host-lifetime virtual mic ([`crate::audio::MicPump`]): 0xCB Opus → a persistent source
     // games can bind before they launch. Opens eagerly; self-heals if the backend dies.
-    let mic_service = (!door).then(crate::audio::MicPump::start);
+    let mic_service = desktop_controls.then(crate::audio::MicPump::start);
     let mic_sender = || {
         mic_service
             .as_ref()
@@ -363,17 +365,19 @@ pub(crate) async fn serve(
     // Failure logs once and leaves pads working without pad audio. A seat's pad endpoints come
     // from its listener's enumerator; the box-wide ones are the console host's.
     #[cfg(target_os = "windows")]
-    if !pf_paths::seat::role().is_seat_host() {
+    if !window_preview && !pf_paths::seat::role().is_seat_host() {
         crate::audio::pad_endpoint::provision_at_startup(true);
     }
     // Windows: mint "Punktfunk Speakers/Microphone" (Valve streaming drivers). Best-effort;
     // without Steam's drivers the wiring plan keeps its name-based ladder. The Speakers hide
     // between captures, so Windows never defaults to the silent sink on its own.
     #[cfg(target_os = "windows")]
-    crate::audio::minted::provision_at_startup(true);
+    if !window_preview {
+        crate::audio::minted::provision_at_startup(true);
+    }
     // Debounced TV-session restore on idle, not per-disconnect. Dropping this stops it.
-    let _restore_worker = (!door).then(crate::vdisplay::start_restore_worker);
-    if !door {
+    let _restore_worker = desktop_controls.then(crate::vdisplay::start_restore_worker);
+    if desktop_controls {
         // Take back the desk changes a crashed previous instance journaled; its gamescope
         // takeover is adopted, then swept and handed back by the startup restore.
         crate::vdisplay::reclaim_topology_journal();
@@ -1690,10 +1694,10 @@ async fn negotiate_session(
         client = n.client_label.as_deref().unwrap_or("-"),
         "handshake complete — streaming"
     );
-    let screens = n
-        .features
-        .has(punktfunk_core::quic::v2::registry::FEATURE_SCREENS)
-        .then(|| first.screens.clone());
+    let screens = (!crate::window_capture::enabled()
+        && n.features
+            .has(punktfunk_core::quic::v2::registry::FEATURE_SCREENS))
+    .then(|| first.screens.clone());
     Ok(Agreed {
         n,
         codec,
@@ -2359,6 +2363,10 @@ async fn place_profile(
     if here(&resolved.os_account) {
         return Ok(None);
     }
+    if crate::window_capture::enabled() {
+        close_rejected(conn, punktfunk_core::reject::RejectReason::SeatUnavailable).await;
+        anyhow::bail!("window capture requires a profile on this desktop");
+    }
     let seats = unlock::seats_for(fp.as_deref());
     let asked = Arc::clone(&seats);
     let mut snap = tokio::task::spawn_blocking(move || asked.ledger())
@@ -2702,9 +2710,7 @@ struct Admission {
     session: Option<crate::native_pairing::SessionCountGuard>,
 }
 
-/// Grants once at admission, with its two typed refusals: access that expired since the pairing
-/// gate, and a library launch without `GRANT_LAUNCH` — refused before the handshake, not a silent
-/// bare desktop.
+/// Resolve the client's grants before streaming. A preview accepts only paired viewers.
 async fn admit(
     host: &SessionHost,
     fp_hex: Option<&str>,
@@ -2740,7 +2746,10 @@ async fn admit(
         };
         host.np.note_session(fp_hex, platform);
     }
-    if grants & GRANT_LAUNCH == 0 && first.hello.launch.is_some() {
+    if grants & GRANT_LAUNCH == 0
+        && first.hello.launch.is_some()
+        && !crate::window_capture::remote()
+    {
         close_rejected(
             conn,
             punktfunk_core::reject::RejectReason::LaunchNotPermitted,
@@ -2748,6 +2757,28 @@ async fn admit(
         .await;
         anyhow::bail!("client requested a library launch without the LAUNCH grant");
     }
+    let grants = if crate::window_capture::enabled() {
+        if watch.is_none() {
+            close_rejected(conn, punktfunk_core::reject::RejectReason::AccessExpired).await;
+            anyhow::bail!("window capture requires a paired client");
+        }
+        if !crate::window_capture::remote() && first.hello.launch.is_some() {
+            close_rejected(
+                conn,
+                punktfunk_core::reject::RejectReason::LaunchNotPermitted,
+            )
+            .await;
+            anyhow::bail!("window capture requires an app selected on the host");
+        }
+        #[cfg(windows)]
+        if !crate::window_capture::remote() && crate::window_capture::selection()?.is_none() {
+            close_rejected(conn, punktfunk_core::reject::RejectReason::SetupFailed).await;
+            anyhow::bail!("no window selected for capture");
+        }
+        punktfunk_core::quic::GRANT_PRESET_VIEW_ONLY
+    } else {
+        grants
+    };
     Ok(Admission {
         grants,
         deadline_unix,

@@ -183,6 +183,9 @@ pub fn advertise_native(
     if !os_chain.is_empty() {
         fixed.insert("os".into(), os_chain.to_string());
     }
+    if crate::window_capture::remote() {
+        fixed.insert("sources".into(), "1".into());
+    }
     tracing::info!(
         service = "_punktfunk._udp",
         port,

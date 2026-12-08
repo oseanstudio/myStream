@@ -368,6 +368,9 @@ pub fn grant_read_inside(path: &Path, inside: &Path, sid: &str) -> Result<()> {
 /// and protected from the parent's ACL: what [`ensure_admin_only_source`] passes.
 pub const ADMIN_ONLY: &str = "O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
 
+/// Protected DACL for an interactive preview directory or secret owned by the signed-in user.
+pub const CURRENT_USER_ONLY: &str = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;OW)";
+
 /// Create the directory `path` with `sddl` as its descriptor from its first instant, so nothing
 /// lands in it under the parent's ACL. Fails if `path` exists.
 pub fn create_dir_with(path: &Path, sddl: &str) -> Result<()> {
@@ -385,6 +388,21 @@ pub fn create_dir_with(path: &Path, sddl: &str) -> Result<()> {
 /// what lies below re-inherits from it; a child's explicit ACE stays. An account that cannot
 /// make Administrators the owner changes nothing.
 pub fn lock_admin_only(path: &Path) -> Result<()> {
+    lock_with(path, ADMIN_ONLY, true)
+}
+
+/// Protect a path owned by the current user without attempting to change its owner.
+pub fn lock_current_user_only(path: &Path) -> Result<()> {
+    if !owned_by_current_user(path) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "path is not owned by the current user",
+        ));
+    }
+    lock_with(path, CURRENT_USER_ONLY, false)
+}
+
+fn lock_with(path: &Path, sddl: &str, set_owner: bool) -> Result<()> {
     use windows::core::{BOOL, HSTRING};
     use windows::Win32::Security::Authorization::{SetNamedSecurityInfoW, SE_FILE_OBJECT};
     use windows::Win32::Security::{
@@ -392,7 +410,7 @@ pub fn lock_admin_only(path: &Path) -> Result<()> {
         OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, PSID,
     };
 
-    let parsed = SecurityAttributes::new(ADMIN_ONLY).map_err(win32_io)?;
+    let parsed = SecurityAttributes::new(sddl).map_err(win32_io)?;
     let (mut owner, mut dacl) = (PSID::default(), std::ptr::null_mut::<ACL>());
     let (mut present, mut defaulted) = (BOOL::default(), BOOL::default());
     // SAFETY: `parsed` owns a valid descriptor for this whole frame; both calls only write
@@ -409,16 +427,18 @@ pub fn lock_admin_only(path: &Path) -> Result<()> {
             })
             .map_err(win32_io)?;
     }
+    let mut information = DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION;
+    if set_owner {
+        information |= OWNER_SECURITY_INFORMATION;
+    }
     // SAFETY: the `HSTRING` is NUL-terminated; `owner` and `dacl` point into `parsed`, which
     // outlives the call. The group and SACL are not passed and stay as they are.
     let status = unsafe {
         SetNamedSecurityInfoW(
             &HSTRING::from(path.as_os_str()),
             SE_FILE_OBJECT,
-            OWNER_SECURITY_INFORMATION
-                | DACL_SECURITY_INFORMATION
-                | PROTECTED_DACL_SECURITY_INFORMATION,
-            Some(owner),
+            information,
+            set_owner.then_some(owner),
             None,
             Some(dacl.cast_const()),
             None,

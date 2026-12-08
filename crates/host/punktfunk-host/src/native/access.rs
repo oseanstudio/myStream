@@ -116,9 +116,14 @@ pub(super) async fn access_lifecycle(
                 // Live mask updates now; the datagram filter reads it on the next event.
                 // Wider-mask resources stay up and starve (tearing a live uinput pad is churn).
                 // Clipboard is the cheap exception: clear the flag, stop forwarding copies.
-                controls.grants.store(st.grants, Ordering::Relaxed);
-                controls.ceiling.store(st.grants, Ordering::Relaxed);
-                if st.grants & GRANT_CLIPBOARD == 0 {
+                let grants = if crate::window_capture::enabled() {
+                    punktfunk_core::quic::GRANT_PRESET_VIEW_ONLY
+                } else {
+                    st.grants
+                };
+                controls.grants.store(grants, Ordering::Relaxed);
+                controls.ceiling.store(grants, Ordering::Relaxed);
+                if grants & GRANT_CLIPBOARD == 0 {
                     clip_enabled.store(false, Ordering::SeqCst);
                 }
                 deadline = st.deadline_unix;
@@ -130,7 +135,7 @@ pub(super) async fn access_lifecycle(
                 // Skip an "expire now" (deadline already past) so we do not advertise a phantom second.
                 if deadline.is_none_or(|d| d > now) {
                     let _ = access_tx.send(AccessUpdate {
-                        grants: st.grants,
+                        grants,
                         remaining_secs: remaining_secs_wire(deadline, now),
                     });
                 }

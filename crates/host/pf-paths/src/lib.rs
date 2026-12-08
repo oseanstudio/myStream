@@ -205,11 +205,9 @@ fn private_dir_mode(door: bool, dir: &std::path::Path, config: &std::path::Path)
     }
 }
 
-/// Create `dir` if missing and make it owner-private, tightening one that exists: 0700 on Unix,
-/// owner Administrators and SYSTEM/Administrators only on Windows ([`harden_dir`]). Windows
-/// refuses a reparse point ([`reject_reparse_point`]): hardening a junction would harden the
-/// attacker-chosen target while the link stays theirs. Never the shared temp root: Windows
-/// would lock its owner out, so a test keeps its files in a subdir.
+/// Create or tighten a private directory. Windows reserves installed host storage for SYSTEM
+/// and Administrators. The interactive preview uses its own user-owned directory. Windows
+/// refuses reparse points, and tests must use a subdirectory of the shared temp root.
 pub fn create_private_dir(dir: &std::path::Path) -> std::io::Result<()> {
     debug_assert_ne!(dir, std::env::temp_dir(), "hardening the shared temp root");
     #[cfg(unix)]
@@ -228,11 +226,65 @@ pub fn create_private_dir(dir: &std::path::Path) -> std::io::Result<()> {
     }
     #[cfg(windows)]
     {
-        harden_dir(dir)
+        if is_current_user_config(dir) {
+            harden_current_user_dir(dir)
+        } else {
+            harden_dir(dir)
+        }
     }
     #[cfg(not(any(unix, windows)))]
     {
         std::fs::create_dir_all(dir)
+    }
+}
+
+#[cfg(windows)]
+static CURRENT_USER_CONFIG: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Give the interactive preview a dedicated config root with owner-only access.
+#[cfg(windows)]
+pub fn use_current_user_config() -> std::io::Result<()> {
+    let root = config_dir();
+    if std::env::var_os("PUNKTFUNK_CONFIG_DIR").is_none_or(|v| v.is_empty())
+        || !on_local_disk(&root)
+        || root
+            .components()
+            .any(|c| c == std::path::Component::ParentDir)
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "set a dedicated local window preview config directory",
+        ));
+    }
+    harden_current_user_dir(&root)?;
+    CURRENT_USER_CONFIG
+        .set(root)
+        .map_err(|_| std::io::Error::other("the window preview config directory is already set"))
+}
+
+#[cfg(windows)]
+fn is_current_user_config(path: &std::path::Path) -> bool {
+    CURRENT_USER_CONFIG.get().is_some_and(|root| {
+        path.strip_prefix(root).is_ok_and(|tail| {
+            tail.components()
+                .all(|part| matches!(part, std::path::Component::Normal(_)))
+        })
+    })
+}
+
+#[cfg(windows)]
+fn harden_current_user_dir(dir: &std::path::Path) -> std::io::Result<()> {
+    reject_reparse_point(dir)?;
+    if let Some(parent) = dir.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    match pf_paths_win::create_dir_with(dir, pf_paths_win::CURRENT_USER_ONLY) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            let _hold = hold_plain_directory(dir)?;
+            pf_paths_win::lock_current_user_only(dir)
+        }
+        Err(e) => Err(e),
     }
 }
 
@@ -437,6 +489,14 @@ fn hold_plain_directory(path: &std::path::Path) -> std::io::Result<std::fs::File
 #[cfg(windows)]
 pub fn restrict_existing_secret_file(path: &std::path::Path) {
     if !path.exists() {
+        return;
+    }
+    if is_current_user_config(path) {
+        if let Err(error) =
+            reject_reparse_point(path).and_then(|()| pf_paths_win::lock_current_user_only(path))
+        {
+            tracing::warn!(path = %path.display(), %error, "preview secret permissions unchanged");
+        }
         return;
     }
     let icacls = system32("icacls.exe");
@@ -644,7 +704,11 @@ pub fn write_secret_file(path: &std::path::Path, contents: &[u8]) -> std::io::Re
         ));
     }
     #[cfg(windows)]
-    if let Err(e) = restrict_to_system_admins(path) {
+    if let Err(e) = if is_current_user_config(path) {
+        pf_paths_win::lock_current_user_only(path)
+    } else {
+        restrict_to_system_admins(path)
+    } {
         drop(f);
         // Callers treat a non-empty file as "secret present"; do not leave a 0-byte stub.
         let _ = std::fs::remove_file(path);

@@ -177,7 +177,21 @@ pub struct WgcSource {
     pub target_id: u32,
     /// The monitor composes HDR.
     pub hdr: bool,
+    /// An explicitly selected window in the capture worker's interactive session.
+    pub window: Option<proto::WindowTarget>,
 }
+
+/// Windows Graphics Capture lost the window this session shares.
+#[derive(Debug)]
+pub struct SelectedWindowClosed;
+
+impl std::fmt::Display for SelectedWindowClosed {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str("the selected capture window is gone")
+    }
+}
+
+impl std::error::Error for SelectedWindowClosed {}
 
 fn side(v: u32) -> Option<u32> {
     (1..=MAX_SIDE).contains(&v).then_some(v)
@@ -263,6 +277,9 @@ impl Transport for WorkerTransport {
                     self.size = (width, height);
                     news.push(TransportEvent::Resized { width, height });
                 }
+                kind::SOURCE_GONE if self.source.window.is_some() => {
+                    return Err(SelectedWindowClosed.into());
+                }
                 kind::SOURCE_GONE => bail!("capture source {} is gone", self.source.gdi_name),
                 other => tracing::debug!(kind = other, "capture worker: unknown event"),
             }
@@ -292,13 +309,14 @@ pub fn open_wgc(
     if own_priority {
         link.raise_gpu_priority();
     }
-    let fp16 = want_hdr && source.hdr;
+    let fp16 = source.window.is_none() && want_hdr && source.hdr;
     let gdi_name = proto::gdi_name(&source.gdi_name)
         .with_context(|| format!("monitor name {:?} is not a device name", source.gdi_name))?;
     let open = proto::OpenSource {
         flags: proto::OPEN_CURSOR | if fp16 { proto::OPEN_FP16 } else { 0 },
         frame_interval_100ns: 10_000_000 / fps.max(1),
         gdi_name,
+        window: source.window.unwrap_or_default(),
     };
     let reply: proto::SourceReply = link.request(kind::OPEN_SOURCE, &open, SOURCE_BOUND)?;
     if reply.status != proto::SOURCE_OK {
