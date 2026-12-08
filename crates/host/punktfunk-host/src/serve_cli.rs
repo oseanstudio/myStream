@@ -197,7 +197,7 @@ pub(crate) fn prepare_serve(args: ServeArgs) -> Result<(mgmt::Options, native::N
     if crate::window_capture::enabled() {
         #[cfg(windows)]
         {
-            crate::window_capture::target()?;
+            crate::window_capture::selection()?;
             anyhow::ensure!(
                 crate::windows::interactive::current_process_session_id()? != 0,
                 "window capture requires an interactive Windows session"

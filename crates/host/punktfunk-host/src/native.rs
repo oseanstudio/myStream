@@ -2710,9 +2710,8 @@ struct Admission {
     session: Option<crate::native_pairing::SessionCountGuard>,
 }
 
-/// Grants once at admission, with its two typed refusals: access that expired since the pairing
-/// gate, and a library launch without `GRANT_LAUNCH` — refused before the handshake, not a silent
-/// bare desktop.
+/// Resolve the client's grants before starting a stream. An idle window preview accepts pairing
+/// but has no source to stream until the operator picks a window.
 async fn admit(
     host: &SessionHost,
     fp_hex: Option<&str>,
@@ -2768,6 +2767,11 @@ async fn admit(
             )
             .await;
             anyhow::bail!("window capture requires an app selected on the host");
+        }
+        #[cfg(windows)]
+        if crate::window_capture::selection()?.is_none() {
+            close_rejected(conn, punktfunk_core::reject::RejectReason::SetupFailed).await;
+            anyhow::bail!("no window selected for capture");
         }
         punktfunk_core::quic::GRANT_PRESET_VIEW_ONLY
     } else {

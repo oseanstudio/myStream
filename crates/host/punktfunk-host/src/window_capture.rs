@@ -9,8 +9,19 @@ pub(crate) fn enabled() -> bool {
 #[cfg(windows)]
 pub(crate) fn target() -> anyhow::Result<pf_driver_proto::worker::WindowTarget> {
     use anyhow::Context;
+    selection()?.context("no window selected for capture")
+}
+
+#[cfg(windows)]
+pub(crate) fn selection() -> anyhow::Result<Option<pf_driver_proto::worker::WindowTarget>> {
+    use anyhow::Context;
     let value = std::env::var(ENV).context("read the window capture target")?;
-    parse_target(&value).context("window capture target must be a decimal pid:hwnd pair")
+    if value == "waiting" {
+        return Ok(None);
+    }
+    parse_target(&value)
+        .map(Some)
+        .context("window capture target must be a decimal pid:hwnd pair")
 }
 
 #[cfg(any(windows, test))]
