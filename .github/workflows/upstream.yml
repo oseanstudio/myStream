@@ -52,16 +52,27 @@ jobs:
     needs: prepare
     if: needs.prepare.outputs.core_changed == 'true'
     uses: ./.github/workflows/macos.yml
+    permissions:
+      contents: write
+    with:
+      revision: ${{ needs.prepare.outputs.revision }}
+
+  hosts:
+    needs: prepare
+    if: needs.prepare.outputs.core_changed == 'true'
+    uses: ./.github/workflows/hosts.yml
+    permissions:
+      contents: write
     with:
       revision: ${{ needs.prepare.outputs.revision }}
 
   promote:
-    needs: [prepare, iphone, mac]
+    needs: [prepare, iphone, mac, hosts]
     if: >-
       always() && needs.prepare.result == 'success' &&
       needs.prepare.outputs.revision != needs.prepare.outputs.base &&
       (needs.prepare.outputs.core_changed != 'true' ||
-      (needs.iphone.result == 'success' && needs.mac.result == 'success'))
+      (needs.iphone.result == 'success' && needs.mac.result == 'success' && needs.hosts.result == 'success'))
     runs-on: ubuntu-latest
     permissions:
       contents: write
