@@ -20,11 +20,17 @@ using System.Windows.Forms;
 internal static class WindowPreview
 {
     [STAThread]
-    private static void Main()
+    private static void Main(string[] args)
     {
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         var messages = LoadMessages();
+        if (args.Length > 0 && args[0] == "--apply-update")
+        {
+            PreviewUpdate.Install(args, messages);
+            return;
+        }
+        Task.Run((Action)PreviewUpdate.Cleanup);
         string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "myStream");
         string directory;
         try
@@ -103,12 +109,15 @@ internal sealed class PreviewForm : Form
     private readonly string config;
     private readonly Dictionary<string, string> messages;
     private readonly Button renew = new Button();
+    private readonly Button update = new Button();
     private readonly TextBox pin = new TextBox();
     private readonly Label status = new Label();
+    private readonly Label updateStatus = new Label();
     private readonly Timer timer = new Timer();
     private Process host;
     private bool arming;
     private DateTime expires;
+    private PreviewUpdate availableUpdate;
 
     internal PreviewForm(string directory, string config, Dictionary<string, string> messages)
     {
@@ -117,20 +126,21 @@ internal sealed class PreviewForm : Form
         this.messages = messages;
         Text = "myStream";
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(476, 190);
+        ClientSize = new Size(500, 224);
         FormBorderStyle = FormBorderStyle.FixedSingle;
         ShowInTaskbar = true;
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         MaximizeBox = false;
         AutoScaleMode = AutoScaleMode.Font;
 
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(20), ColumnCount = 2, RowCount = 4 };
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(20), ColumnCount = 2, RowCount = 5 };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 110));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 148));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 27));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 27));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
 
         AddLabel(layout, Message("pin"), 0);
         pin.ReadOnly = true;
@@ -146,6 +156,10 @@ internal sealed class PreviewForm : Form
         status.Dock = DockStyle.Fill;
         layout.Controls.Add(status, 0, 3);
         layout.SetColumnSpan(status, 2);
+        updateStatus.Dock = DockStyle.Fill;
+        updateStatus.TextAlign = ContentAlignment.MiddleLeft;
+        layout.Controls.Add(updateStatus, 0, 4);
+        AddButton(layout, update, Message("update_check"), 4, UpdateApp);
         Controls.Add(layout);
 
         Shown += async delegate { await StartHost(); };
@@ -208,6 +222,32 @@ internal sealed class PreviewForm : Form
     private async void RenewPin(object sender, EventArgs args)
     {
         if (host != null && !arming) await ArmPin(host);
+    }
+
+    private async void UpdateApp(object sender, EventArgs args)
+    {
+        bool install = availableUpdate != null;
+        update.Enabled = false;
+        updateStatus.Text = Message(install ? "update_downloading" : "update_checking");
+        try
+        {
+            if (install)
+            {
+                await Task.Run((Action)availableUpdate.DownloadAndStartInstaller);
+                Close();
+                return;
+            }
+
+            availableUpdate = await Task.Run((Func<PreviewUpdate>)PreviewUpdate.Check);
+            updateStatus.Text = Message(availableUpdate == null ? "update_latest" : "update_available");
+        }
+        catch (Exception error)
+        {
+            if (!PreviewUpdate.ExpectedFailure(error)) throw;
+            updateStatus.Text = Message(install ? "update_download_failed" : "update_check_failed");
+        }
+        update.Text = Message(availableUpdate == null ? "update_check" : "update_install");
+        update.Enabled = true;
     }
 
     private async Task ArmPin(Process expectedHost)
