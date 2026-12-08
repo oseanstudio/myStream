@@ -10,9 +10,16 @@ enum PhoneFileBundle {
     #if os(iOS)
     private static let limit = 64 << 20
 
+    @MainActor static func isFile(_ provider: NSItemProvider) -> Bool {
+        if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) { return true }
+        return provider.hasItemConformingToTypeIdentifier(UTType.data.identifier)
+            && !provider.hasItemConformingToTypeIdentifier(UTType.url.identifier)
+            && (provider.suggestedName != nil || !provider.hasItemConformingToTypeIdentifier(UTType.text.identifier))
+    }
+
     /// Assemble the user's copied regular files. The host enforces the same limits again.
     @MainActor static func read(_ providers: [NSItemProvider]) async -> Data? {
-        let files = providers.filter { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }
+        let files = providers.filter { isFile($0) }
         guard (1...16).contains(files.count) else { return nil }
         var bundle = Data("MYSTRM01".utf8)
         append(UInt16(files.count), to: &bundle)
@@ -30,15 +37,28 @@ enum PhoneFileBundle {
 
     @MainActor private static func load(_ provider: NSItemProvider, budget: Int) async -> (Data, Data)? {
         guard budget >= 6 else { return nil }
+        if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+            let result: (Data, Data)? = await withCheckedContinuation { continuation in
+                provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                    let url = (item as? URL) ?? (item as? Data).flatMap { URL(dataRepresentation: $0, relativeTo: nil) }
+                    continuation.resume(returning: url.flatMap { readFile($0, budget: budget) })
+                }
+            }
+            if let result { return result }
+        }
+        guard let type = provider.registeredTypeIdentifiers.first(where: { UTType($0)?.conforms(to: .data) == true })
+        else { return nil }
+        let name = provider.suggestedName
+        // The provider may remove its temporary file as soon as the callback returns.
         return await withCheckedContinuation { continuation in
-            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
-                let url = (item as? URL) ?? (item as? Data).flatMap { URL(dataRepresentation: $0, relativeTo: nil) }
-                continuation.resume(returning: url.flatMap { readFile($0, budget: budget) })
+            _ = provider.loadFileRepresentation(forTypeIdentifier: type) { url, _ in
+                continuation.resume(returning: url.flatMap { readFile($0, name: name, budget: budget) })
             }
         }
     }
 
-    private static func readFile(_ url: URL, budget: Int) -> (Data, Data)? {
+    /// Read a regular file while its provider grants access and its bytes fit in the offer.
+    private static func readFile(_ url: URL, name: String? = nil, budget: Int) -> (Data, Data)? {
         guard url.isFileURL else { return nil }
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
@@ -50,7 +70,7 @@ enum PhoneFileBundle {
         do {
             let bytes = try file.read(upToCount: budget + 1) ?? Data()
             guard bytes.count == size else { return nil }
-            return (Data(url.lastPathComponent.utf8), bytes)
+            return (Data((name ?? url.lastPathComponent).utf8), bytes)
         } catch {
             return nil
         }
