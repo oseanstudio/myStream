@@ -9,8 +9,8 @@
 //! fetched through [`ClipEvent::Paste`] and written together. A host copy that lands while the
 //! fetch runs is the newer one and wins.
 //!
-//! Carried kinds: text, HTML, RTF, PNG, JPEG, GIF. Files and other types are not offered, and
-//! neither is a copy a password manager marked concealed or transient.
+//! Host copies offer text, HTML, RTF, PNG, JPEG, or GIF unless marked concealed or transient.
+//! The client can also offer explicitly shared files as local file URLs.
 
 use std::sync::mpsc::{self, RecvTimeoutError, TryRecvError};
 use std::sync::{Arc, Mutex};
@@ -18,10 +18,11 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context as _;
 use objc2::rc::Retained;
-use objc2::runtime::NSObjectProtocol;
+use objc2::runtime::{NSObjectProtocol, ProtocolObject};
 use objc2::{msg_send, sel};
 use objc2_app_kit::{
     NSBitmapImageFileType, NSBitmapImageRep, NSPasteboard, NSPasteboardAccessBehavior,
+    NSPasteboardItem, NSPasteboardWriting,
 };
 use objc2_foundation::{NSArray, NSData, NSDictionary, NSString};
 
@@ -37,6 +38,7 @@ const FETCH_TICK: Duration = Duration::from_millis(20);
 /// The coordinator answers every paste within its 60 s fetch timeout; this bounds one that
 /// never does.
 const OFFER_TIMEOUT: Duration = Duration::from_secs(65);
+const FILE_URL_TYPE: &str = "public.file-url";
 
 type ClipTx = tokio::sync::mpsc::UnboundedSender<ClipEvent>;
 
@@ -103,13 +105,17 @@ impl Worker {
         let _ = self.clip_tx.send(ClipEvent::Selection { mimes });
     }
 
-    /// Starts fetching the carried kinds of `wires`. An offer with none of them clears ours.
+    /// Fetch supported representations, including explicitly shared client files.
     fn set_offer(&mut self, wires: &[String]) {
         self.pending = None;
-        let kinds: Vec<_> = macfmt::KINDS
+        let mut kinds: Vec<_> = macfmt::KINDS
             .iter()
             .filter(|(wire, _)| wires.iter().any(|w| w == wire))
+            .copied()
             .collect();
+        if wires.iter().any(|wire| wire == crate::FILE_BUNDLE) {
+            kinds.push((crate::FILE_BUNDLE, FILE_URL_TYPE));
+        }
         if kinds.is_empty() {
             self.clear();
             return;
@@ -124,7 +130,7 @@ impl Worker {
                 responder: PasteResponder::Sync(tx),
             };
             if self.clip_tx.send(paste).is_ok() {
-                waiting.push((*uti, rx));
+                waiting.push((uti, rx));
             }
         }
         self.pending = Some(Pending {
@@ -163,8 +169,12 @@ impl Worker {
         }
     }
 
-    /// Replaces the pasteboard's contents with `items`, one type each.
+    /// Replace the selection with file URLs or the fetched text and image representations.
     fn write(&mut self, items: &[(&'static str, Vec<u8>)]) {
+        if let Some((_, bytes)) = items.iter().find(|(uti, _)| *uti == FILE_URL_TYPE) {
+            self.write_files(bytes);
+            return;
+        }
         let types: Vec<Retained<NSString>> = items
             .iter()
             .map(|(uti, _)| NSString::from_str(uti))
@@ -184,6 +194,30 @@ impl Worker {
         }
         self.ledger.wrote(count);
         // Our own offer is not a host selection to announce back.
+        self.current_wire.lock().unwrap().clear();
+    }
+
+    fn write_files(&mut self, bytes: &[u8]) {
+        let Ok(urls) = std::str::from_utf8(bytes) else {
+            return;
+        };
+        let ty = NSString::from_str(FILE_URL_TYPE);
+        let objects: Vec<Retained<ProtocolObject<dyn NSPasteboardWriting>>> = urls
+            .lines()
+            .filter_map(|uri| {
+                let item = NSPasteboardItem::new();
+                item.setString_forType(&NSString::from_str(uri), &ty)
+                    .then(|| ProtocolObject::from_retained(item))
+            })
+            .collect();
+        if objects.is_empty() {
+            return;
+        }
+        self.pb.clearContents();
+        let _ = self
+            .pb
+            .writeObjects(&NSArray::from_retained_slice(&objects));
+        self.ledger.wrote(self.pb.changeCount());
         self.current_wire.lock().unwrap().clear();
     }
 

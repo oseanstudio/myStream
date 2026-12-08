@@ -190,6 +190,8 @@
 	"apple_player_inhibit_shortcuts_release_hint": "{keys} always stays local — it releases capture.",
 	"apple_player_modifier_layout": "Modifier keys",
 	"apple_player_swap_command_control": "Swap Command and Control",
+	"apple_file_paste_failed": "Couldn't share the copied files.",
+	"apple_file_paste_hint": "Enable file clipboard sharing on the host and try fewer or smaller files.",
 	"apple_player_modifier_layout_mac": "Mac (⌥ Alt · ⌘ Super)",
 	"apple_player_modifier_layout_windows": "Windows (⌘ Alt · ⌥ Super)",
 	"apple_player_modifier_layout_mac_shortcuts": "Mac shortcuts (⌘ Ctrl · ⌃ Super)",

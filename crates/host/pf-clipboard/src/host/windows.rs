@@ -27,7 +27,7 @@ use ::windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use ::windows::Win32::System::Memory::{
     GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE, GMEM_ZEROINIT,
 };
-use ::windows::Win32::System::Ole::{CF_DIB, CF_UNICODETEXT};
+use ::windows::Win32::System::Ole::{CF_DIB, CF_HDROP, CF_UNICODETEXT};
 use ::windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
     GetWindowLongPtrW, KillTimer, PostMessageW, PostQuitMessage, RegisterClassW, SetTimer,
@@ -281,7 +281,7 @@ impl WinClip {
         Ok(out)
     }
 
-    /// `WM_RENDERFORMAT`: block this thread (bounded) for client bytes, then `SetClipboardData`.
+    /// Resolve a delayed clipboard format, including a staged file list, before publishing it.
     fn on_render_format(&self, fmt: u32) {
         // Synthesized CF_DIB has no wire kind: PNG (lossless+alpha), then JPEG, then GIF frame 1.
         let wire: &str = if fmt == CF_DIB.0 as u32 {
@@ -311,6 +311,9 @@ impl WinClip {
             Ok(b) => b,
             Err(_) => return, // unrendered = empty paste
         };
+        if wire == crate::FILE_BUNDLE && bytes.is_empty() {
+            return;
+        }
         let win_bytes = if fmt == CF_DIB.0 as u32 {
             // Convert the served image; a decode miss leaves the format unrendered (empty paste).
             match winfmt::image_to_dib(&bytes) {
@@ -334,6 +337,7 @@ impl WinClip {
             WIRE_PNG => Some(self.fmt_png),
             WIRE_JPEG => Some(self.fmt_jfif),
             WIRE_GIF => Some(self.fmt_gif),
+            crate::FILE_BUNDLE => Some(CF_HDROP.0 as u32),
             _ => None,
         }
     }
@@ -351,6 +355,8 @@ impl WinClip {
             Some(WIRE_JPEG)
         } else if fmt == self.fmt_gif {
             Some(WIRE_GIF)
+        } else if fmt == CF_HDROP.0 as u32 {
+            Some(crate::FILE_BUNDLE)
         } else {
             None
         }

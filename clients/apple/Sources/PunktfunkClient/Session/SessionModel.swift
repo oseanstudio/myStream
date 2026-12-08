@@ -356,6 +356,11 @@ final class SessionModel: ObservableObject {
     /// The live session's clipboard bridge (design/clipboard-and-file-transfer.md §5), when the
     /// per-host toggle is on and the host advertises `HOST_CAP_CLIPBOARD`.
     private var clipboardSync: ClipboardSync? { resources.part() }
+    #if os(iOS)
+    func offerClipboardFiles(_ data: Data) -> Bool {
+        clipboardSync?.offerFiles(data) == true
+    }
+    #endif
     #endif
     /// Whether clipboard sync is live (host-acked `ClipState.enabled`) — drives the Stream menu
     /// item's title and the settings footnote. Always false on tvOS, which has no pasteboard.

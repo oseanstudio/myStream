@@ -24,11 +24,14 @@ public struct KeyRowClient {
 
     public var face: (SlotId) -> Face
     public var fire: (Shortcuts.Action, Shortcuts.Phase) -> Void
+    public var offerFiles: ((Data) -> Bool)?
 
     public init(face: @escaping (SlotId) -> Face,
-                fire: @escaping (Shortcuts.Action, Shortcuts.Phase) -> Void) {
+                fire: @escaping (Shortcuts.Action, Shortcuts.Phase) -> Void,
+                offerFiles: ((Data) -> Bool)? = nil) {
         self.face = face
         self.fire = fire
+        self.offerFiles = offerFiles
     }
 }
 

@@ -159,7 +159,7 @@ async fn actor(
                 let Ok((mime, serial)) = msg.body().deserialize::<(String, u32)>() else {
                     continue;
                 };
-                match super::wayland_to_wire(&mime) {
+                match super::paste_wire(&mime) {
                     Some(wire) => {
                         // Mutter issues two transfers per paste (size probe + read). Fetch twice.
                         let (tx, rx) = oneshot::channel();

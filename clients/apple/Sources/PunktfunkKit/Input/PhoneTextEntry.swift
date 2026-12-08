@@ -1,6 +1,7 @@
 #if os(iOS)
 import UIKit
 import UniformTypeIdentifiers
+import PunktfunkShared
 
 /// An offscreen editing buffer gives the system keyboard a place to commit swipe input.
 final class PhoneTextEntry: UITextView, UITextViewDelegate {
@@ -8,6 +9,7 @@ final class PhoneTextEntry: UITextView, UITextViewDelegate {
     private let sendDelete: () -> Void
     var didDismiss: (() -> Void)?
     var canDismiss: (() -> Bool)?
+    var offerFiles: ((Data) -> Bool)?
     private var sent = ""
 
     init(sendText: @escaping (String) -> Void, sendDelete: @escaping () -> Void) {
@@ -19,7 +21,8 @@ final class PhoneTextEntry: UITextView, UITextViewDelegate {
         tintColor = .clear
         accessibilityElementsHidden = true
         autocapitalizationType = .none
-        pasteConfiguration = UIPasteConfiguration(acceptableTypeIdentifiers: [UTType.plainText.identifier])
+        pasteConfiguration = UIPasteConfiguration(
+            acceptableTypeIdentifiers: [UTType.plainText.identifier, UTType.fileURL.identifier])
         delegate = self
     }
 
@@ -58,6 +61,30 @@ final class PhoneTextEntry: UITextView, UITextViewDelegate {
 
     override func deleteBackward() {
         if text.isEmpty { sendDelete() } else { super.deleteBackward() }
+    }
+
+    /// Keep Apple's regular text paste path. Files use the session's explicit clipboard offer.
+    override func paste(itemProviders: [NSItemProvider]) {
+        guard itemProviders.contains(where: { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }) else {
+            super.paste(itemProviders: itemProviders)
+            return
+        }
+        Task { [weak self] in
+            let data = await PhoneFileBundle.read(itemProviders)
+            guard let self, self.isFirstResponder else { return }
+            if let data, self.offerFiles?(data) == true { return }
+            self.showFilePasteFailure()
+        }
+    }
+
+    private func showFilePasteFailure() {
+        var responder: UIResponder? = self
+        while let current = responder, !(current is UIViewController) { responder = current.next }
+        guard let controller = responder as? UIViewController, controller.presentedViewController == nil else { return }
+        let alert = UIAlertController(title: String(localized: L10n.appleFilePasteFailed),
+                                      message: String(localized: L10n.appleFilePasteHint), preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: String(localized: L10n.commonOk), style: .default))
+        controller.present(alert, animated: true)
     }
 
     /// Wait for IME composition to settle, then forward the replacement after the common prefix.

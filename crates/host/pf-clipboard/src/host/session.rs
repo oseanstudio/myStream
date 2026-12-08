@@ -14,6 +14,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
+use tokio::sync::Mutex;
 
 use punktfunk_core::clipboard::CLIP_FETCH_CAP;
 use punktfunk_core::quic::{
@@ -21,8 +22,8 @@ use punktfunk_core::quic::{
     CLIP_FETCH_UNAVAILABLE, CLIP_FILE_INDEX_NONE,
 };
 
-use super::{ClipEvent, HostClipboard, PasteResponder};
-use crate::ClipCoordCmd;
+use super::{file_bundle, ClipEvent, HostClipboard, PasteResponder, FILE_URLS};
+use crate::{ClipCoordCmd, FILE_BUNDLE};
 
 /// 60 s: a silent client must not hang the host app's paste pipe; the paste then goes empty.
 const FETCH_TIMEOUT: Duration = Duration::from_secs(60);
@@ -68,6 +69,8 @@ async fn run(
     let mut next_seq: u32 = 1;
     // Client offer seq, echoed on the outbound fetch when a host app pastes.
     let mut client_seq: u32 = 0;
+    let file_seq = Arc::new(AtomicU32::new(0));
+    let file_cache = Arc::new(Mutex::new(file_bundle::Cache::default()));
 
     loop {
         tokio::select! {
@@ -82,6 +85,7 @@ async fn run(
                         }
                     }
                     ClipCoordCmd::SetEnabled(false) => {
+                        file_seq.store(0, Ordering::SeqCst);
                         if let Err(e) = backend.clear_offer() {
                             tracing::debug!(error = %e, "clipboard clear_offer failed");
                         }
@@ -90,6 +94,8 @@ async fn run(
                         // Re-check here: lifecycle can clear the flag after this offer was queued.
                         if clip_enabled.load(Ordering::SeqCst) {
                             client_seq = seq;
+                            let files = mimes.iter().any(|mime| mime == FILE_BUNDLE);
+                            file_seq.store(if files { seq } else { 0 }, Ordering::SeqCst);
                             let res = if mimes.is_empty() {
                                 backend.clear_offer()
                             } else {
@@ -111,6 +117,17 @@ async fn run(
                         }
                     }
                     ClipEvent::Paste { mime, responder } => {
+                        if file_paste_mime(&mime) {
+                            let conn = conn.clone();
+                            let cache = Arc::clone(&file_cache);
+                            let selected = Arc::clone(&file_seq);
+                            let enabled = Arc::clone(&clip_enabled);
+                            tokio::spawn(async move {
+                                let bytes = fetch_files(&conn, client_seq, &mime, &cache, &selected, &enabled).await;
+                                responder.respond(bytes).await;
+                            });
+                            continue;
+                        }
                         // Off-task: the loop must keep serving. Snapshot `enabled` so a
                         // revoke racing this paste cannot fetch from the client.
                         tokio::spawn(fetch_into_pipe(
@@ -139,6 +156,7 @@ async fn run(
         }
     }
     // Do not leave our lazy source as the compositor's selection after the session ends.
+    file_seq.store(0, Ordering::SeqCst);
     let _ = backend.clear_offer();
 }
 
@@ -216,13 +234,70 @@ async fn fetch_into_pipe(
         responder.respond(Vec::new()).await;
         return;
     }
+    responder
+        .respond(fetch_bytes(&conn, seq, mime).await.unwrap_or_default())
+        .await;
+}
+
+fn file_paste_mime(mime: &str) -> bool {
+    if mime == FILE_BUNDLE || mime == FILE_URLS {
+        return true;
+    }
+    #[cfg(not(target_os = "windows"))]
+    if mime == super::GNOME_FILES {
+        return true;
+    }
+    false
+}
+
+/// Return local paths for the live file selection after its bundle has been staged.
+async fn fetch_files(
+    conn: &quinn::Connection,
+    seq: u32,
+    mime: &str,
+    cache: &Mutex<file_bundle::Cache>,
+    selected: &AtomicU32,
+    enabled: &AtomicBool,
+) -> Vec<u8> {
+    let live =
+        || seq != 0 && selected.load(Ordering::SeqCst) == seq && enabled.load(Ordering::SeqCst);
+    if !live() {
+        return Vec::new();
+    }
+    let mut cache = cache.lock().await;
+    if !live() {
+        return Vec::new();
+    }
+    if let Some(paths) = cache.paths(seq) {
+        return file_bundle::native_bytes(paths, mime);
+    }
+    if !cache.has_capacity() {
+        return Vec::new();
+    }
+    let Some(bytes) = fetch_bytes(conn, seq, FILE_BUNDLE.to_string()).await else {
+        return Vec::new();
+    };
+    if !live() {
+        return Vec::new();
+    }
+    match tokio::task::spawn_blocking(move || file_bundle::stage(&bytes)).await {
+        Ok(Ok(files)) if live() => file_bundle::native_bytes(cache.insert(seq, files), mime),
+        Ok(Err(e)) => {
+            tracing::debug!(error = %e, "file clipboard offer not staged");
+            Vec::new()
+        }
+        _ => Vec::new(),
+    }
+}
+
+async fn fetch_bytes(conn: &quinn::Connection, seq: u32, mime: String) -> Option<Vec<u8>> {
     let req = ClipFetch {
         seq,
         file_index: CLIP_FILE_INDEX_NONE,
         mime,
     };
-    let fetched = tokio::time::timeout(FETCH_TIMEOUT, async {
-        let (send, mut recv) = clipstream::open_fetch(&conn, &req).await.ok()?;
+    tokio::time::timeout(FETCH_TIMEOUT, async {
+        let (send, mut recv) = clipstream::open_fetch(conn, &req).await.ok()?;
         let hdr = clipstream::read_fetch_hdr(&mut recv).await.ok()?;
         if hdr.status != CLIP_FETCH_OK {
             return None;
@@ -235,7 +310,5 @@ async fn fetch_into_pipe(
     })
     .await
     .ok()
-    .flatten();
-
-    responder.respond(fetched.unwrap_or_default()).await;
+    .flatten()
 }
