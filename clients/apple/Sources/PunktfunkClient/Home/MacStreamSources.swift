@@ -99,20 +99,26 @@ enum MacStreamDock {
         ).appendingPathComponent("myStream/Apps", isDirectory: true)
         let key = "\(target.hostID.uuidString):\(target.sourceID)"
         let digest = SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()
-        let bundle = root.appendingPathComponent("\(digest).app", isDirectory: true)
-        if files.fileExists(atPath: bundle.path) { return bundle }
-
-        let temporary = root.appendingPathComponent(".\(UUID().uuidString).app", isDirectory: true)
+        let folder = root.appendingPathComponent(digest, isDirectory: true)
+        if let existing = try? files.contentsOfDirectory(
+            at: folder, includingPropertiesForKeys: nil, options: .skipsHiddenFiles
+        ).first(where: { $0.pathExtension == "app" }) { return existing }
+        let title = String(String.UnicodeScalarView(target.title.unicodeScalars.prefix(DeepLinkLimits.name)))
+        let forbidden = CharacterSet(charactersIn: "/:").union(.controlCharacters)
+        let safeName = title.components(separatedBy: forbidden).joined(separator: " ")
+            .trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: ".")))
+        let label = safeName.isEmpty ? String(localized: L10n.appleStreamSourcesWindow) : safeName
+        let bundle = folder.appendingPathComponent("\(label).app", isDirectory: true)
+        let temporary = folder.appendingPathComponent(".\(UUID().uuidString).app", isDirectory: true)
         let contents = temporary.appendingPathComponent("Contents", isDirectory: true)
         let executable = contents.appendingPathComponent("MacOS", isDirectory: true)
-        let title = String(target.title.prefix(100))
         var link = DeepLink.connect(host: target.hostID, launchID: target.sourceID)
-        link.name = title
+        link.name = label
         let plist: [String: Any] = [
             "CFBundleIdentifier": "io.unom.punktfunk.stream.\(digest)",
             "CFBundleExecutable": "myStreamDockLauncher",
-            "CFBundleName": title,
-            "CFBundleDisplayName": title,
+            "CFBundleName": label,
+            "CFBundleDisplayName": label,
             "CFBundlePackageType": "APPL",
             "CFBundleVersion": "1",
             "StreamURL": link.urlString

@@ -289,7 +289,10 @@ struct ContentView: View {
                 MacStreamPicker(
                     host: host,
                     connect: { source in startWindowsSource(source, host: host) },
-                    unsupported: { startWindowsSource(nil, host: host) })
+                    unsupported: {
+                        streamPicker = nil
+                        flow.connect(host, preset: streamPreset)
+                    })
             }
             #endif
             // Informational deep-link outcome (unknown host, a refused preset, already
@@ -498,6 +501,9 @@ struct ContentView: View {
         // tvOS too, and an intent that posts to nobody would be a shortcut that silently does
         // nothing.
         .onReceive(NotificationCenter.default.publisher(for: .punktfunkOpenDeepLink)) { note in
+            #if os(macOS)
+            guard remoteStream == nil else { return }
+            #endif
             guard let link = note.object as? NSURL else { return }
             @MainActor func run() {
                 guard DeepLinkInbox.take(link) else { return }
@@ -618,10 +624,11 @@ struct ContentView: View {
             if request != nil { takeHostRequest() }
         }
         .onAppear {
+            guard remoteStream == nil else { return }
             hostRouter.mainWindows += 1
             takeHostRequest()
         }
-        .onDisappear { hostRouter.mainWindows -= 1 }
+        .onDisappear { if remoteStream == nil { hostRouter.mainWindows -= 1 } }
         // The controllers follow the front window: its stream takes them, or its menus do.
         .onChange(of: controlActiveState) { _, state in
             guard state == .key else { return }
@@ -716,7 +723,7 @@ struct ContentView: View {
     /// window `LinkArbiter` sends away leaves it to an idle one, then opens a window of its own
     /// for it.
     private func takeHostRequest() {
-        guard let request = hostRouter.pending else { return }
+        guard remoteStream == nil, let request = hostRouter.pending else { return }
         let kind: LinkArbiter.Kind =
             switch request {
             case .connect, .pair: .hostDial
@@ -734,7 +741,7 @@ struct ContentView: View {
         func saved(_ id: StoredHost.ID) -> StoredHost? { store.hosts.first { $0.id == id } }
         switch request {
         case .connect(let id, let selection):
-            if let host = saved(id) { flow.connect(host, preset: selection) }
+            if let host = saved(id) { chooseMacStream(host, selection) }
         case .browse(let id):
             if let host = saved(id) { libraryTarget = LibraryTarget(host: host) }
         case .wake(let id):
