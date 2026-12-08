@@ -988,11 +988,20 @@ impl StreamState {
             .map(drop)
     }
 
-    /// Capture failed. On Linux a dedicated game session whose game exited emits `game.exited`
-    /// and ends cleanly (`Ok(false)`); otherwise [`rebuild_after_capture_loss`], re-detecting
-    /// the live compositor each attempt. `Err` = the rebuild budget or the rebuild count is
-    /// exhausted.
+    /// End a session whose selected window or dedicated game exited. Other capture failures
+    /// rebuild within the recovery budget.
     pub(super) fn on_capture_lost(&mut self, e: anyhow::Error) -> Result<bool> {
+        #[cfg(windows)]
+        if e.is::<pf_capture::SelectedWindowClosed>() {
+            self.facts
+                .life
+                .end(crate::events::SessionEndReason::HostEnded);
+            self.facts.conn.close(
+                punktfunk_core::quic::APP_EXITED_CLOSE_CODE,
+                b"selected window closed",
+            );
+            return Ok(false);
+        }
         if self.end_on_game_exit() {
             return Ok(false);
         }
