@@ -19,5 +19,12 @@
     "baseline": "4923b0a35916da5275cde76bc9540828aea34bf8",
     "paths": ["clients/apple/Sources"],
     "subject": "(swipe.typ|quickpath|text.cursor|text.focus|focused.*field|tap.*text).*keyboard|keyboard.*(swipe.typ|quickpath|text.cursor|text.focus|focused.*field|tap.*text)"
+  },
+  {
+    "id": "iphone-file-paste",
+    "commits": ["b837cb6b2749ad12489b9882c0e6b2cf543dec64"],
+    "baseline": "4923b0a35916da5275cde76bc9540828aea34bf8",
+    "paths": ["clients/apple/Sources", "crates/host/pf-clipboard"],
+    "subject": "(iphone|ios).*(file(s|[ -]url)?).*(paste|clipboard)|(paste|clipboard).*(file(s|[ -]url)?).*(iphone|ios)"
   }
 ]
