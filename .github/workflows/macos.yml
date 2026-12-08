@@ -46,7 +46,12 @@ jobs:
 
       - name: Sign and package the preview
         run: |
-          app="$RUNNER_TEMP/Punktfunk.xcarchive/Products/Applications/Punktfunk.app"
+          applications="$RUNNER_TEMP/Punktfunk.xcarchive/Products/Applications"
+          app="$applications/myStream.app"
+          mv "$applications/Punktfunk.app" "$app"
+          /usr/libexec/PlistBuddy -c 'Set :CFBundleName myStream' "$app/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Set :CFBundleDisplayName myStream' "$app/Contents/Info.plist"
+          bash scripts/macos/build-dock-launcher.sh "$app"
           entitlements="$RUNNER_TEMP/preview.entitlements"
           cp clients/apple/Config/Punktfunk-macOS.entitlements "$entitlements"
           # Without a provisioning profile the client uses the file keychain.

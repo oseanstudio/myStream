@@ -63,10 +63,8 @@ pub(crate) fn capture_virtual_output(
         // gamescope is Linux-only.
         gamescope_cursor: _gamescope_cursor,
         mirrored,
+        window,
     } = request;
-    let window = crate::window_capture::enabled()
-        .then(crate::window_capture::target)
-        .transpose()?;
     if window.is_some()
         && (!mirrored
             || screen != 0
@@ -310,6 +308,8 @@ mod live_tests {
         let mut cap = capture_virtual_output(
             vout,
             VirtualCaptureRequest {
+                #[cfg(windows)]
+                window: None,
                 output: want,
                 codec: None,
                 encoder: crate::encode::resolve(),
@@ -439,6 +439,8 @@ mod live_tests {
         let mut cap = capture_virtual_output(
             vout,
             VirtualCaptureRequest {
+                #[cfg(windows)]
+                window: None,
                 output: want,
                 codec: None,
                 encoder: crate::encode::resolve(),

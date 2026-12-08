@@ -672,6 +672,8 @@ pub fn mirror_test(args: &[String]) -> Result<()> {
     let mut cap = crate::capture::capture_virtual_output(
         vout,
         crate::capture::VirtualCaptureRequest {
+            #[cfg(windows)]
+            window: None,
             output: fmt,
             codec: None,
             encoder: crate::encode::resolve(),

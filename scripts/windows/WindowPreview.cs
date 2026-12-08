@@ -9,9 +9,7 @@ using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Reflection;
-using System.Runtime.InteropServices;
 using System.Security.Cryptography;
-using System.Text;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
@@ -104,32 +102,13 @@ internal sealed class PreviewForm : Form
     private readonly string directory;
     private readonly string config;
     private readonly Dictionary<string, string> messages;
-    private readonly int self = Process.GetCurrentProcess().Id;
-    private readonly ComboBox apps = new ComboBox();
-    private readonly Button refresh = new Button();
-    private readonly Button share = new Button();
     private readonly Button renew = new Button();
     private readonly TextBox pin = new TextBox();
     private readonly Label status = new Label();
     private readonly Timer timer = new Timer();
     private Process host;
-    private AppWindow active;
     private bool arming;
     private DateTime expires;
-
-    [DllImport("user32.dll")]
-    private static extern uint GetWindowThreadProcessId(IntPtr handle, out uint processId);
-    private delegate bool WindowVisitor(IntPtr window, IntPtr parameter);
-    [DllImport("user32.dll")]
-    private static extern bool EnumWindows(WindowVisitor visitor, IntPtr parameter);
-    [DllImport("user32.dll")]
-    private static extern bool IsWindowVisible(IntPtr window);
-    [DllImport("user32.dll")]
-    private static extern IntPtr GetWindow(IntPtr window, uint relationship);
-    [DllImport("user32.dll")]
-    private static extern IntPtr GetShellWindow();
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern int GetWindowText(IntPtr window, StringBuilder text, int capacity);
 
     internal PreviewForm(string directory, string config, Dictionary<string, string> messages)
     {
@@ -138,53 +117,42 @@ internal sealed class PreviewForm : Form
         this.messages = messages;
         Text = "myStream";
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(476, 276);
+        ClientSize = new Size(476, 190);
         FormBorderStyle = FormBorderStyle.FixedSingle;
         ShowInTaskbar = true;
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         MaximizeBox = false;
         AutoScaleMode = AutoScaleMode.Font;
 
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(20), ColumnCount = 2, RowCount = 7 };
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(20), ColumnCount = 2, RowCount = 4 };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 110));
-        for (int row = 0; row < 6; row++)
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, row == 2 || row == 4 ? 40 : 27));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 27));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 27));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
-        AddLabel(layout, Message("app"), 0);
-        apps.DropDownStyle = ComboBoxStyle.DropDownList;
-        apps.DisplayMember = "Title";
-        apps.AccessibleName = Message("app");
-        apps.Dock = DockStyle.Fill;
-        apps.SelectedIndexChanged += delegate { share.Enabled = active != null || apps.SelectedItem != null; };
-        layout.Controls.Add(apps, 0, 1);
-        AddButton(layout, refresh, Message("refresh"), 1, RefreshApps);
-        AddButton(layout, share, Message("start"), 2, ToggleSharing);
-
-        AddLabel(layout, Message("pin"), 3);
+        AddLabel(layout, Message("pin"), 0);
         pin.ReadOnly = true;
         pin.AccessibleName = Message("pin");
         pin.Font = new Font(Font.FontFamily, 19);
         pin.Dock = DockStyle.Fill;
-        layout.Controls.Add(pin, 0, 4);
-        AddButton(layout, renew, Message("new_pin"), 4, RenewPin);
+        layout.Controls.Add(pin, 0, 1);
+        AddButton(layout, renew, Message("new_pin"), 1, RenewPin);
 
         var address = new Label { AutoSize = true, Text = Message("address") + "  " + HostAddress() };
-        layout.Controls.Add(address, 0, 5);
+        layout.Controls.Add(address, 0, 2);
         layout.SetColumnSpan(address, 2);
         status.Dock = DockStyle.Fill;
-        layout.Controls.Add(status, 0, 6);
+        layout.Controls.Add(status, 0, 3);
         layout.SetColumnSpan(status, 2);
         Controls.Add(layout);
 
-        AcceptButton = share;
-        Shown += async delegate { await StartHost(null); };
+        Shown += async delegate { await StartHost(); };
         FormClosed += delegate { timer.Stop(); timer.Dispose(); StopHost(); };
         timer.Interval = 350;
         timer.Tick += UpdateSession;
         timer.Start();
-        RefreshApps(this, EventArgs.Empty);
     }
 
     private string Message(string key)
@@ -221,52 +189,10 @@ internal sealed class PreviewForm : Form
         return (lan == null ? Environment.MachineName : lan.ToString()) + ":" + NativePort;
     }
 
-    private void RefreshApps(object sender, EventArgs args)
+    private async Task StartHost()
     {
-        var visible = new List<AppWindow>();
-        var shell = GetShellWindow();
-        const uint Owner = 4;
-        EnumWindows(delegate(IntPtr window, IntPtr unused) {
-            if (window == shell || !IsWindowVisible(window) || GetWindow(window, Owner) != IntPtr.Zero)
-                return true;
-            uint owner;
-            if (GetWindowThreadProcessId(window, out owner) == 0 || owner == self) return true;
-            var title = new StringBuilder(512);
-            if (GetWindowText(window, title, title.Capacity) > 0)
-                visible.Add(new AppWindow { Id = (int)owner, Handle = window, Title = title.ToString() });
-            return true;
-        }, IntPtr.Zero);
-        apps.Items.Clear();
-        apps.Items.AddRange(visible.OrderBy(window => window.Title, StringComparer.CurrentCultureIgnoreCase).ToArray());
-        share.Enabled = apps.SelectedItem != null;
-        if (host == null) status.Text = Message(visible.Count == 0 ? "empty" : "select");
-    }
-
-    private async void ToggleSharing(object sender, EventArgs args)
-    {
-        if (active != null)
-        {
-            await StartHost(null);
-            return;
-        }
-
-        var selected = apps.SelectedItem as AppWindow;
-        if (selected == null || !selected.IsLive())
-        {
-            RefreshApps(this, EventArgs.Empty);
-            return;
-        }
-
-        await StartHost(selected);
-    }
-
-    private async Task StartHost(AppWindow window)
-    {
-        StopHost();
         var start = HostCommand("serve --native-port " + NativePort + " --mgmt-bind 127.0.0.1:" + ManagementPort);
-        start.EnvironmentVariables["PUNKTFUNK_SINGLE_WINDOW"] = window == null
-            ? "waiting"
-            : window.Id + ":" + window.Handle.ToInt64();
+        start.EnvironmentVariables["PUNKTFUNK_SINGLE_WINDOW"] = "remote";
         try
         {
             host = Process.Start(start);
@@ -276,11 +202,6 @@ internal sealed class PreviewForm : Form
             SetIdle("start_failed");
             return;
         }
-        active = window;
-        apps.Enabled = active == null;
-        refresh.Enabled = active == null;
-        share.Enabled = active != null || apps.SelectedItem != null;
-        share.Text = Message(active == null ? "start" : "stop");
         await ArmPin(host);
     }
 
@@ -353,16 +274,10 @@ internal sealed class PreviewForm : Form
         catch (KeyNotFoundException) { return null; }
     }
 
-    private async void UpdateSession(object sender, EventArgs args)
+    private void UpdateSession(object sender, EventArgs args)
     {
         if (host == null) return;
-        if (active != null && !active.IsLive())
-        {
-            StopHost();
-            RefreshApps(this, EventArgs.Empty);
-            await StartHost(null);
-        }
-        else if (host.HasExited)
+        if (host.HasExited)
         {
             StopHost();
             SetIdle("start_failed");
@@ -376,10 +291,6 @@ internal sealed class PreviewForm : Form
 
     private void SetIdle(string reason)
     {
-        apps.Enabled = true;
-        refresh.Enabled = true;
-        share.Enabled = apps.SelectedItem != null;
-        share.Text = Message("start");
         renew.Enabled = false;
         pin.Clear();
         status.Text = Message(reason);
@@ -394,7 +305,6 @@ internal sealed class PreviewForm : Form
             host.Dispose();
             host = null;
         }
-        active = null;
         arming = false;
     }
 
@@ -403,19 +313,6 @@ internal sealed class PreviewForm : Form
         try { if (!process.HasExited) process.Kill(); }
         catch (InvalidOperationException) { }
         catch (System.ComponentModel.Win32Exception) { }
-    }
-
-    private sealed class AppWindow
-    {
-        public int Id;
-        public IntPtr Handle;
-        public string Title { get; set; }
-
-        public bool IsLive()
-        {
-            uint owner;
-            return GetWindowThreadProcessId(Handle, out owner) != 0 && owner == Id;
-        }
     }
 
     private sealed class PairingPin
