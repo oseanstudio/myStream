@@ -196,7 +196,14 @@ pub(crate) fn prepare_serve(args: ServeArgs) -> Result<(mgmt::Options, native::N
     };
     if crate::window_capture::enabled() {
         #[cfg(windows)]
-        crate::window_capture::target()?;
+        {
+            crate::window_capture::target()?;
+            anyhow::ensure!(
+                crate::windows::interactive::current_process_session_id()? != 0,
+                "window capture requires an interactive Windows session"
+            );
+            pf_paths::use_current_user_config()?;
+        }
         let config = pf_host_config::config();
         anyhow::ensure!(
             args.native.require_pairing,
