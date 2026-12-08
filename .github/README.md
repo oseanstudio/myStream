@@ -11,7 +11,7 @@ myStream is an Osean Studio downstream of [Punktfunk](https://git.unom.io/unom/p
 
 ### Paste iPhone files
 
-Run a matching myStream host. Set **Shared clipboard** to **Files** on the host and turn on **Share clipboard** on the iPhone. Reconnect after changing the host policy. Copy files in the iPhone Files app, open the myStream keyboard, and tap **Paste**. Then paste in the host file manager. Keep the stream open until the copy finishes.
+Run a matching myStream host. In the host's web console, choose **Host → Streaming → Shared clipboard → Text and files**. The iPhone's access level needs **Clipboard**. On the iPhone, enable **Share clipboard** under **Host details → Connection** and reconnect. Copy files in the iPhone Files app, open the myStream keyboard, and tap **Paste**. Then paste in the host file manager. Keep the stream open until the copy finishes.
 
 The preview accepts regular files exposed by iOS paste providers. Each paste can contain up to 16 files and 64 MiB total. A stream can stage four file pastes before it needs to reconnect.
 
