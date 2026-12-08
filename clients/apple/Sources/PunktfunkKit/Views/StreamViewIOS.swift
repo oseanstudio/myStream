@@ -623,10 +623,12 @@ public final class StreamViewController: StreamViewControllerBase {
 
     #if os(iOS) || os(visionOS)
     /// The stream view's touch, Pencil, pointer and scroll sinks for `connection`'s session.
+    /// Route trusted touch input to the host and update the phone viewport's pointer position.
     private func wireTouchSurface(_ connection: PunktfunkConnection) {
         streamView.settings = connection.settings
         #if os(iOS)
         streamView.keyRowClient = keyRowClient
+        if UIDevice.current.userInterfaceIdiom == .phone { streamView.phoneViewport.start(connection) }
         #endif
         // The letterbox must follow an accepted requestMode() mid-stream, so this stays a live
         // read — but behind a short TTL: the pencil path maps every coalesced sample through
@@ -661,6 +663,9 @@ public final class StreamViewController: StreamViewControllerBase {
             // while a trust prompt is up (captureEnabled == false) — gate it on that. The
             // ⌘⎋ mouse/keyboard toggle (captured) deliberately does NOT gate touch.
             guard self?.captureEnabled == true else { return }
+            #if os(iOS)
+            self?.streamView.phoneViewport.noteInput(event)
+            #endif
             connection?.send(event)
         }
         // Apple Pencil → the stylus plane, only against a pen-capable host (elsewhere the
@@ -682,6 +687,10 @@ public final class StreamViewController: StreamViewControllerBase {
         // buttons, so this path is gated off (`gcMouseForwarding`). Otherwise a click sends twice.
         streamView.onPointerMoveAbs = { [weak self] p in
             guard let self, self.inputCapture?.gcMouseForwarding == false else { return }
+            #if os(iOS)
+            self.streamView.phoneViewport.noteInput(.mouseMoveAbs(
+                x: p.x, y: p.y, surfaceWidth: p.w, surfaceHeight: p.h))
+            #endif
             self.inputCapture?.sendMouseAbs(
                 x: p.x, y: p.y, surfaceWidth: p.w, surfaceHeight: p.h)
         }
@@ -1112,8 +1121,7 @@ public final class StreamViewController: StreamViewControllerBase {
         #endif
     }
 
-    /// Aspect-fit the stage-2 metal sublayer to the surface showing the picture — this view, or
-    /// an attached monitor — at that surface's render scale (see SessionPresenter.layout).
+    /// Place the picture on its current surface, with the phone's portrait viewport when visible.
     private func layoutMetalLayer() {
         videoLayer.videoGravity = SessionPresenter.gravity(VideoFit(name: connection?.settings.videoFit))
         #if !os(visionOS) // visionOS exposes no display, so its panel stays unknown
@@ -1122,6 +1130,7 @@ public final class StreamViewController: StreamViewControllerBase {
         presenter.setPanel(PanelInfo(minHz: maxHz, maxHz: maxHz))
         #endif
         #if os(iOS)
+        streamView.layoutPhoneViewport(onExternal: onExternal, scale: renderScale)
         if onExternal {
             let scale = externalVideo.traitCollection.displayScale
             presenter.layout(in: externalVideo.bounds, contentsScale: scale > 0 ? scale : 1)
@@ -1481,7 +1490,32 @@ extension StreamViewController: UIPointerInteractionDelegate {
 /// aspect-fit letterbox into host-mode pixels (surface == host mode, so the host-side
 /// rescale is the identity); touches outside the video area are clamped onto its edge.
 final class StreamLayerUIView: UIView {
+    #if os(iOS)
+    let phoneViewport = PhoneStreamViewport()
+    private lazy var portraitPinch: UIPinchGestureRecognizer = {
+        let recognizer = UIPinchGestureRecognizer(target: self, action: #selector(zoomPortrait(_:)))
+        recognizer.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        recognizer.isEnabled = false
+        return recognizer
+    }()
+
+    func layoutPhoneViewport(onExternal: Bool, scale: CGFloat) {
+        let phone = UIDevice.current.userInterfaceIdiom == .phone && !onExternal
+        let portraitPhone = phone && bounds.height > bounds.width
+        if portraitPinch.isEnabled != portraitPhone { portraitPinch.isEnabled = portraitPhone }
+        phoneViewport.layout(bounds, mode: currentHostMode?() ?? .zero,
+                             fit: VideoFit(name: settings.videoFit), scale: scale,
+                             active: portraitPhone, showsCursor: phone)
+    }
+
+    @objc private func zoomPortrait(_ gesture: UIPinchGestureRecognizer) {
+        guard gesture.state == .began || gesture.state == .changed else { return }
+        phoneViewport.magnify(by: gesture.scale, around: gesture.location(in: self))
+        gesture.scale = 1
+    }
+    #else
     override class var layerClass: AnyClass { AVSampleBufferDisplayLayer.self }
+    #endif
     #if os(iOS) || os(visionOS)
     /// The stream owns the keyboard (`anchorKeyResponder`). UIKit sends key presses to the
     /// focused item, so the view is one then.
@@ -1576,8 +1610,12 @@ final class StreamLayerUIView: UIView {
     }
     #endif
     var displayLayer: AVSampleBufferDisplayLayer {
+        #if os(iOS)
+        return phoneViewport.video
+        #else
         // swiftlint:disable:next force_cast
-        layer as! AVSampleBufferDisplayLayer
+        return layer as! AVSampleBufferDisplayLayer
+        #endif
     }
 
     #if os(iOS) || os(visionOS)
@@ -1704,14 +1742,14 @@ final class StreamLayerUIView: UIView {
     /// trackpad motion with no button held stays local meanwhile.
     var pencilHoldsCursor: Bool { pencil.inRange || pencilEventInFlight }
 
-    /// Release anything the touch-driven mouse holds and forget gesture state — session stop.
-    /// The touch mouse resets first, while frame mode still filters what it releases.
+    /// Drop the viewport and release touch and keyboard state before the session closes.
     func resetTouchInput() {
         touchMouse.reset()
         mutedMouse.reset()
         pencil.reset() // leaves range → the host lifts anything still inked
         pencilNoted = (false, false)
         #if os(iOS)
+        phoneViewport.stop()
         endTouchpadPinch()
         touchTrusted = false
         syncTouchpadFrames() // the lift, while the session's surface sink is still set
@@ -1838,6 +1876,11 @@ final class StreamLayerUIView: UIView {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
+        #if os(iOS)
+        layer.masksToBounds = true
+        layer.addSublayer(phoneViewport.layer)
+        addGestureRecognizer(portraitPinch)
+        #endif
         displayLayer.videoGravity = .resizeAspect
         #if os(iOS) || os(visionOS)
         focusEffect = nil // the picture is no control: no halo around it
@@ -2281,9 +2324,7 @@ final class StreamLayerUIView: UIView {
         onScroll?(Float(t.x), Float(t.y), source, wirePhase)
     }
 
-    /// Map a view-space point through the presenter's placement into host-mode pixels, unrounded,
-    /// at the display scale the drawable is sized with, with the mode it maps into. Points on a
-    /// bar or a cropped-away edge land on the picture's edge. nil until a mode is negotiated.
+    /// Resolve a touch in host pixels, undoing the phone viewport's zoom before applying the fit.
     private func framePoint(from p: CGPoint) -> (point: CGPoint, mode: CGSize)? {
         guard let hostMode = currentHostMode?(), hostMode.width > 0, hostMode.height > 0
         else { return nil }
@@ -2296,7 +2337,12 @@ final class StreamLayerUIView: UIView {
             view: (Int((bounds.width * s).rounded()), Int((bounds.height * s).rounded())),
             frame: (Int(hostMode.width), Int(hostMode.height)))
         guard !placement.isEmpty else { return nil }
-        return (placement.frame(fromView: CGPoint(x: p.x * s, y: p.y * s)), hostMode)
+        #if os(iOS)
+        let point = phoneViewport.unproject(p)
+        #else
+        let point = p
+        #endif
+        return (placement.frame(fromView: CGPoint(x: point.x * s, y: point.y * s)), hostMode)
     }
 
     /// `framePoint` in whole pixels, clamped to the last one: the touch and mouse paths' integers.

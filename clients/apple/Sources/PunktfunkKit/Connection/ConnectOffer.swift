@@ -41,8 +41,7 @@ public struct ConnectOffer: Equatable, Sendable {
 
     /// The offer for `effective` at `mode`. The decoder probes are lazy: PyroWave's runs only for
     /// the PyroWave codec, the 10-bit 4:4:4 one only for a 10-bit offer. The caller keeps them off
-    /// the main actor. `mac` picks the client caps: the Mac draws the host cursor itself in the
-    /// desktop mouse model.
+    /// the main actor. Desktop mouse mode and the phone viewport can present a host cursor.
     public static func resolve(
         _ effective: EffectiveSettings,
         mode: (width: UInt32, height: UInt32, hz: UInt32),
@@ -51,7 +50,8 @@ public struct ConnectOffer: Equatable, Sendable {
         av1: @autoclosure () -> Bool,
         hw444EightBit: @autoclosure () -> Bool,
         hw444TenBit: @autoclosure () -> Bool,
-        mac: Bool = onMac
+        mac: Bool = onMac,
+        phoneViewport: Bool = false
     ) -> ConnectOffer {
         let preferredCodec = PunktfunkConnection.codecByte(effective.codec)
         // PyroWave is a pure opt-in, gated on the Metal probe: a device that fails it falls back
@@ -68,7 +68,8 @@ public struct ConnectOffer: Equatable, Sendable {
         if av1() { videoCodecs |= PunktfunkConnection.codecAV1 }
         if pyroWave { videoCodecs |= PunktfunkConnection.codecPyroWave }
         let desktopMouse = (MouseInputMode(rawValue: effective.mouseMode) ?? .capture) == .desktop
-        let presentCaps: UInt8 = mac && desktopMouse ? PunktfunkConnection.clientCapCursor : 0
+        let presentCaps: UInt8 = (mac && desktopMouse) || phoneViewport
+            ? PunktfunkConnection.clientCapCursor : 0
         let (audioRateHz, audioBits) = effective.audioFormatChoice.wire
         return ConnectOffer(
             width: mode.width, height: mode.height, hz: mode.hz,
