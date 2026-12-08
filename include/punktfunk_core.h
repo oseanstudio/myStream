@@ -30,7 +30,7 @@
 #define PUNKTFUNK_HIDOUT_AUDIO_CTL 5
 
 // Raw hidraw report to replay (`HidRaw`). `hid_kind` + `raw`/`raw_len` valid.
-// Only the Steam Controller, Steam Controller 2 and Puck backends emit these.
+// The Steam Controller, Steam Controller 2, Puck and Switch Pro backends emit these.
 #define PUNKTFUNK_HIDOUT_HID_RAW 6
 
 // `PunktfunkHidOutput::kind`: DualSense microphone-mute LED. `which` = mode (0 off, 1 on,
@@ -391,6 +391,22 @@
 #define PUNKTFUNK_SC1_BLE_STATE_LEN 160
 #endif
 
+#if defined(PUNKTFUNK_FEATURE_QUIC)
+// [`punktfunk_connection_pq_pin`]: this connect learned no ML-DSA-87 pin; keep the saved one.
+#define PUNKTFUNK_PQ_PIN_NONE 0
+#endif
+
+#if defined(PUNKTFUNK_FEATURE_QUIC)
+// [`punktfunk_connection_pq_pin`]: the host holds this device's offered pin, and this is its
+// own. The next connect dials it.
+#define PUNKTFUNK_PQ_PIN_PENDING 1
+#endif
+
+#if defined(PUNKTFUNK_FEATURE_QUIC)
+// [`punktfunk_connection_pq_pin`]: this connect ran on the pin; the P-256 one is retired.
+#define PUNKTFUNK_PQ_PIN_CONFIRMED 2
+#endif
+
 // [`punktfunk_connection_screen_role`]: no role, or a host that does not say.
 #define PUNKTFUNK_SCREEN_ROLE_NONE 0
 
@@ -476,7 +492,7 @@
 //
 // The wire is versioned by ALPN, not by this. Pin the integer in `punktfunk-ffi`
 // (`abi_version_is_pinned`). Per-bump notes live in `CHANGELOG.md`.
-#define PUNKTFUNK_ABI_VERSION 78
+#define PUNKTFUNK_ABI_VERSION 85
 
 // This client silenced its own speakers (`client::NativeClient::set_audio_muted`). The host
 // keeps sending, so a session joined to the same sink still hears the game.
@@ -1412,6 +1428,15 @@
 // `PATH_SHRANK_CLOSE_CODE`.
 #define PROFILE_LOCKED_CLOSE_CODE 116
 
+// The keys this device and this host hold for each other no longer match, and only a PIN
+// pairing starts them over. A host sends it to a certificate its record retired whose
+// hello offers a pin the record does not hold.
+#define PAIR_AGAIN_CLOSE_CODE 117
+
+// A client's own verdict, never sent: the host shows no ML-DSA-87 certificate to a client
+// that holds an ML-DSA-87 pin for it. A pin the host never confirmed tries P-256 first.
+#define HOST_NEEDS_UPDATE_CLOSE_CODE 118
+
 // Under-render floor; presenter upscales.
 #define PUNKTFUNK_MIN_SCALE 0.5
 
@@ -1471,6 +1496,8 @@ enum PunktfunkStatus
     PUNKTFUNK_STATUS_REJECTED_SEAT_OCCUPIED = -35,
     PUNKTFUNK_STATUS_REJECTED_SEAT_UNAVAILABLE = -36,
     PUNKTFUNK_STATUS_REJECTED_PROFILE_LOCKED = -37,
+    PUNKTFUNK_STATUS_REJECTED_PAIR_AGAIN = -38,
+    PUNKTFUNK_STATUS_REJECTED_HOST_NEEDS_UPDATE = -39,
     PUNKTFUNK_STATUS_PANIC = -99,
 };
 #ifndef __cplusplus
@@ -1806,6 +1833,22 @@ typedef struct {
 #endif
 
 #if defined(PUNKTFUNK_FEATURE_QUIC)
+// Where an asked further screen sits and how large its picture is on the caller's glass, read
+// beside the screens, the one at `i` for `screens[i]`. `x`, `y`, `width`, `height` are its rect
+// in screen 0's pixels, screen 0's top-left at 0,0; `0` width or height names none. `width_mm`,
+// `height_mm` are its picture's size on the glass; `0` on either names none. Screen 0's is
+// unread: its size is the connect's.
+typedef struct {
+    int32_t x;
+    int32_t y;
+    uint32_t width;
+    uint32_t height;
+    uint16_t width_mm;
+    uint16_t height_mm;
+} PunktfunkScreenArea;
+#endif
+
+#if defined(PUNKTFUNK_FEATURE_QUIC)
 // Growable connect options for [`punktfunk_connect_opts`]. Zero-init, set
 // `struct_size = sizeof(PunktfunkConnectOpts)`, then the fields you mean.
 // Zero = auto/unspecified (`audio_rate_hz = 0` is Opus; a non-zero pair is
@@ -1946,7 +1989,36 @@ typedef struct {
     uint16_t display_width_mm;
     // See `display_width_mm`.
     uint16_t display_height_mm;
+    // Each asked screen's area and panel size, read for `screen_count` records beside
+    // `screens` during the call; null, which a shorter prefix defaults to, names none.
+    const PunktfunkScreenArea *screen_areas;
+    // This device's ML-DSA-87 identity from [`punktfunk_generate_identity_mldsa87`]: both
+    // NUL-terminated PEM, or both null. A connect on `client_cert_pem` offers it, and a host
+    // that takes the offer moves this device's pin to it ([`punktfunk_connection_pq_pin`]).
+    const char *pq_cert_pem;
+    // See `pq_cert_pem`.
+    const char *pq_key_pem;
+    // The host's ML-DSA-87 pin as [`punktfunk_connection_pq_pin`] gave it, 32 bytes, or null.
+    // Dialed first, beside `pin_sha256`, on `pq_cert_pem`.
+    const uint8_t *pq_pin_sha256;
+    // Non-zero: `pq_pin_sha256` was confirmed. A pending pin that fails falls back to
+    // `pin_sha256` once; a confirmed one does not.
+    uint8_t pq_pin_confirmed;
+    // Zero.
+    uint8_t reserved8[7];
 } PunktfunkConnectOpts;
+#endif
+
+#if defined(PUNKTFUNK_FEATURE_QUIC)
+// The two identities a pairing call presents: the P-256 pair the host files this device
+// under, and the ML-DSA-87 pair ([`punktfunk_generate_identity_mldsa87`]) the host holds as
+// the device's pin. The ML-DSA-87 pair is both null or both set; null pairs on P-256 alone.
+typedef struct {
+    const char *cert_pem;
+    const char *key_pem;
+    const char *pq_cert_pem;
+    const char *pq_key_pem;
+} PunktfunkPairIdentity;
 #endif
 
 #if defined(PUNKTFUNK_FEATURE_QUIC)
@@ -2265,8 +2337,8 @@ typedef struct {
     uint32_t struct_size;
     // The displayed stamps are true on-glass instants.
     bool on_glass;
-    // Take the measured OS present floor off end-to-end and display (the Apple clients set
-    // it on every OS but macOS).
+    // Take the measured OS present floor off the Advanced end-to-end and display too (the
+    // Apple clients set it on every OS but macOS). Standard always leaves it out.
     bool shave_os_floor;
     // Decoded audio queued ahead of the speaker, ms, for an embedder that plays audio itself.
     // `0` keeps the core's reading.
@@ -2989,6 +3061,20 @@ PunktfunkStatus punktfunk_generate_identity(char *cert_pem_out,
 #endif
 
 #if defined(PUNKTFUNK_FEATURE_QUIC)
+// Generate this device's ML-DSA-87 identity, as [`punktfunk_generate_identity`] does the
+// P-256 one. Store it beside that one and pass it as `pq_cert_pem`/`pq_key_pem`, to a
+// connect and to pairing. The P-256 identity still names this device to a host. 16384-byte
+// buffers are ample.
+//
+// # Safety
+// `cert_pem_out` is writable for `cert_cap` bytes; `key_pem_out` for `key_cap`.
+PunktfunkStatus punktfunk_generate_identity_mldsa87(char *cert_pem_out,
+                                                    uintptr_t cert_cap,
+                                                    char *key_pem_out,
+                                                    uintptr_t key_cap);
+#endif
+
+#if defined(PUNKTFUNK_FEATURE_QUIC)
 // QUIC reachability probe, mDNS-independent. `Ok` if something answered, `Timeout`
 // otherwise. Blocks up to `timeout_ms`; off the UI thread.
 //
@@ -3010,7 +3096,8 @@ PunktfunkStatus punktfunk_probe(const char *host,
 // PIN pairing: the host displays a PIN; pass it here. On success the host has
 // stored this client's identity and the verified host fingerprint is written to
 // `host_sha256_out` (32 bytes) — persist it as `pin_sha256` for
-// [`punktfunk_connect`]. [`PunktfunkStatus::Crypto`] for a wrong PIN.
+// [`punktfunk_connect`]. [`PunktfunkStatus::Crypto`] for a wrong PIN. The device stays on its
+// P-256 identity until a connect moves it: prefer [`punktfunk_pair_pq`].
 //
 // # Safety
 // `host`/`client_cert_pem`/`client_key_pem`/`pin`/`name` are NUL-terminated UTF-8;
@@ -3026,10 +3113,54 @@ PunktfunkStatus punktfunk_pair(const char *host,
 #endif
 
 #if defined(PUNKTFUNK_FEATURE_QUIC)
+// PIN pairing that leaves the device on its ML-DSA-87 identity: [`punktfunk_pair`], and the
+// host's ML-DSA-87 pin into `pq_state_out` (a `PUNKTFUNK_PQ_PIN_*`) and `pq_pin_sha256_out`.
+// Save that pin with the pairing and pass it as `pq_pin_sha256`/`pq_pin_confirmed` to
+// [`punktfunk_connect`]. `NONE` clears a pin saved for this host earlier: the host started
+// it over.
+//
+// # Safety
+// `host`/`pin`/`name` are NUL-terminated UTF-8; `identity` is valid, its strings
+// NUL-terminated UTF-8 or, for the ML-DSA-87 pair, null; `host_sha256_out` is writable for
+// 32 bytes; `pq_state_out` is null or writable for one byte, `pq_pin_sha256_out` null or
+// writable for 32.
+PunktfunkStatus punktfunk_pair_pq(const char *host,
+                                  uint16_t port,
+                                  const PunktfunkPairIdentity *identity,
+                                  const char *pin,
+                                  const char *name,
+                                  uint8_t *host_sha256_out,
+                                  uint8_t *pq_state_out,
+                                  uint8_t *pq_pin_sha256_out,
+                                  uint32_t timeout_ms);
+#endif
+
+#if defined(PUNKTFUNK_FEATURE_QUIC)
+// [`punktfunk_request_access`] that leaves the device on its ML-DSA-87 identity: the host's
+// ML-DSA-87 pin comes back as [`punktfunk_pair_pq`]'s does, to save the same way.
+//
+// # Safety
+// `host`/`name` are NUL-terminated UTF-8; `identity` is valid, its strings NUL-terminated
+// UTF-8 or, for the ML-DSA-87 pair, null; `pin_sha256` is valid for 32 bytes;
+// `host_sha256_out` is writable for 32 bytes; `pq_state_out` is null or writable for one
+// byte, `pq_pin_sha256_out` null or writable for 32.
+PunktfunkStatus punktfunk_request_access_pq(const char *host,
+                                            uint16_t port,
+                                            const PunktfunkPairIdentity *identity,
+                                            const uint8_t *pin_sha256,
+                                            const char *name,
+                                            uint8_t *host_sha256_out,
+                                            uint8_t *pq_state_out,
+                                            uint8_t *pq_pin_sha256_out,
+                                            uint32_t timeout_ms);
+#endif
+
+#if defined(PUNKTFUNK_FEATURE_QUIC)
 // Request access without a PIN: blocks until the host's operator approves this device,
 // refuses it, or `timeout_ms` passes. Never starts a stream. On success the host fingerprint
 // is written to `host_sha256_out` — persist it as paired, like [`punktfunk_pair`]'s.
-// A refusal is its `PUNKTFUNK_STATUS_REJECTED_*` code.
+// A refusal is its `PUNKTFUNK_STATUS_REJECTED_*` code. The device stays on its P-256
+// identity until a connect moves it: prefer [`punktfunk_request_access_pq`].
 //
 // # Safety
 // `host`/`client_cert_pem`/`client_key_pem`/`name` are NUL-terminated UTF-8; `pin_sha256`
@@ -3536,6 +3667,21 @@ PunktfunkStatus punktfunk_connection_request_screens_view(const PunktfunkConnect
 #endif
 
 #if defined(PUNKTFUNK_FEATURE_QUIC)
+// [`punktfunk_connection_request_screens_view`] with each further screen's area and panel size,
+// `areas[i]` for `screens[i]`: the host places the screen where its area puts it and fits its
+// scale to its panel. Null `areas` names none.
+//
+// # Safety
+// `c` is a valid connection handle; `screens`, `views` and `areas` are each null or readable
+// for `n` records.
+PunktfunkStatus punktfunk_connection_request_screens_areas(const PunktfunkConnection *c,
+                                                           const PunktfunkScreen *screens,
+                                                           const PunktfunkScreenView *views,
+                                                           const PunktfunkScreenArea *areas,
+                                                           uintptr_t n);
+#endif
+
+#if defined(PUNKTFUNK_FEATURE_QUIC)
 // Screen `screen`'s decoder cannot go on, or is new: its access units wait for a keyframe,
 // which core asks the host for, and that one carries `FRAME_NEW_FORMAT`.
 //
@@ -3823,6 +3969,19 @@ PunktfunkStatus punktfunk_connection_refresh_mhz(const PunktfunkConnection *c,
 // # Safety
 // `c` is a valid connection handle; `gamepad` is writable (NULL is skipped).
 PunktfunkStatus punktfunk_connection_gamepad(const PunktfunkConnection *c, uint32_t *gamepad);
+#endif
+
+#if defined(PUNKTFUNK_FEATURE_QUIC)
+// The host's ML-DSA-87 pin this connect learned: a `PUNKTFUNK_PQ_PIN_*` into `state`, and its
+// 32 bytes into `pin` unless that is `NONE`. Save both beside the host and pass them as
+// `pq_pin_sha256`/`pq_pin_confirmed` next time. Safe any time after connect.
+//
+// # Safety
+// `c` is a valid connection handle; `state` is null or writable; `pin` is null or writable for
+// 32 bytes.
+PunktfunkStatus punktfunk_connection_pq_pin(const PunktfunkConnection *c,
+                                            uint8_t *state,
+                                            uint8_t *pin);
 #endif
 
 #if defined(PUNKTFUNK_FEATURE_QUIC)
@@ -4152,6 +4311,27 @@ PunktfunkStatus punktfunk_connection_request_mode_exact(const PunktfunkConnectio
 #endif
 
 #if defined(PUNKTFUNK_FEATURE_QUIC)
+// [`punktfunk_connection_request_mode_exact`] for a picture that changed size on the glass,
+// as a resized window or one moved to another screen does. `width_mm` and `height_mm` are
+// the size the picture has at this mode, in millimetres, measured as
+// `PunktfunkConnectOpts.display_width_mm` is: the host scales its desktop for that size. `0`
+// on either is glass of no known size, and the host forgets the size it holds. Another mode
+// on the same glass keeps its size: [`punktfunk_connection_request_mode_exact`] asks for that.
+//
+// # Safety
+// `c` is a valid connection handle.
+PunktfunkStatus punktfunk_connection_request_mode_sized(const PunktfunkConnection *c,
+                                                        uint32_t width,
+                                                        uint32_t height,
+                                                        uint32_t refresh_mhz,
+                                                        bool keep_view,
+                                                        uint32_t view_width,
+                                                        uint32_t view_height,
+                                                        uint16_t width_mm,
+                                                        uint16_t height_mm);
+#endif
+
+#if defined(PUNKTFUNK_FEATURE_QUIC)
 // The decoder needs an IDR; infinite GOP sends none unasked. With a decoder reporting
 // through `punktfunk_connection_recovery_*` the core arms the freeze and sends one ask per
 // 100 ms window. Before the first report, and after a reset, the ask goes at once: throttle.
@@ -4248,6 +4428,16 @@ PunktfunkStatus punktfunk_connection_recovery_reset(const PunktfunkConnection *c
 #endif
 
 #if defined(PUNKTFUNK_FEATURE_QUIC)
+// Whether an intra-refresh wave heals the decoder in use; `true` until told otherwise.
+// `false` for a decoder the embedder keeps a wave's pictures off: the host then answers a
+// loss it cannot anchor with a keyframe. Say it for each decoder opened.
+//
+// # Safety
+// `c` is a valid connection handle.
+PunktfunkStatus punktfunk_connection_set_wave_heals(const PunktfunkConnection *c, bool heals);
+#endif
+
+#if defined(PUNKTFUNK_FEATURE_QUIC)
 // Unrecoverable reassembler drops. For a client that reports through
 // `punktfunk_connection_recovery_*` the core watches it: a climb past a gap's credit
 // freezes and asks for a keyframe. Writes 0 on NULL.
@@ -4282,8 +4472,21 @@ PunktfunkStatus punktfunk_connection_hud_displayed(const PunktfunkConnection *c,
 #endif
 
 #if defined(PUNKTFUNK_FEATURE_QUIC)
+// Stats overlay: Moonlight's frame queue delay and rendering time for one shown frame, client
+// `CLOCK_REALTIME`: the decoder returned at `returned_ns`, rendering started at `started_ns` and
+// the present call returned at `presented_ns`. Standard reads these as its display time.
+//
+// # Safety
+// `c` is a valid connection handle.
+PunktfunkStatus punktfunk_connection_hud_rendered(const PunktfunkConnection *c,
+                                                  uint64_t returned_ns,
+                                                  uint64_t started_ns,
+                                                  uint64_t presented_ns);
+#endif
+
+#if defined(PUNKTFUNK_FEATURE_QUIC)
 // Stats overlay: one sample of the OS present pipeline's depth, ns: how far ahead of glass the
-// compositor takes a frame. Shaved off the shown figures when the facts ask for it.
+// compositor takes a frame. Standard leaves it out of display; Advanced too when the facts ask.
 //
 // # Safety
 // `c` is a valid connection handle.
@@ -4435,6 +4638,31 @@ PunktfunkStatus punktfunk_mgmt_request(const char *host,
 #endif
 
 #if defined(PUNKTFUNK_FEATURE_QUIC)
+// [`punktfunk_mgmt_request`] over HTTPS to `host:port`, the management port, on the same
+// pinned TLS as the stream port. A host whose pin is ML-DSA-87 needs this device's ML-DSA-87
+// identity. Connections are kept per host and identity, and at most four requests to one host
+// run at once; more wait. `CRYPTO`: the host is not the pinned one. `TIMEOUT`: no connection
+// within `timeout_ms`, or no whole reply within 10 s.
+//
+// # Safety
+// As [`punktfunk_mgmt_request`].
+PunktfunkStatus punktfunk_https_request(const char *host,
+                                        uint16_t port,
+                                        const char *client_cert_pem,
+                                        const char *client_key_pem,
+                                        const uint8_t *pin_sha256,
+                                        const char *method,
+                                        const char *path,
+                                        const char *content_type,
+                                        const uint8_t *body,
+                                        uintptr_t body_len,
+                                        uint32_t timeout_ms,
+                                        uint16_t *status_out,
+                                        uint8_t **body_out,
+                                        uintptr_t *body_len_out);
+#endif
+
+#if defined(PUNKTFUNK_FEATURE_QUIC)
 // Free a reply body from [`punktfunk_mgmt_request`]. NULL is a no-op.
 //
 // # Safety
@@ -4489,8 +4717,9 @@ uint64_t punktfunk_library_watch_cursor(const PunktfunkLibraryWatch *w);
 void punktfunk_library_watch_close(PunktfunkLibraryWatch *w);
 #endif
 
-// Create an HEVC reference concealer for one elementary stream (IDR first). Free with
-// [`punktfunk_h265_concealer_free`]. Never returns NULL.
+// Create an HEVC reference concealer for one elementary stream (IDR first), for
+// VideoToolbox: a picture that lists an absent picture no list reaches passes as it came.
+// Free with [`punktfunk_h265_concealer_free`]. Never returns NULL.
 PunktfunkH265Concealer *punktfunk_h265_concealer_new(void);
 
 // Free a concealer created by [`punktfunk_h265_concealer_new`]. NULL is a no-op.

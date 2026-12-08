@@ -37,6 +37,7 @@ import { EditAccessSheet, type EditAccessTarget } from "./EditAccessSheet";
 import {
 	deviceName,
 	hasAccess,
+	keyAlgorithmName,
 	type PairedProtocol,
 	type PairedRow,
 	pairedListView,
@@ -44,6 +45,7 @@ import {
 	planesWithRows,
 	renameBody,
 	rowControls,
+	stillOnP256,
 	storedAccess,
 } from "./pairedRows";
 
@@ -353,12 +355,25 @@ export const PairedRowView: FC<{
 					? m.pairing_protocol_native()
 					: m.pairing_protocol_moonlight()}{" "}
 				· {platformName(r.platform) && <>{platformName(r.platform)} · </>}
+				{keyAlgorithmName(r.keyAlgorithm) && (
+					<>
+						{m.devices_key_algorithm({
+							algorithm: keyAlgorithmName(r.keyAlgorithm) ?? "",
+						})}{" "}
+						·{" "}
+					</>
+				)}
 				{r.lastSeenUnix ? (
 					m.devices_last_seen({ when: fmtAgo(r.lastSeenUnix, nowUnix) })
 				) : (
 					<span className="font-mono">{r.fingerprint.slice(0, 16)}…</span>
 				)}
 			</div>
+			{stillOnP256(r) && (
+				<div className="text-xs text-amber-600 dark:text-amber-500">
+					{m.devices_key_p256_hint()}
+				</div>
+			)}
 		</div>
 		<div className="order-2 justify-self-end md:order-5">
 			<Button

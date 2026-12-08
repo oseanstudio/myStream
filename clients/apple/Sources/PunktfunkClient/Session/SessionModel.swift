@@ -490,13 +490,19 @@ final class SessionModel: ObservableObject {
         let displayMM = NSScreen.main.map {
             $0.pictureSizeMM(
                 mode: (mode.width, mode.height), fit: VideoFit(name: effective.videoFit),
-                fullscreen: effective.fullscreenWhileStreaming, matchWindow: effective.matchWindow,
-                window: NSApp.keyWindow)
+                fullscreen: effective.fullscreenWhileStreaming, window: NSApp.keyWindow)
         } ?? (0, 0)
         #else
         let showsScreens = false
         let screenAsk = ScreenAsk.none
+        #if os(iOS)
+        // The picture's size on this device's own screen. A monitor's is unknown.
+        let displayMM = DevicePanel.pictureSizeMM(
+            mode: (mode.width, mode.height), fit: VideoFit(name: effective.videoFit),
+            onExternal: ExternalDisplay.nativeMode != nil)
+        #else
         let displayMM: (width: UInt16, height: UInt16) = (0, 0)
+        #endif
         #endif
         // Main actor: a screen read. HDR is advertised only to a display that presents it.
         let displayHDR = NativeDisplay.presentsHDR
@@ -507,6 +513,10 @@ final class SessionModel: ObservableObject {
             // host recognizes this Mac (nil = anonymous, fine for hosts without
             // --require-pairing; Keychain/generation failure must not block connecting).
             let identity = (try? ClientIdentityStore.shared.load())?.identity
+            // The ML-DSA-87 identity is offered on every connect, and the host's saved pin, if
+            // any, is dialed first.
+            let pq = ClientIdentityStore.pqTrust(for: host)
+            let pqState = pq?.hostPin.map { $0.confirmed ? "confirmed" : "pending" } ?? "-"
             // The decoder probes run here too: each is a one-off decode or shader compile.
             let offer = ConnectOffer.resolve(
                 effective, mode: mode, displayHDR: displayHDR,
@@ -520,7 +530,8 @@ final class SessionModel: ObservableObject {
                 + "bitrate=\(offer.bitrateKbps)kbps "
                 + "hdr=\(offer.hdr) 10bit=\(offer.tenBit) 444=\(offer.want444) "
                 + "audio=\(offer.audioChannels)ch/\(offer.audioRateHz)Hz/\(offer.audioBits)bit "
-                + "pinned=\(pin != nil) tofu=\(allowTofu) launch=\(launchID ?? "-") "
+                + "pinned=\(pin != nil) pq=\(pqState) "
+                + "tofu=\(allowTofu) launch=\(launchID ?? "-") "
                 + "overrides=\(overrides.map { !$0.isEmpty } ?? false) "
                 + "unlock=\(unlock.map { "\($0.kind)" } ?? "-")"
             sessionLog.info("\(connectLine, privacy: .public)")
@@ -528,7 +539,7 @@ final class SessionModel: ObservableObject {
                 host: host.address, port: host.port,
                 width: offer.width, height: offer.height, refreshHz: offer.hz,
                 refreshMilliHz: refreshMilliHz, view: view, displayMM: displayMM,
-                pinSHA256: pin, identity: identity, compositor: offer.compositor,
+                pinSHA256: pin, identity: identity, pq: pq, compositor: offer.compositor,
                 gamepad: gamepad, bitrateKbps: offer.bitrateKbps, videoCaps: offer.videoCaps,
                 audioChannels: offer.audioChannels,
                 audioRateHz: offer.audioRateHz, audioBits: offer.audioBits,
@@ -630,6 +641,7 @@ final class SessionModel: ObservableObject {
     private func adopt(
         _ conn: PunktfunkConnection, host: StoredHost, trusted: Bool, allowTofu: Bool
     ) {
+        let learnedPQ = conn.pqPin.map { $0.confirmed ? "confirmed" : "pending" } ?? "-"
         let landed = "connected \(host.displayName) "
             + "mode=\(conn.width)x\(conn.height)@\(conn.refreshHz) "
             + "codec=\(conn.videoCodec) bitrate=\(conn.resolvedBitrateKbps)kbps "
@@ -638,6 +650,7 @@ final class SessionModel: ObservableObject {
             + "shard=\(conn.shardPayload) compositor=\(conn.resolvedCompositor.rawValue) "
             + "gamepad=\(conn.resolvedGamepad.rawValue) mgmt=\(conn.hostMgmtPort)"
             + " pen=\(conn.hostSupportsPen)"
+            + " pq=\(learnedPQ)"
         sessionLog.info("\(landed, privacy: .public)")
         redial = nil
         if trusted {

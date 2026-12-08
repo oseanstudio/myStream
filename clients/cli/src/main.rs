@@ -653,6 +653,8 @@ from the config directory for a true factory reset."
                         "addr": d.addr,
                         "port": d.port,
                         "fp": d.fp_hex,
+                        // The host's ML-DSA-87 fingerprint; "" from an older host.
+                        "pq": d.pq_hex,
                         "pair": d.pair,
                         "id": d.advertised_id(),
                         // 0 = not advertised, which is what a consumer's own "no mgmt port"
@@ -967,6 +969,8 @@ from the config directory for a true factory reset."
             "addr": h.addr,
             "port": h.port,
             "fp_hex": h.fp_hex,
+            // The host's ML-DSA-87 pin once a connect learned it; "" before.
+            "pq_pin": h.pq_pin,
             "paired": h.paired,
             "mac": h.mac,
             "os": h.os,
@@ -1923,10 +1927,16 @@ from the config directory for a true factory reset."
             refresh_hz: 60,
             refresh_mhz: 0,
         };
+        let pq = trust::pq_trust(&pin).map_err(|e| {
+            eprintln!("connect: {e:?}");
+            CONNECT_FAILED
+        })?;
         let params = punktfunk_core::client::ConnectParams {
             name: Some(punktfunk_core::client::device_name()),
             pin: Some(pin),
             identity: Some(identity),
+            // A host this device moved on takes only its ML-DSA-87 certificate.
+            pq,
             probe_only,
             ..punktfunk_core::client::ConnectParams::new(
                 &host.addr,
@@ -1935,10 +1945,16 @@ from the config directory for a true factory reset."
                 Duration::from_secs(15),
             )
         };
-        punktfunk_core::client::NativeClient::connect(params).map_err(|e| {
-            eprintln!("connect: {e:?}");
-            CONNECT_FAILED
-        })
+        punktfunk_core::client::NativeClient::connect(params)
+            .inspect(|c| {
+                if let Some(news) = c.pq_pin {
+                    trust::keep_pq_pin(&pin, news);
+                }
+            })
+            .map_err(|e| {
+                eprintln!("connect: {e:?}");
+                CONNECT_FAILED
+            })
     }
 
     /// `speed-test <host-ref>` — measure the real data plane and print what it recommends.
@@ -2276,6 +2292,7 @@ from the config directory for a true factory reset."
                 addr: "192.168.1.9".into(),
                 port: 9777,
                 fp_hex: "bb".into(),
+                pq_hex: String::new(),
                 pair: "required".into(),
                 mgmt_port: None,
                 mac: vec![],

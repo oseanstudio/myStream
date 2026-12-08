@@ -54,8 +54,12 @@ pub(super) struct AuClock {
     pub(super) wire_frame_open: bool,
     pub(super) inflight: Inflight,
     pub(super) watchdog: crate::encode_recovery::EncoderWatchdog,
-    /// The last IDR the loop forced or opened on. The keyframe cooldown counts from it.
+    /// The last IDR the loop forced or opened on, or the last keyframe the encoder put out.
+    /// The keyframe cooldown counts from it.
     pub(super) last_forced_idr: Option<std::time::Instant>,
+    /// The wire index of the last keyframe the encoder put out. A loss after it is one that
+    /// keyframe cannot have repaired.
+    pub(super) last_key_idx: Option<u32>,
 }
 
 impl AuClock {
@@ -68,6 +72,7 @@ impl AuClock {
             inflight: Inflight::new(),
             watchdog: crate::encode_recovery::EncoderWatchdog::new(),
             last_forced_idr: Some(now),
+            last_key_idx: None,
         }
     }
 
@@ -87,6 +92,19 @@ impl AuClock {
             self.au_seq = self.au_seq.wrapping_add(1);
         }
         self.last_forced_idr = Some(std::time::Instant::now());
+    }
+
+    /// The keyframe at `au_seq` left the encoder. One the encoder made unasked starts the
+    /// keyframe cooldown as a forced one does, so the client's echo of the same loss forces
+    /// no second one.
+    pub(super) fn keyframe_out(&mut self) {
+        self.last_forced_idr = Some(std::time::Instant::now());
+        self.last_key_idx = Some(self.au_seq);
+    }
+
+    /// The wire index the next submitted frame takes.
+    pub(super) fn next_submit(&self) -> u32 {
+        self.au_seq.wrapping_add(self.inflight.len() as u32)
     }
 }
 
@@ -272,6 +290,12 @@ pub(super) struct StreamState {
     /// A host-origin repair IDR (a torn reference, an operator's force) waiting out the base
     /// cooldown after the last IDR. It never rides the client's echo gate.
     pub(super) owed_idr: bool,
+    /// The wire index of the first frame coded after the last RFI the encoder anchored: a
+    /// keyframe ask that names a frame from there on says that anchor failed.
+    pub(super) rfi_answer_idx: Option<u32>,
+    /// The next wire index when the keyframe gate first held a client ask back as owed. A
+    /// frame the client confirms from there on says it has its picture back.
+    pub(super) kf_owed_idx: Option<u32>,
     pub(super) loss_mode: super::recovery::LossMode,
     pub(super) kf_gate: super::recovery::KeyframeGate,
     pub(super) recovery_cadence: pf_frame::metronome::Metronome,
@@ -375,7 +399,7 @@ impl StreamState {
     pub(super) fn on_screens(&mut self) {
         let g = &self.live.geometry;
         if let Some(set) = self.screens.as_mut() {
-            set.poll(g.delivered(), g.picture(), self.live.cur_display_gen);
+            set.poll(g.delivered(), g.picture());
         }
         let share = self
             .shared
@@ -425,6 +449,7 @@ impl StreamState {
             wire: self.shared.screen_wire.clone(),
             life: self.facts.life.clone(),
             first: Arc::default(),
+            screens: Arc::default(),
         };
         super::screens::ScreenSet::new(base, rx, asked)
     }
@@ -560,9 +585,15 @@ impl StreamState {
             .compositor
             .expect("the Virtual source resolves a compositor during the handshake");
         let mut plan = session_plan(&ctx, compositor);
-        let (cursor, vd_params) = display_request(&ctx, &plan, compositor);
+        let (cursor, mut vd_params) = display_request(&ctx, &plan, compositor);
         let (streamed_wire, slice_wire) = wire_request(&ctx);
         let (intent, bitrate_kbps, adopted) = settle_mode(&ctx, &plan, prepared.is_some());
+        // A mode queued meanwhile brings the size its picture has on the glass.
+        if prepared.is_none()
+            && let Some(mm) = ctx.common.ends.display_mm.try_iter().last()
+        {
+            vd_params.display_mm = mm;
+        }
         let mut facts = session_facts(&ctx, streamed_wire);
         let (shared, fec) = shared_handles(&ctx);
         let c = ctx.common;
@@ -658,6 +689,7 @@ impl StreamState {
                 #[cfg(target_os = "linux")]
                 inj_session_tx: ctx.inj_session_tx,
                 reconfig: c.ends.reconfig,
+                display_mm: c.ends.display_mm,
                 keyframe: c.ends.keyframe,
                 rfi: c.ends.rfi,
                 bitrate_rx: c.ends.bitrate_rx,
@@ -683,6 +715,8 @@ impl StreamState {
             diag: Diag::new(now),
             last_rfi: None,
             owed_idr: false,
+            rfi_answer_idx: None,
+            kf_owed_idx: None,
             loss_mode: super::recovery::LossMode::new(ctx.host_knobs.acked_refs),
             kf_gate,
             recovery_cadence: pf_frame::metronome::Metronome::new(),
@@ -922,10 +956,14 @@ fn display_request(
              compositor never embeds a pointer on a virtual stream)"
         );
     }
+    if let Some(fp) = ctx.conn.peer_fingerprint() {
+        super::screens::note_screens(fp, ctx.screens.as_deref().unwrap_or_default());
+    }
     let params = crate::vdisplay::SessionParams {
         screen: terms.wanted.clone(),
         topology: terms.topology,
         client_fp: ctx.conn.peer_fingerprint(),
+        screen_of: None,
         client_hdr: terms.client_hdr(),
         display_mm: terms.display_mm,
         hdr: terms.verdict.display_hdr,
@@ -1827,6 +1865,7 @@ mod tests {
             counters: Default::default(),
             ends: crate::native::wiring::StreamEnds {
                 reconfig,
+                display_mm: channel().1,
                 format_rx: channel().1,
                 format_result_tx: unbounded_channel().0,
                 keyframe: channel().1,

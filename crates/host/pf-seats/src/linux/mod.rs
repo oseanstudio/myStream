@@ -21,6 +21,7 @@
 
 mod accounts;
 mod acl;
+pub mod adoptions;
 mod checks;
 mod copy_lock;
 mod devices;
@@ -377,12 +378,12 @@ impl Inner {
         self.copy_lock.with(held, |guard| match kind {
             SeatAccount::Made => {
                 trust_copy::refresh_trust(box_dir, state, id, reader)?;
-                library_copy::refresh_seat_library(box_dir, state, id, reader)?;
+                library_copy::refresh_seat_library(box_dir, state, id, reader, true)?;
                 Ok(false)
             }
             SeatAccount::Person => {
                 person_trust(self, guard, id, reader)?;
-                library_copy::refresh_seat_library(box_dir, state, id, reader)?;
+                library_copy::refresh_seat_library(box_dir, state, id, reader, false)?;
                 Ok(false)
             }
             SeatAccount::Owner => {
@@ -791,10 +792,10 @@ impl PlatformBackend for LinuxBackend {
         }
     }
 
-    /// A root-owned copy of the certificate the seat's host serves, for the service to pin: from
-    /// `~/.config/punktfunk`, or for a person's row from the row's own config directory. Either
-    /// is a user's, which root doesn't own, so the copy is taken through directory handles and
-    /// never waits on what is there ([`trust_copy::copy_pin`]).
+    /// A root-owned copy of the native certificates the seat's host serves, for the service to
+    /// pin: from `~/.config/punktfunk`, or for a person's row from the row's own config directory.
+    /// Either is a user's, which root doesn't own, so the copy is taken through directory handles
+    /// and never waits on what is there ([`trust_copy::copy_pin`]).
     fn host_config_dir(&self, seat: &Seat) -> Option<PathBuf> {
         let state = &self.inner.state;
         let dir = trust_copy::pin_dir(state, &seat.id);
@@ -1045,6 +1046,7 @@ mod tests {
         let (box_dir, state) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let backend = backend(box_dir.path(), state.path());
         let seat = Seat {
+            pq_fingerprint: None,
             id: SeatId::parse("0123456789abcdef0123456789abcdef").unwrap(),
             name: "bob".into(),
             account: "bob".into(),

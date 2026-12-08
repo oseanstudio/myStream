@@ -105,6 +105,20 @@ impl FieldValue for [u8; 32] {
     }
 }
 
+/// A fingerprint a message may leave out: `None` writes nothing, so a message without one
+/// keeps the bytes it had before the field existed.
+impl FieldValue for Option<[u8; 32]> {
+    fn put(&self, f: Fields, tag: u64) -> Fields {
+        match self {
+            Some(fp) => f.bytes(tag, fp),
+            None => f,
+        }
+    }
+    fn get(v: &[u8]) -> Result<Self> {
+        <[u8; 32]>::get(v).map(Some)
+    }
+}
+
 /// A mode's exact rate, `u32` millihertz in a tag of its own beside the 12-byte value. Left
 /// out for a whole rate, so a peer that skips the tag streams at `refresh_hz`.
 pub(crate) fn put_exact_rate(f: Fields, tag: u64, mode: &Mode) -> Fields {
@@ -162,6 +176,30 @@ impl FieldValue for Option<(u32, u32)> {
         let w = u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
         let h = u32::from_le_bytes([b[4], b[5], b[6], b[7]]);
         Ok((w > 0 && h > 0).then_some((w, h)))
+    }
+}
+
+/// `width u16 ‖ height u16` millimetres as one 4-byte value: a zero side is
+/// [`DisplaySize::Unknown`], and [`DisplaySize::Kept`] is left out. A value of another length reads
+/// as kept, never an error.
+impl FieldValue for DisplaySize {
+    fn put(&self, f: Fields, tag: u64) -> Fields {
+        let (w, h) = match *self {
+            DisplaySize::Kept => return f,
+            DisplaySize::Unknown => (0, 0),
+            DisplaySize::Mm(w, h) => (w, h),
+        };
+        f.bytes(tag, &[w.to_le_bytes(), h.to_le_bytes()].concat())
+    }
+    fn get(v: &[u8]) -> Result<Self> {
+        let Ok(b) = <[u8; 4]>::try_from(v) else {
+            return Ok(DisplaySize::Kept);
+        };
+        let mm = (
+            u16::from_le_bytes([b[0], b[1]]),
+            u16::from_le_bytes([b[2], b[3]]),
+        );
+        Ok(DisplaySize::changed(Some(mm)))
     }
 }
 
@@ -243,19 +281,20 @@ macro_rules! v2_message {
     };
 }
 
-v2_message!(PairRequest = reg::MSG_PAIR_REQUEST, { 1 => name, 2 => spake_a, 3 => device_key },
+v2_message!(PairRequest = reg::MSG_PAIR_REQUEST,
+    { 1 => name, 2 => spake_a, 3 => device_key, 4 => rollover },
     check |m| m.name.len() <= HELLO_NAME_MAX);
 v2_message!(PairChallenge = reg::MSG_PAIR_CHALLENGE, { 1 => spake_b, 2 => confirm });
 v2_message!(PairProof = reg::MSG_PAIR_PROOF, { 1 => confirm });
-v2_message!(PairResult = reg::MSG_PAIR_RESULT, { 1 => ok });
+v2_message!(PairResult = reg::MSG_PAIR_RESULT, { 1 => ok, 2 => rollover, 3 => name });
 v2_message!(AuthChallenge = reg::MSG_AUTH_CHALLENGE, { 1 => nonce });
 v2_message!(AuthResponse = reg::MSG_AUTH_RESPONSE, { 1 => device_key, 2 => signature });
 v2_message!(Refused = reg::MSG_REFUSED,
     { 1 => code, 2 => reason, 3 => reason_id, 4 => reason_params },
     check |m| m.bounded());
 
-v2_message!(Reconfigure = reg::MSG_RECONFIGURE, { 1 => mode, 2 => exclude_codecs, 3 => view },
-    exact 4 => mode);
+v2_message!(Reconfigure = reg::MSG_RECONFIGURE,
+    { 1 => mode, 2 => exclude_codecs, 3 => view, 5 => display_mm }, exact 4 => mode);
 v2_message!(Reconfigured = reg::MSG_RECONFIGURED,
     { 1 => accepted, 2 => mode, 3 => exclude_codecs }, exact 4 => mode);
 v2_message!(SetBitrate = reg::MSG_SET_BITRATE, { 1 => bitrate_kbps });
@@ -320,7 +359,9 @@ pub const REDIRECT_PIN_LEN: usize = 64;
 /// `host → client`, instead of `ServerHello`: the session runs on another host of this box.
 /// The client dials `addr:port` with the same `ClientHello`, once; an empty `addr` is the
 /// address it dialed. `pin` is that host's certificate fingerprint, which the box vouches for
-/// over the connection the client already pinned; empty keeps the pin it dialed with.
+/// over the connection the client already pinned, in the algorithm the client dialed the box
+/// with; empty keeps the pin it dialed with. `rollover` answers a `ClientHello::rollover` as
+/// `ServerHello::rollover` does: the box's ML-DSA-87 fingerprint, or empty.
 /// `profile` is the id the host resolved, `seat_no` and `seat_name` the seat, and `occupant`
 /// the device already there when this one joins a live session. To a browser, `port` is the
 /// seat's browser plane and `cert_hash` its certificate's SHA-256, the hash the browser pins and
@@ -335,20 +376,35 @@ pub struct Redirect {
     pub occupant: String,
     pub pin: String,
     pub cert_hash: String,
+    pub rollover: String,
 }
 
-/// An empty value, or one SHA-256 in hex: [`Redirect::pin`] and [`Redirect::cert_hash`].
+/// `host → client`, instead of `ServerHello`: the host holds the pin this device offered in
+/// `ClientHello::rollover`, and `pin` is the host's ML-DSA-87 fingerprint. The device
+/// dials again with its ML-DSA-87 certificate, pinned to `pin`; that dial's answer is the
+/// host's answer. Sent to an access-only hello the host grants, and to a P-256 certificate
+/// whose record already moved to the offered pin. `punktfunk/2` only.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Rollover {
+    pub pin: [u8; 32],
+}
+
+// A frame with no pin reads as zeros, which is no fingerprint.
+v2_message!(Rollover = reg::MSG_ROLLOVER, { 1 => pin }, check |m| m.pin != [0; 32]);
+
+/// An empty value, or one SHA-256 in hex: [`Redirect::pin`], [`Redirect::cert_hash`],
+/// [`Redirect::rollover`] and the pairing messages' `rollover`.
 fn hex_or_empty(v: &str) -> bool {
     v.is_empty() || (v.len() == REDIRECT_PIN_LEN && v.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 v2_message!(Redirect = reg::MSG_REDIRECT,
     { 1 => addr, 2 => port, 3 => profile, 4 => seat_no, 5 => seat_name, 6 => occupant,
-      7 => pin, 8 => cert_hash },
+      7 => pin, 8 => cert_hash, 9 => rollover },
     check |m| m.port != 0 && m.addr.len() <= REDIRECT_ADDR_MAX
         && m.profile.len() <= PROFILE_ID_MAX && m.seat_name.len() <= HELLO_NAME_MAX
         && m.occupant.len() <= HELLO_NAME_MAX
-        && hex_or_empty(&m.pin) && hex_or_empty(&m.cert_hash));
+        && hex_or_empty(&m.pin) && hex_or_empty(&m.cert_hash) && hex_or_empty(&m.rollover));
 
 /// [`ProfileUnlock::kind`]: the account password as typed.
 pub const UNLOCK_PASSWORD: u8 = 1;
@@ -484,9 +540,9 @@ pub const UNLOCK_SIGNED_LABEL: &[u8; 24] = b"punktfunk-seat-unlock-v1";
 
 /// What a profile's unlock key signs, with SHA-256 as the digest:
 /// `"punktfunk-seat-unlock-v1" ‖ challenge ‖ seat id ‖ device fingerprint ‖ box fingerprint`.
-/// `seat_id` is the `SeatId`'s 32 lowercase hex characters; the fingerprints are SHA-256 of the
-/// device's certificate and of the box's as this client pinned it. `InvalidArg` for any other
-/// seat id.
+/// `seat_id` is the `SeatId`'s 32 lowercase hex characters; the fingerprints are the names of the
+/// device and of the box: SHA-256 of each one's P-256 certificate, whichever certificate this
+/// client now pins. `InvalidArg` for any other seat id.
 pub fn unlock_signed_message(
     challenge: &[u8; 32],
     seat_id: &str,
@@ -667,6 +723,18 @@ pub const SCREENS_MAX: usize = 4;
 const SCREEN_LEN: usize = 20;
 /// Bytes of one screen's view on the wire ([`screen_views`]).
 const SCREEN_VIEW_LEN: usize = 12;
+/// Bytes of one screen's area and panel size on the wire ([`screen_areas`]).
+const SCREEN_AREA_LEN: usize = 24;
+
+/// A further screen's rect in screen 0's pixels, screen 0's top-left at 0,0: both edges, where
+/// a record's `x`/`y` give the one nearer screen 0.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ScreenArea {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
 
 /// One screen of a session. In a `ClientHello` or [`Screens`] it is a monitor the client shows,
 /// placed in the client's pixels beside screen 0; in a [`ScreenLayout`], a display the host
@@ -687,6 +755,13 @@ pub struct Screen {
     /// scales the picture to it before encoding. It rides beside the records
     /// ([`screen_views`]); screen 0's is the hello's or the `Reconfigure`'s. A layout says none.
     pub view: Option<(u32, u32)>,
+    /// In an ask, where a further screen sits ([`ScreenArea`]). It rides beside the records
+    /// ([`screen_areas`]); a client that sends none leaves the host to read it off them.
+    pub area: Option<ScreenArea>,
+    /// In an ask, the size a further screen's picture has on the client's glass, in
+    /// millimetres, width then height, beside the records ([`screen_areas`]). Screen 0's is the
+    /// hello's.
+    pub panel_mm: Option<(u16, u16)>,
 }
 
 /// `index u8 ‖ stream u8 ‖ flags u8 ‖ 0 ‖ width u16 ‖ height u16 ‖ refresh u16 ‖ milli i16 ‖
@@ -735,6 +810,8 @@ impl FieldValue for Vec<Screen> {
                     x: i32_at(12),
                     y: i32_at(16),
                     view: None,
+                    area: None,
+                    panel_mm: None,
                 }
             })
             .collect())
@@ -774,6 +851,58 @@ pub(crate) fn read_screen_views(screens: &mut [Screen], v: &[u8]) {
     }
 }
 
+/// The areas and panel sizes of `screens` past the first, as one value beside their records:
+/// `index u8 ‖ 0 u8×3 ‖ x i32 ‖ y i32 ‖ width u32 ‖ height u32 ‖ width_mm u16 ‖ height_mm u16`
+/// per screen that names either, zero for the one it leaves out. `None` when none does, so a
+/// list without them encodes as it always has.
+pub(crate) fn screen_areas(screens: &[Screen]) -> Option<Vec<u8>> {
+    let mut b = Vec::new();
+    for s in screens.iter().take(SCREENS_MAX).filter(|s| s.index > 0) {
+        let area = s.area.filter(|a| a.width > 0 && a.height > 0);
+        let mm = s.panel_mm.filter(|&(w, h)| w > 0 && h > 0);
+        if area.is_none() && mm.is_none() {
+            continue;
+        }
+        let a = area.unwrap_or_default();
+        let (w_mm, h_mm) = mm.unwrap_or_default();
+        b.extend_from_slice(&[s.index, 0, 0, 0]);
+        b.extend_from_slice(&a.x.to_le_bytes());
+        b.extend_from_slice(&a.y.to_le_bytes());
+        b.extend_from_slice(&a.width.to_le_bytes());
+        b.extend_from_slice(&a.height.to_le_bytes());
+        b.extend_from_slice(&w_mm.to_le_bytes());
+        b.extend_from_slice(&h_mm.to_le_bytes());
+    }
+    (!b.is_empty()).then_some(b)
+}
+
+/// Each area and panel size a [`screen_areas`] value `v` names, onto the screens of its index.
+/// A torn or over-long value names none, and an entry for screen 0 is skipped.
+pub(crate) fn read_screen_areas(screens: &mut [Screen], v: &[u8]) {
+    if v.len() % SCREEN_AREA_LEN != 0 || v.len() / SCREEN_AREA_LEN > SCREENS_MAX {
+        return;
+    }
+    for r in v.chunks_exact(SCREEN_AREA_LEN) {
+        let u32_at = |o: usize| u32::from_le_bytes([r[o], r[o + 1], r[o + 2], r[o + 3]]);
+        let u16_at = |o: usize| u16::from_le_bytes([r[o], r[o + 1]]);
+        let area = ScreenArea {
+            x: u32_at(4) as i32,
+            y: u32_at(8) as i32,
+            width: u32_at(12),
+            height: u32_at(16),
+        };
+        let area = Some(area).filter(|a| a.width > 0 && a.height > 0);
+        let mm = Some((u16_at(20), u16_at(22))).filter(|&(w, h)| w > 0 && h > 0);
+        for s in screens
+            .iter_mut()
+            .filter(|s| s.index == r[0] && s.index > 0)
+        {
+            s.area = area;
+            s.panel_mm = mm;
+        }
+    }
+}
+
 /// `host → client`, before the first packet of any stream past the first and after every
 /// change: each screen the host built, screen 0 included. A screen the host could not build
 /// is absent.
@@ -785,7 +914,8 @@ pub struct ScreenLayout {
 v2_message!(ScreenLayout = reg::MSG_SCREEN_LAYOUT, { 1 => screens });
 
 /// `client → host`: every screen the client shows now, screen 0 first. Screen 0's mode still
-/// moves by `Reconfigure`; this adds, drops and resizes the others. Their views ride as field 2.
+/// moves by `Reconfigure`; this adds, drops and resizes the others. Their views ride as field
+/// 2, their areas and panel sizes as field 3.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Screens {
     pub screens: Vec<Screen>,
@@ -796,25 +926,31 @@ impl V2Message for Screens {
 
     fn fields(&self) -> Fields {
         let views = screen_views(&self.screens);
+        let areas = screen_areas(&self.screens);
         self.screens
             .put(Fields::new(), 1)
             .when(views.is_some(), |f| {
                 f.bytes(2, views.as_deref().unwrap_or_default())
             })
+            .when(areas.is_some(), |f| {
+                f.bytes(3, areas.as_deref().unwrap_or_default())
+            })
     }
 
     fn from_body(body: &[u8]) -> Result<Self> {
-        let (mut screens, mut views) = (None, None);
+        let (mut screens, mut views, mut areas) = (None, None, None);
         let mut r = FieldReader::new(body);
         while let Some((tag, v)) = r.next_field()? {
             match tag {
                 1 => set_once(&mut screens, <Vec<Screen> as FieldValue>::get(v)?)?,
                 2 => set_once(&mut views, v)?,
+                3 => set_once(&mut areas, v)?,
                 _ => {}
             }
         }
         let mut screens = screens.unwrap_or_default();
         read_screen_views(&mut screens, views.unwrap_or_default());
+        read_screen_areas(&mut screens, areas.unwrap_or_default());
         Ok(Screens { screens })
     }
 }
@@ -930,6 +1066,7 @@ mod tests {
             name: "Living room TV".into(),
             spake_a: vec![1; 33],
             device_key: vec![2; 91],
+            rollover: Some([0xc1; 32]),
         });
         round_trip(PairChallenge {
             spake_b: vec![3; 33],
@@ -946,7 +1083,17 @@ mod tests {
             pad: 1,
             data: vec![0x01, 0x87, 0x03, 0x08, 0x07, 0x00],
         });
-        round_trip(PairResult { ok: true });
+        round_trip(PairResult {
+            ok: true,
+            rollover: Some([0x4b; 32]),
+            name: None,
+        });
+        round_trip(PairResult {
+            ok: true,
+            rollover: None,
+            name: Some([0x4e; 32]),
+        });
+        round_trip(Rollover { pin: [0x4b; 32] });
         round_trip(AuthChallenge { nonce: [6; 32] });
         round_trip(AuthResponse {
             device_key: vec![7; 91],
@@ -974,6 +1121,7 @@ mod tests {
         assert!(worded.encode_v2().len() <= 1024);
         round_trip(worded);
         round_trip(Redirect {
+            rollover: String::new(),
             addr: "couch-pc.local".into(),
             port: 9778,
             profile: "9a3f1c2b7e40".into(),
@@ -987,16 +1135,19 @@ mod tests {
             mode,
             exclude_codecs: 0,
             view: None,
+            display_mm: DisplaySize::Kept,
         });
         round_trip(Reconfigure {
             mode,
             exclude_codecs: 0,
             view: Some((1920, 1080)),
+            display_mm: DisplaySize::Mm(286, 179),
         });
         round_trip(Reconfigure {
             mode,
             exclude_codecs: CODEC_HEVC | CODEC_AV1,
             view: None,
+            display_mm: DisplaySize::Unknown,
         });
         round_trip(Reconfigured {
             accepted: true,
@@ -1111,6 +1262,7 @@ mod tests {
                 y: 0,
                 primary: true,
                 view: None,
+                ..Default::default()
             },
             Screen {
                 index: 1,
@@ -1125,6 +1277,7 @@ mod tests {
                 y: -300,
                 primary: false,
                 view: None,
+                ..Default::default()
             },
         ];
         round_trip(ScreenLayout {
@@ -1169,11 +1322,16 @@ mod tests {
             [0x25, 0x09, 0x01, 0x04, 0x01, 0x00, 0x00, 0x00, 0x02, 0x01, 0x02]
         );
         assert_eq!(
-            PairResult { ok: true }.encode_v2(),
+            PairResult {
+                ok: true,
+                ..Default::default()
+            }
+            .encode_v2(),
             [0x13, 0x03, 0x01, 0x01, 0x01]
         );
         assert_eq!(
             Redirect {
+                rollover: String::new(),
                 addr: String::new(),
                 port: 9778,
                 profile: "ab".into(),
@@ -1185,8 +1343,8 @@ mod tests {
             }
             .encode_v2(),
             [
-                0x05, 0x15, 0x01, 0x00, 0x02, 0x02, 0x32, 0x26, 0x03, 0x02, 0x61, 0x62, 0x04, 0x01,
-                0x02, 0x05, 0x00, 0x06, 0x00, 0x07, 0x00, 0x08, 0x00
+                0x05, 0x17, 0x01, 0x00, 0x02, 0x02, 0x32, 0x26, 0x03, 0x02, 0x61, 0x62, 0x04, 0x01,
+                0x02, 0x05, 0x00, 0x06, 0x00, 0x07, 0x00, 0x08, 0x00, 0x09, 0x00
             ]
         );
         assert_eq!(
@@ -1204,6 +1362,7 @@ mod tests {
                     y: 0,
                     primary: false,
                     view: None,
+                    ..Default::default()
                 }],
             }
             .encode_v2(),
@@ -1270,6 +1429,11 @@ mod tests {
         with_view[1] = 0x1B;
         with_view.extend([0x03, 0x08, 0x56, 0x05, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00]);
         assert_eq!(ask.encode_v2(), with_view);
+        ask.display_mm = DisplaySize::Mm(286, 179);
+        let mut with_size = with_view.clone();
+        with_size[1] = 0x21;
+        with_size.extend([0x05, 0x04, 0x1E, 0x01, 0xB3, 0x00]);
+        assert_eq!(ask.encode_v2(), with_size);
     }
 
     /// A view of another length or with a zero axis reads as no view, never a failed message.
@@ -1283,6 +1447,7 @@ mod tests {
                 mode,
                 exclude_codecs: 0,
                 view: None,
+                display_mm: DisplaySize::Kept,
             });
             round_trip(Reconfigured {
                 accepted: true,
@@ -1305,6 +1470,7 @@ mod tests {
                 mode,
                 exclude_codecs: 0,
                 view: None,
+                display_mm: DisplaySize::Kept,
             }
             .fields()
             .into_body()
@@ -1370,6 +1536,31 @@ mod tests {
         );
     }
 
+    /// A size with a zero side is glass of no known size; a value of another length, like no
+    /// value, keeps the size the host holds.
+    #[test]
+    fn a_size_on_glass_reads_as_kept_unknown_or_a_size() {
+        let read = |v: &[u8]| Reconfigure::from_body(&Fields::new().bytes(5, v).into_body());
+        let size = |v: &[u8]| read(v).unwrap().display_mm;
+        assert_eq!(size(&[0x1E, 1, 0xB3, 0]), DisplaySize::Mm(286, 179));
+        for unknown in [&[0, 0, 0, 0][..], &[0, 0, 0xB3, 0], &[0x1E, 1, 0, 0]] {
+            assert_eq!(size(unknown), DisplaySize::Unknown, "{unknown:?}");
+        }
+        for kept in [&[][..], &[1, 0], &[1; 8]] {
+            assert_eq!(size(kept), DisplaySize::Kept, "{kept:?}");
+        }
+        assert_eq!(Reconfigure::default().display_mm, DisplaySize::Kept);
+        let unknown = Reconfigure {
+            display_mm: DisplaySize::changed(Some((286, 0))),
+            ..Default::default()
+        };
+        assert_eq!(read(&[0; 4]).unwrap(), unknown);
+        assert_ne!(
+            unknown.fields().into_body(),
+            Reconfigure::default().fields().into_body()
+        );
+    }
+
     /// A screen list past [`SCREENS_MAX`] or with a torn record does not decode.
     #[test]
     fn a_bad_screen_list_does_not_decode() {
@@ -1414,6 +1605,108 @@ mod tests {
         assert_eq!(read(&entry(1, 0)), (None, None), "a zero axis");
     }
 
+    /// Each further screen's area and panel size ride as field 3, either alone; screen 0's
+    /// never ride. A list that names neither encodes byte for byte as before.
+    #[test]
+    fn screens_carry_each_further_screens_area_and_panel() {
+        let area = |x: i32| ScreenArea {
+            x,
+            y: -300,
+            width: 2560,
+            height: 1440,
+        };
+        let screen = |index: u8| Screen {
+            index,
+            ..Default::default()
+        };
+        let sent = Screens {
+            screens: vec![
+                Screen {
+                    area: Some(area(9)),
+                    panel_mm: Some((600, 340)),
+                    ..screen(0)
+                },
+                Screen {
+                    area: Some(area(-2560)),
+                    panel_mm: Some((597, 336)),
+                    ..screen(1)
+                },
+                Screen {
+                    area: Some(area(2560)),
+                    ..screen(2)
+                },
+                Screen {
+                    panel_mm: Some((302, 196)),
+                    ..screen(3)
+                },
+            ],
+        };
+        let got = Screens::from_body(&sent.fields().into_body())
+            .unwrap()
+            .screens;
+        let of = |s: &Screen| (s.area, s.panel_mm);
+        assert_eq!(of(&got[0]), (None, None));
+        assert_eq!(of(&got[1]), (Some(area(-2560)), Some((597, 336))));
+        assert_eq!(of(&got[2]), (Some(area(2560)), None));
+        assert_eq!(of(&got[3]), (None, Some((302, 196))));
+        let bare = Screens {
+            screens: (0..4).map(screen).collect(),
+        };
+        let records = |s: &Screens| s.screens.put(Fields::new(), 1).into_body();
+        assert_eq!(bare.fields().into_body(), records(&bare));
+        assert_eq!(records(&sent), records(&bare));
+    }
+
+    /// A torn or over-long area list names none, and an entry for screen 0 or with a zero side
+    /// none for that screen; the screens decode either way.
+    #[test]
+    fn a_bad_area_list_reads_as_none() {
+        let two = vec![
+            Screen::default(),
+            Screen {
+                index: 1,
+                ..Default::default()
+            },
+        ];
+        let entry = |index: u8, width: u32, mm: u16| {
+            let mut e = vec![index, 0, 0, 0];
+            e.extend((-2560i32).to_le_bytes());
+            e.extend(0i32.to_le_bytes());
+            e.extend(width.to_le_bytes());
+            e.extend(1440u32.to_le_bytes());
+            e.extend(mm.to_le_bytes());
+            e.extend(336u16.to_le_bytes());
+            e
+        };
+        let read = |areas: &[u8]| {
+            let screens = Screens {
+                screens: two.clone(),
+            };
+            let body = screens.fields().bytes(3, areas).into_body();
+            let s = Screens::from_body(&body)
+                .expect("the screens decode")
+                .screens;
+            (s[1].area.map(|a| a.x), s[1].panel_mm)
+        };
+        assert_eq!(read(&entry(1, 2560, 597)), (Some(-2560), Some((597, 336))));
+        assert_eq!(read(&entry(1, 2560, 597)[..23]), (None, None), "torn");
+        assert_eq!(
+            read(&entry(1, 2560, 597).repeat(SCREENS_MAX + 1)),
+            (None, None)
+        );
+        assert_eq!(read(&entry(0, 2560, 597)), (None, None), "screen 0");
+        assert_eq!(
+            read(&entry(1, 0, 597)),
+            (None, Some((597, 336))),
+            "a zero width"
+        );
+        assert_eq!(
+            read(&entry(1, 2560, 0)),
+            (Some(-2560), None),
+            "a zero millimetre"
+        );
+    }
+
     #[test]
     fn bounds_hold_on_decode() {
         let long = |n: usize| "x".repeat(n);
@@ -1421,8 +1714,12 @@ mod tests {
             name: long(HELLO_NAME_MAX + 1),
             spake_a: vec![],
             device_key: vec![],
+            rollover: None,
         };
         assert!(PairRequest::from_body(&bad_name.fields().into_body()).is_err());
+        let short_pin = Fields::new().bool(1, true).bytes(2, &[0x4b; 31]);
+        assert!(PairResult::from_body(&short_pin.into_body()).is_err());
+        assert!(Rollover::from_body(&Fields::new().into_body()).is_err());
         let bad_reason = Refused {
             code: 1,
             reason: long(REFUSED_REASON_MAX + 1),

@@ -302,6 +302,64 @@ async fn display_next_needs_a_live_session_and_the_screen_grant() {
     );
 }
 
+/// A device whose pin moved to its ML-DSA-87 certificate is the same device on the certificate
+/// lane. Once a handshake confirmed the pin, the name's certificate is refused.
+#[tokio::test]
+async fn cert_auth_follows_a_moved_pin() {
+    let store = crate::test_support::scratch().join("pf-mgmt-cert-pin.json");
+    let _ = std::fs::remove_file(&store);
+    let np = Arc::new(
+        crate::native_pairing::NativePairing::load_with(Some(store), None, false).unwrap(),
+    );
+    let (name, pin) = ([0xa1; 32], [0xb2; 32]);
+    np.add("desk", &hex::encode(name)).unwrap();
+    assert!(np.hold_pin(&name, &pin));
+    let app = test_app_native(test_state(), np);
+    let (name, pin) = (hex::encode(name), hex::encode(pin));
+    let host = |fp| send_cert(&app, get_req("/api/v1/host"), fp);
+    assert_ne!(
+        host(&name).await,
+        StatusCode::UNAUTHORIZED,
+        "pending: the name admits"
+    );
+    assert_ne!(host(&pin).await, StatusCode::UNAUTHORIZED, "the pin admits");
+    assert_eq!(
+        host(&name).await,
+        StatusCode::UNAUTHORIZED,
+        "the name is retired"
+    );
+}
+
+/// Once P-256 is refused (1.0.0), a P-256 certificate on the certificate lane hears
+/// `client_update_required`, which an app that doesn't know the code shows in English. The
+/// device's ML-DSA-87 certificate passes as before.
+#[tokio::test]
+async fn a_refused_p256_certificate_is_told_to_update() {
+    use crate::https::{KeyAlgorithm, PeerCertKey};
+    let store = crate::test_support::scratch().join("pf-mgmt-cert-refuse.json");
+    let _ = std::fs::remove_file(&store);
+    let np = Arc::new(
+        crate::native_pairing::NativePairing::load_with(Some(store), None, false).unwrap(),
+    );
+    let (name, pin) = ([0xc1; 32], [0xd2; 32]);
+    np.add("desk", &hex::encode(name)).unwrap();
+    assert!(np.hold_pin(&name, &pin));
+    np.refuse_p256();
+    let app = test_app_native(test_state(), np);
+    let req = |fp: [u8; 32], key| {
+        let mut req = get_req("/api/v1/host");
+        req.extensions_mut()
+            .insert(PeerCertFingerprint(Some(hex::encode(fp))));
+        req.extensions_mut().insert(PeerCertKey(Some(key)));
+        req
+    };
+    let (status, body) = send(&app, req(name, KeyAlgorithm::P256)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(body["code"], "client_update_required", "{body}");
+    let (status, body) = send(&app, req(pin, KeyAlgorithm::MlDsa87)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
 /// A paired streaming cert reaches only the read-only allowlist; PIN and mutating routes need the operator bearer.
 #[tokio::test]
 async fn cert_auth_is_a_read_only_allowlist() {
