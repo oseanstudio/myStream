@@ -1074,14 +1074,27 @@ mod session_main {
         let title = launch
             .clone()
             .map_or_else(|| host_label.clone(), |id| format!("{host_label} · {id}"));
+        #[cfg(windows)]
+        let app_window = launch
+            .as_deref()
+            .and_then(|id| pf_client_core::windows_app::session_launch(&trust::hex(&pin), id));
 
         // `--fullscreen` carries the client's own `fullscreen_on_stream`, so the env may only
         // ADD to it under a real gamescope — a loose env read would make every flatpak
         // stream fullscreen no matter what the setting said.
         let fullscreen = arg_flag("--fullscreen") || gaming_mode();
+        let window_title = format!("Punktfunk · {title}");
+        #[cfg(windows)]
+        let (window_title, fullscreen) = app_window
+            .as_ref()
+            .map_or((window_title, fullscreen), |(app, _)| {
+                (app.title().to_owned(), false)
+            });
 
         let opts = pf_presenter::SessionOpts {
-            window_title: format!("Punktfunk · {title}"),
+            window_title,
+            #[cfg(windows)]
+            app_window,
             fullscreen,
             window_pos: window_pos(),
             stats_verbosity: stats_tier(&settings),

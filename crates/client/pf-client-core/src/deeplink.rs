@@ -498,7 +498,7 @@ fn is_safe_launch_id(id: &str) -> bool {
 
 /// `%` plus two hex digits, UTF-8, no surviving control. A lenient decoder lets
 /// `%00` or a stray `\n` into a filename or log.
-fn decode(s: &str) -> Result<String, ParseError> {
+pub(super) fn decode(s: &str) -> Result<String, ParseError> {
     let bytes = s.as_bytes();
     let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -526,7 +526,7 @@ fn decode(s: &str) -> Result<String, ParseError> {
 
 /// Unreserved plus `:`, which is legal in a query and left alone by Apple's `URLComponents`
 /// so the three emitters agree on `steam:570`.
-fn encode(s: &str) -> String {
+pub(super) fn encode(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
         match b {

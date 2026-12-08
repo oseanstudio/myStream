@@ -70,6 +70,8 @@ pub type ConnectedFn = Box<dyn FnMut([u8; 32], u16)>;
 /// next stream.
 pub struct SessionOpts {
     pub window_title: String,
+    #[cfg(windows)]
+    pub app_window: Option<(pf_client_core::windows_app::Launch, String)>,
     pub fullscreen: bool,
     /// Desktop top-left; `None` = primary-display center. Shells pass their own window so
     /// the stream opens on the same monitor (fullscreen follows that display).
@@ -365,6 +367,8 @@ struct Shell {
     present_priority: PresentPriority,
     presenter: Presenter,
     scroll_routing: crate::scroll_routing::ScrollRouting,
+    #[cfg(windows)]
+    _app_properties: Option<pf_client_core::windows_app::WindowProperties>,
     window: sdl3::video::Window,
     sdl_events: sdl3::EventSubsystem,
     sdl_video: sdl3::VideoSubsystem,

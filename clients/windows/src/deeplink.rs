@@ -287,17 +287,40 @@ pub(crate) fn has_package_identity() -> bool {
     }
 }
 
-/// Write a `.lnk` on the Desktop that launches this URL, and return its path.
-///
-/// The shortcut targets the client exe with the URL as an ARGUMENT, rather than being a `.url`
-/// internet shortcut. Both would work while the scheme is registered; only this one still works
-/// if it isn't, because it invokes the client directly — which is the whole point of a shortcut
-/// being a container for a URL rather than a second launch mechanism
-/// (design/client-deep-links.md §5). Which exe reference is durable depends on how we were
-/// installed: under MSIX the install path changes on every update but the app execution alias
-/// doesn't, so packaged runs target the alias; the installer and portable builds have no alias
-/// but a stable install dir, so unpackaged runs target the absolute exe path.
+/// Write a Desktop shortcut that passes the link to the normal client entry point.
 pub(crate) fn write_shortcut(label: &str, url: &str) -> Result<std::path::PathBuf, String> {
+    save_shortcut(label, &shortcut_target()?, url, None)
+}
+
+/// Give the shortcut the same taskbar identity as the independent stream it opens.
+pub(crate) fn write_app_shortcut(
+    label: &str,
+    app: &pf_client_core::windows_app::Launch,
+) -> Result<std::path::PathBuf, String> {
+    save_shortcut(
+        label,
+        app.executable(),
+        &app.arguments().join(" "),
+        Some(app),
+    )
+}
+
+/// MSIX updates move the exe; its registered execution alias stays in place.
+pub(crate) fn shortcut_target() -> Result<String, String> {
+    if has_package_identity() {
+        return Ok("punktfunk-client.exe".into());
+    }
+    std::env::current_exe()
+        .map(|exe| exe.to_string_lossy().into_owned())
+        .map_err(|e| format!("current exe: {e}"))
+}
+
+fn save_shortcut(
+    label: &str,
+    target: &str,
+    arguments: &str,
+    app: Option<&pf_client_core::windows_app::Launch>,
+) -> Result<std::path::PathBuf, String> {
     use windows::core::{Interface, HSTRING};
     use windows::Win32::combaseapi::{CoCreateInstance, CoInitializeEx};
     use windows::Win32::objbase::COINIT_APARTMENTTHREADED;
@@ -316,15 +339,6 @@ pub(crate) fn write_shortcut(label: &str, url: &str) -> Result<std::path::PathBu
         })
         .find(|p| !p.exists())
         .expect("an unused shortcut name");
-    // Alias when packaged, absolute path when not — see the doc comment above.
-    let target = if has_package_identity() {
-        "punktfunk-client.exe".to_string()
-    } else {
-        std::env::current_exe()
-            .map_err(|e| format!("current exe: {e}"))?
-            .to_string_lossy()
-            .into_owned()
-    };
     // SAFETY: COM calls on this thread's apartment. `CoCreateInstance` returns an owned interface
     // checked by `?`, and every setter below takes a borrowed `HSTRING`/`PCWSTR` that outlives its
     // synchronous call; nothing here dereferences a pointer the caller supplied.
@@ -335,10 +349,10 @@ pub(crate) fn write_shortcut(label: &str, url: &str) -> Result<std::path::PathBu
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED as u32);
         let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER as u32)
             .map_err(|e| format!("shell link: {e}"))?;
-        link.SetPath(&HSTRING::from(target.as_str()))
+        link.SetPath(&HSTRING::from(target))
             .ok()
             .map_err(|e| format!("shortcut target: {e}"))?;
-        link.SetArguments(&HSTRING::from(url))
+        link.SetArguments(&HSTRING::from(arguments))
             .ok()
             .map_err(|e| format!("shortcut argument: {e}"))?;
         link.SetDescription(&HSTRING::from(
@@ -346,6 +360,13 @@ pub(crate) fn write_shortcut(label: &str, url: &str) -> Result<std::path::PathBu
         ))
         .ok()
         .map_err(|e| format!("shortcut description: {e}"))?;
+        if let Some(app) = app {
+            let store = link
+                .cast()
+                .map_err(|e| format!("shortcut properties: {e}"))?;
+            app.set_shortcut_id(&store)
+                .map_err(|e| format!("shortcut app id: {e}"))?;
+        }
         let persist: IPersistFile = link.cast().map_err(|e| format!("shortcut save: {e}"))?;
         // `to_string_lossy` rather than the OsStr: HSTRING is UTF-16 and the path is a `String`
         // from `desktop_dir` plus our own sanitised name, so there is nothing lossy to lose.
