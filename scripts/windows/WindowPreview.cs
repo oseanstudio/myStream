@@ -202,7 +202,10 @@ internal sealed class PreviewForm : Form
             ShowControls();
             if (host != null && !arming && pin.TextLength == 0) await ArmPin(host);
         });
-        menu.Items.Add(Message("update_check"), null, delegate { ShowControls(); update.PerformClick(); });
+        menu.Items.Add(Message("update_check"), null, async delegate {
+            ShowControls();
+            await RunUpdate(false);
+        });
         menu.Items.Add(Message("menu_allow_lan"), null, AllowLan);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(Message("menu_quit"), null, delegate { Quit(); });
@@ -291,7 +294,12 @@ internal sealed class PreviewForm : Form
 
     private async void UpdateApp(object sender, EventArgs args)
     {
-        bool install = availableUpdate != null;
+        await RunUpdate(availableUpdate != null);
+    }
+
+    private async Task RunUpdate(bool install)
+    {
+        if (!update.Enabled) return;
         update.Enabled = false;
         updateStatus.Text = Message(install ? "update_downloading" : "update_checking");
         try
@@ -303,6 +311,7 @@ internal sealed class PreviewForm : Form
                 return;
             }
 
+            availableUpdate = null;
             availableUpdate = await Task.Run((Func<PreviewUpdate>)PreviewUpdate.Check);
             updateStatus.Text = Message(availableUpdate == null ? "update_latest" : "update_available");
         }
