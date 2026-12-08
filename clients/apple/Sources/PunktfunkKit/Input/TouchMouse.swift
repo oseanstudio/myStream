@@ -113,6 +113,7 @@ final class TouchMouse {
     /// Three-finger vertical swipe crossed the threshold: `true` = show the local soft
     /// keyboard (swipe up), `false` = dismiss it (swipe down). Fires at most once per gesture.
     var onKeyboardGesture: ((Bool) -> Void)?
+    var onPrimaryTap: (() -> Void)?
     /// The two-finger twist turning the quick-action ring (`DialEvent`).
     var onDial: ((DialEvent) -> Void)?
 
@@ -323,6 +324,7 @@ final class TouchMouse {
         if moved { cancelLongPress() }
     }
 
+    /// Lift held input or emit a completed tap after the last finger lifts.
     func ended(_ touches: Set<UITouch>, in view: UIView) {
         guard sessionActive || !lastPos.isEmpty else { return }
         cancelLongPress()
@@ -353,6 +355,7 @@ final class TouchMouse {
             default: // tap → left click (at the cursor's current spot), arm tap-drag
                 send?(.mouseButton(Button.left, down: true))
                 send?(.mouseButton(Button.left, down: false))
+                onPrimaryTap?()
                 lastTapUp = upTime
                 lastTapPoint = startPoint
             }

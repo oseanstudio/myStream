@@ -16,11 +16,16 @@ final class PhoneStreamViewport: NSObject {
     private var origin = CGPoint.zero
     private var focus: CGPoint?
     private var cursor: PunktfunkConnection.CursorStateEvent?
-    private var shapes: [UInt32: (image: CGImage, hotspot: CGPoint)] = [:]
+    private var shapes: [UInt32: (image: CGImage, hotspot: CGPoint, text: Bool)] = [:]
     private weak var connection: PunktfunkConnection?
     private var clientDraws: Bool?
     private var showsCursor = false
     var active = false
+
+    var textCursorVisible: Bool {
+        guard showsCursor, let cursor, cursor.visible else { return false }
+        return shapes[cursor.serial]?.text == true
+    }
 
     override init() {
         super.init()
@@ -148,8 +153,26 @@ final class PhoneStreamViewport: NSObject {
                 provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
         else { return }
         if shapes.count >= 64 { shapes.removeAll() }
-        shapes[shape.serial] = (image, CGPoint(x: CGFloat(shape.hotX), y: CGFloat(shape.hotY)))
+        shapes[shape.serial] = (image, CGPoint(x: CGFloat(shape.hotX), y: CGFloat(shape.hotY)),
+                                Self.isTextCursor(shape))
         updateLayers()
+    }
+
+    /// A text cursor has two caps joined by a thin, straight vertical stem.
+    private static func isTextCursor(_ shape: PunktfunkConnection.CursorShapeEvent) -> Bool {
+        let widths = (0..<shape.height).map { y in
+            (0..<shape.width).filter { x in shape.rgba[(y * shape.width + x) * 4 + 3] >= 128 }.count
+        }
+        guard let top = widths.firstIndex(where: { $0 > 0 }),
+              let bottom = widths.lastIndex(where: { $0 > 0 }), bottom - top >= 8 else { return false }
+        let capRows = max(2, (bottom - top) / 5)
+        let topWidth = widths[top..<(top + capRows)].max() ?? 0
+        let bottomWidth = widths[(bottom - capRows + 1)...bottom].max() ?? 0
+        let stem = widths[(top + capRows)...(bottom - capRows)]
+        let stemWidth = stem.max() ?? 0
+        return stem.allSatisfy { $0 > 0 } && stemWidth <= 4
+            && min(topWidth, bottomWidth) >= max(3, stemWidth * 2)
+            && abs(topWidth - bottomWidth) <= 2
     }
 
     private func updateLayers() {

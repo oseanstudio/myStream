@@ -433,6 +433,9 @@ public final class StreamViewController: StreamViewControllerBase {
     private func anchorKeyResponder() {
         guard captured else { return }
         streamView.holdsKeyFocus = true
+        #if os(iOS)
+        if streamView.softKeyboardUp { return }
+        #endif
         if streamView.takeKeyChain() { return }
         if !streamView.isFirstResponder, !isFirstResponder { becomeFirstResponder() }
         setNeedsFocusUpdate()
@@ -1498,6 +1501,18 @@ final class StreamLayerUIView: UIView {
         recognizer.isEnabled = false
         return recognizer
     }()
+    private lazy var phoneTextEntry: PhoneTextEntry = {
+        let input = PhoneTextEntry(sendText: { [weak self] text in self?.insertText(text) },
+                                   sendDelete: { [weak self] in self?.deleteBackward() })
+        input.didDismiss = { [weak self] in self?.summonKeyRow(false) }
+        input.canDismiss = { [weak self] in
+            guard let self else { return true }
+            return !self.keyboardSummoned || self.padPresses.isEmpty
+        }
+        addSubview(input)
+        return input
+    }()
+    private var textTapCheck: DispatchWorkItem?
 
     func layoutPhoneViewport(onExternal: Bool, scale: CGFloat) {
         let phone = UIDevice.current.userInterfaceIdiom == .phone && !onExternal
@@ -1512,6 +1527,21 @@ final class StreamLayerUIView: UIView {
         guard gesture.state == .began || gesture.state == .changed else { return }
         phoneViewport.magnify(by: gesture.scale, around: gesture.location(in: self))
         gesture.scale = 1
+    }
+
+    /// Let the host's cursor update after the tap before deciding whether to open the keyboard.
+    private func checkTextCursorAfterTap() {
+        guard touchTrusted, UIDevice.current.userInterfaceIdiom == .phone,
+              GCKeyboard.coalesced == nil else { return }
+        if softKeyboardUp { phoneTextEntry.resetBuffer() }
+        textTapCheck?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            guard let self, self.touchTrusted, self.window != nil,
+                  self.phoneViewport.textCursorVisible, !self.softKeyboardUp else { return }
+            self.setSoftKeyboardVisible(true)
+        }
+        textTapCheck = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: item)
     }
     #else
     override class var layerClass: AnyClass { AVSampleBufferDisplayLayer.self }
@@ -1699,6 +1729,9 @@ final class StreamLayerUIView: UIView {
             self.onTouchEvent?(event)
         }
         mouse.hostPoint = { [weak self] point in self?.hostPoint(from: point) }
+        #if os(iOS)
+        mouse.onPrimaryTap = { [weak self] in self?.checkTextCursorAfterTap() }
+        #endif
         mouse.onKeyboardGesture = { [weak self] show in self?.setSoftKeyboardVisible(show) }
         mouse.onDial = { [weak self] event in self?.onDial?(event) }
         return mouse
@@ -1749,6 +1782,8 @@ final class StreamLayerUIView: UIView {
         pencil.reset() // leaves range → the host lifts anything still inked
         pencilNoted = (false, false)
         #if os(iOS)
+        textTapCheck?.cancel()
+        textTapCheck = nil
         phoneViewport.stop()
         endTouchpadPinch()
         touchTrusted = false
@@ -1791,8 +1826,23 @@ final class StreamLayerUIView: UIView {
     }
     #endif
 
+    /// Use an editable iPhone keyboard for swipe typing while retaining the hardware key chain.
     func setSoftKeyboardVisible(_ visible: Bool) {
         #if os(iOS)
+        if UIDevice.current.userInterfaceIdiom == .phone, GCKeyboard.coalesced == nil, visible {
+            guard !softKeyboardUp else { return }
+            summonKeyRow(true)
+            phoneTextEntry.resetBuffer()
+            phoneTextEntry.inputAccessoryView = keyRow
+            if !phoneTextEntry.becomeFirstResponder() { summonKeyRow(false) }
+            return
+        }
+        if !visible, UIDevice.current.userInterfaceIdiom == .phone, keyboardSummoned,
+           phoneTextEntry.isFirstResponder {
+            summonKeyRow(false)
+            phoneTextEntry.resignFirstResponder()
+            return
+        }
         summonKeyRow(visible)
         // First responder already, beside a hardware keyboard: only the row comes and goes, and
         // the view keeps the key chain it holds for Full Keyboard Access.
