@@ -2,147 +2,184 @@
 	path = plugins/app-ui
 	url = https://github.com/oseanstudio/myStream.git
 	branch = plugins/app-ui
+	shallow = true
 [submodule "plugins/brand"]
 	path = plugins/brand
 	url = https://git.unom.io/unom/brand.git
 	branch = master
+	shallow = true
 [submodule "plugins/punktfunk-plugin-amazon"]
 	path = plugins/punktfunk-plugin-amazon
 	url = https://github.com/oseanstudio/myStream.git
 	branch = plugins/punktfunk-plugin-amazon
+	shallow = true
 [submodule "plugins/punktfunk-plugin-battlenet"]
 	path = plugins/punktfunk-plugin-battlenet
 	url = https://github.com/oseanstudio/myStream.git
 	branch = plugins/punktfunk-plugin-battlenet
+	shallow = true
 [submodule "plugins/punktfunk-plugin-bottles"]
 	path = plugins/punktfunk-plugin-bottles
 	url = https://github.com/oseanstudio/myStream.git
 	branch = plugins/punktfunk-plugin-bottles
+	shallow = true
 [submodule "plugins/punktfunk-plugin-desktop"]
 	path = plugins/punktfunk-plugin-desktop
 	url = https://github.com/oseanstudio/myStream.git
 	branch = plugins/punktfunk-plugin-desktop
+	shallow = true
 [submodule "plugins/punktfunk-plugin-ea"]
 	path = plugins/punktfunk-plugin-ea
 	url = https://github.com/oseanstudio/myStream.git
 	branch = plugins/punktfunk-plugin-ea
+	shallow = true
 [submodule "plugins/punktfunk-plugin-epic"]
 	path = plugins/punktfunk-plugin-epic
 	url = https://github.com/oseanstudio/myStream.git
 	branch = plugins/punktfunk-plugin-epic
+	shallow = true
 [submodule "plugins/punktfunk-plugin-game-slots"]
 	path = plugins/punktfunk-plugin-game-slots
 	url = https://github.com/oseanstudio/myStream.git
 	branch = plugins/punktfunk-plugin-game-slots
+	shallow = true
 [submodule "plugins/punktfunk-plugin-gog"]
 	path = plugins/punktfunk-plugin-gog
 	url = https://github.com/oseanstudio/myStream.git
 	branch = plugins/punktfunk-plugin-gog
+	shallow = true
 [submodule "plugins/punktfunk-plugin-heroic"]
 	path = plugins/punktfunk-plugin-heroic
 	url = https://github.com/oseanstudio/myStream.git
 	branch = plugins/punktfunk-plugin-heroic
+	shallow = true
 [submodule "plugins/punktfunk-plugin-hydra"]
 	path = plugins/punktfunk-plugin-hydra
 	url = https://github.com/oseanstudio/myStream.git
 	branch = plugins/punktfunk-plugin-hydra
+	shallow = true
 [submodule "plugins/punktfunk-plugin-igdb"]
 	path = plugins/punktfunk-plugin-igdb
 	url = https://github.com/oseanstudio/myStream.git
 	branch = plugins/punktfunk-plugin-igdb
+	shallow = true
 [submodule "plugins/punktfunk-plugin-index"]
 	path = plugins/punktfunk-plugin-index
 	url = https://git.unom.io/unom/punktfunk-plugin-index.git
 	branch = main
+	shallow = true
 [submodule "plugins/punktfunk-plugin-itch"]
 	path = plugins/punktfunk-plugin-itch
 	url = https://github.com/oseanstudio/myStream.git
 	branch = plugins/punktfunk-plugin-itch
+	shallow = true
 [submodule "plugins/punktfunk-plugin-libretro"]
 	path = plugins/punktfunk-plugin-libretro
 	url = https://github.com/oseanstudio/myStream.git
 	branch = plugins/punktfunk-plugin-libretro
+	shallow = true
 [submodule "plugins/punktfunk-plugin-lutris"]
 	path = plugins/punktfunk-plugin-lutris
 	url = https://github.com/oseanstudio/myStream.git
 	branch = plugins/punktfunk-plugin-lutris
+	shallow = true
 [submodule "plugins/punktfunk-plugin-play-history"]
 	path = plugins/punktfunk-plugin-play-history
 	url = https://github.com/oseanstudio/myStream.git
 	branch = plugins/punktfunk-plugin-play-history
+	shallow = true
 [submodule "plugins/punktfunk-plugin-playnite"]
 	path = plugins/punktfunk-plugin-playnite
 	url = https://github.com/oseanstudio/myStream.git
 	branch = plugins/punktfunk-plugin-playnite
+	shallow = true
 [submodule "plugins/punktfunk-plugin-rockstar"]
 	path = plugins/punktfunk-plugin-rockstar
 	url = https://github.com/oseanstudio/myStream.git
 	branch = plugins/punktfunk-plugin-rockstar
+	shallow = true
 [submodule "plugins/punktfunk-plugin-rom-manager"]
 	path = plugins/punktfunk-plugin-rom-manager
 	url = https://github.com/oseanstudio/myStream.git
 	branch = plugins/punktfunk-plugin-rom-manager
+	shallow = true
 [submodule "plugins/punktfunk-plugin-romm"]
 	path = plugins/punktfunk-plugin-romm
 	url = https://github.com/oseanstudio/myStream.git
 	branch = plugins/punktfunk-plugin-romm
+	shallow = true
 [submodule "plugins/punktfunk-plugin-rtss"]
 	path = plugins/punktfunk-plugin-rtss
 	url = https://github.com/oseanstudio/myStream.git
 	branch = plugins/punktfunk-plugin-rtss
+	shallow = true
 [submodule "plugins/punktfunk-plugin-stats-black-box"]
 	path = plugins/punktfunk-plugin-stats-black-box
 	url = https://github.com/oseanstudio/myStream.git
 	branch = plugins/punktfunk-plugin-stats-black-box
+	shallow = true
 [submodule "plugins/punktfunk-plugin-steam"]
 	path = plugins/punktfunk-plugin-steam
 	url = https://github.com/oseanstudio/myStream.git
 	branch = plugins/punktfunk-plugin-steam
+	shallow = true
 [submodule "plugins/punktfunk-plugin-steamgriddb"]
 	path = plugins/punktfunk-plugin-steamgriddb
 	url = https://github.com/oseanstudio/myStream.git
 	branch = plugins/punktfunk-plugin-steamgriddb
+	shallow = true
 [submodule "plugins/punktfunk-plugin-ubisoft"]
 	path = plugins/punktfunk-plugin-ubisoft
 	url = https://github.com/oseanstudio/myStream.git
 	branch = plugins/punktfunk-plugin-ubisoft
+	shallow = true
 [submodule "plugins/punktfunk-plugin-virtualhere"]
 	path = plugins/punktfunk-plugin-virtualhere
 	url = https://github.com/oseanstudio/myStream.git
 	branch = plugins/punktfunk-plugin-virtualhere
+	shallow = true
 [submodule "plugins/punktfunk-plugin-waydroid"]
 	path = plugins/punktfunk-plugin-waydroid
 	url = https://github.com/oseanstudio/myStream.git
 	branch = plugins/punktfunk-plugin-waydroid
+	shallow = true
 [submodule "plugins/punktfunk-plugin-windows-games"]
 	path = plugins/punktfunk-plugin-windows-games
 	url = https://github.com/oseanstudio/myStream.git
 	branch = plugins/punktfunk-plugin-windows-games
+	shallow = true
 [submodule "plugins/punktfunk-plugin-xbox"]
 	path = plugins/punktfunk-plugin-xbox
 	url = https://github.com/oseanstudio/myStream.git
 	branch = plugins/punktfunk-plugin-xbox
+	shallow = true
 [submodule "plugins/punktfunk-seats"]
 	path = plugins/punktfunk-seats
 	url = https://github.com/oseanstudio/myStream.git
 	branch = plugins/punktfunk-seats
+	shallow = true
 [submodule "plugins/skia-binaries"]
 	path = plugins/skia-binaries
 	url = https://git.unom.io/unom/skia-binaries.git
 	branch = main
+	shallow = true
 [submodule "plugins/style"]
 	path = plugins/style
 	url = https://github.com/oseanstudio/myStream.git
 	branch = plugins/style
+	shallow = true
 [submodule "plugins/ui"]
 	path = plugins/ui
 	url = https://github.com/oseanstudio/myStream.git
 	branch = plugins/ui
+	shallow = true
 [submodule "plugins/vite-sitemap-plugin"]
 	path = plugins/vite-sitemap-plugin
 	url = https://git.unom.io/unom/vite-sitemap-plugin.git
 	branch = main
+	shallow = true
 [submodule "plugins/website"]
 	path = plugins/website
 	url = https://git.unom.io/unom/website.git
 	branch = main
+	shallow = true

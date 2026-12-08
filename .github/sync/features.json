@@ -1,0 +1,23 @@
+[
+  {
+    "id": "macos-command-control",
+    "commits": ["dbb35e00f3a147b1fb66207f6a1c458ffb41674e"],
+    "baseline": "4923b0a35916da5275cde76bc9540828aea34bf8",
+    "paths": ["clients/apple/Sources", "l10n/messages/apple"],
+    "subject": "(swap|toggle|remap).*(command|cmd).*(control|ctrl)|(swap|toggle|remap).*(control|ctrl).*(command|cmd)"
+  },
+  {
+    "id": "iphone-portrait-zoom",
+    "commits": ["97a8207b8594ff5dc181fd3cff7d2039ec895437"],
+    "baseline": "4923b0a35916da5275cde76bc9540828aea34bf8",
+    "paths": ["clients/apple/Sources"],
+    "subject": "portrait.*(zoom|pinch|follow)|(zoom|pinch|follow).*portrait|cursor.follow.*(zoom|viewport)"
+  },
+  {
+    "id": "iphone-swipe-keyboard",
+    "commits": ["1e482a7fa44760862c4d2d9e39c5db6ceabf2409"],
+    "baseline": "4923b0a35916da5275cde76bc9540828aea34bf8",
+    "paths": ["clients/apple/Sources"],
+    "subject": "(swipe.typ|quickpath|text.cursor|text.focus|focused.*field|tap.*text).*keyboard|keyboard.*(swipe.typ|quickpath|text.cursor|text.focus|focused.*field|tap.*text)"
+  }
+]
