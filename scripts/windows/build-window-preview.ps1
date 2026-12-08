@@ -1,0 +1,32 @@
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)] [string]$RuntimeDirectory,
+    [Parameter(Mandatory)] [string]$OutputFile
+)
+
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.IO.Compression
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$repo = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
+$source = Join-Path $PSScriptRoot 'WindowPreview.cs'
+$messages = Join-Path $repo 'l10n/messages/tools/en.json'
+$compiler = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+$runtime = Join-Path ([IO.Path]::GetTempPath()) ('myStream-runtime-' + [guid]::NewGuid().ToString('N') + '.zip')
+try {
+    $zip = [IO.Compression.ZipFile]::Open($runtime, [IO.Compression.ZipArchiveMode]::Create)
+    try {
+        foreach ($name in @('punktfunk-host.exe', 'punktfunk-capture-worker.exe')) {
+            $path = (Resolve-Path -LiteralPath (Join-Path $RuntimeDirectory $name)).Path
+            $null = [IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+                $zip, $path, $name, [IO.Compression.CompressionLevel]::Optimal)
+        }
+    } finally {
+        $zip.Dispose()
+    }
+    & $compiler /nologo /target:winexe /optimize+ "/out:$OutputFile" /reference:System.Web.Extensions.dll `
+        /reference:System.IO.Compression.dll "/resource:$messages,myStream.messages.json" `
+        "/resource:$runtime,myStream.runtime.zip" $source
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+} finally {
+    if (Test-Path -LiteralPath $runtime -PathType Leaf) { Remove-Item -LiteralPath $runtime }
+}
