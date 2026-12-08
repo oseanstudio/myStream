@@ -4,6 +4,7 @@
 // plays from disk and is listed once; only its saves and firmware follow the RomM identity.
 import type { Registry } from "../registry.js";
 import type { RomCandidate } from "../scanner.js";
+import { platformOfRom } from "./candidates.js";
 import type { Rom } from "./client.js";
 
 const segments = (c: RomCandidate): string[] => c.relPath.split("/");
@@ -27,9 +28,7 @@ export const localCopies = (
 	}
 	const out = new Map<number, RomCandidate>();
 	for (const rom of roms) {
-		const platform = (
-			registry.find(rom.platform_slug) ?? registry.find(rom.platform_fs_slug)
-		)?.id;
+		const platform = platformOfRom(registry, rom)?.id;
 		if (!platform) continue;
 		const key = `${platform}\n${rom.fs_name}`;
 		const hit = byTop.get(key) ?? byOwn.get(key);

@@ -8,6 +8,7 @@ import * as path from "node:path";
 import type { Config, RomRoot } from "@rom-manager/contract";
 import type { Registry } from "../registry.js";
 import type { RomCandidate } from "../scanner.js";
+import { platformOfSlug } from "./candidates.js";
 
 /**
  * Local titles, less those a RomM server's library folder holds that no RomM title links to: what
@@ -130,8 +131,7 @@ export const platformOfFolder =
 	(folder: string): string | undefined => {
 		const hit = known.find((k) => k.folder === folder);
 		return (
-			(hit
-				? (registry.find(hit.slug) ?? registry.find(hit.folder))
-				: undefined) ?? registry.find(folder)
+			(hit ? platformOfSlug(registry, hit.slug, hit.folder) : undefined) ??
+			registry.find(folder)
 		)?.id;
 	};

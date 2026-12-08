@@ -84,6 +84,8 @@ export const RommSave = Schema.Struct({
 	updated_at: maybe(Schema.String),
 	/** Relative to the server: `/api/raw/assets/…`. */
 	download_path: maybe(Schema.String),
+	/** RomM 5.5 files a slotted save, or a snapshot push, in a save channel. */
+	channel_id: maybe(Schema.String),
 });
 export type RommSave = typeof RommSave.Type;
 const trimSave = Schema.decodeUnknownSync(RommSave);
@@ -261,19 +263,6 @@ export const makeClient = (
 		timeout = true,
 		signal?: AbortSignal,
 	) => send("GET", p, extra, timeout, undefined, signal);
-
-	/** A save's bytes as multipart, the way RomM's upload routes take them. */
-	const upload = async (
-		method: "POST" | "PUT",
-		p: string,
-		fileName: string,
-		bytes: Uint8Array,
-	): Promise<RommSave> => {
-		const form = new FormData();
-		form.append("saveFile", new File([bytes], fileName));
-		const res = await send(method, p, {}, true, form);
-		return trimSave(await res.json());
-	};
 
 	const parse = async <T>(res: Response, p: string): Promise<T> => {
 		const buf = await res.arrayBuffer();
@@ -493,12 +482,19 @@ export const makeClient = (
 				{},
 			);
 		},
-		/** Now playing, for RomM's activity view; `false` when the game ended. */
+		/** Now playing, for RomM's activity view; `false` when the game ended. Clearing takes the device in the query. */
 		playing: async (deviceId: string, romId: number, on: boolean) => {
-			await post(on ? "POST" : "DELETE", "/api/activity/heartbeat", {
-				rom_id: romId,
-				device_id: deviceId,
-			});
+			if (on) {
+				await post("POST", "/api/activity/heartbeat", {
+					rom_id: romId,
+					device_id: deviceId,
+				});
+			} else {
+				await send(
+					"DELETE",
+					`/api/activity/heartbeat?${new URLSearchParams({ device_id: deviceId })}`,
+				);
+			}
 		},
 
 		platforms: () => json<RommPlatform[]>("/api/platforms"),
@@ -523,33 +519,6 @@ export const makeClient = (
 		bytes: async (p: string): Promise<Uint8Array> =>
 			new Uint8Array(await (await get(p, {}, false)).arrayBuffer()),
 
-		uploadSave: (
-			romId: number,
-			emulator: string,
-			fileName: string,
-			bytes: Uint8Array,
-			hash: string,
-		) =>
-			upload(
-				"POST",
-				`/api/saves?${new URLSearchParams({ rom_id: String(romId), emulator, content_hash: hash })}`,
-				fileName,
-				bytes,
-			),
-
-		updateSave: (
-			id: number,
-			fileName: string,
-			bytes: Uint8Array,
-			hash: string,
-		) =>
-			upload(
-				"PUT",
-				`/api/saves/${id}?${new URLSearchParams({ content_hash: hash })}`,
-				fileName,
-				bytes,
-			),
-
 		/**
 		 * Every ROM on these platforms, without its files: a folder game lists thousands, and a
 		 * platform of them takes minutes to answer. `romDetail` has one title's files.
@@ -565,8 +534,8 @@ export const makeClient = (
 					order_dir: "asc",
 					with_files: "false",
 					with_char_index: "false",
-					with_filter_values: "false",
 					with_rom_id_index: "false",
+					with_provider_metadata: "false",
 				});
 				for (const id of platformIds) q.append("platform_ids", String(id));
 				const page = await json<{ items?: unknown[]; total?: number | null }>(
