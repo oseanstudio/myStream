@@ -121,6 +121,7 @@ enum MacStreamDock {
             "CFBundleDisplayName": label,
             "CFBundlePackageType": "APPL",
             "CFBundleVersion": "1",
+            "MyStreamApplicationPath": Bundle.main.bundleURL.path,
             "StreamURL": link.urlString
         ]
         try files.createDirectory(at: executable, withIntermediateDirectories: true)
