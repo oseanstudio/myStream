@@ -181,6 +181,18 @@ pub struct WgcSource {
     pub window: Option<proto::WindowTarget>,
 }
 
+/// Windows Graphics Capture lost the window this session shares.
+#[derive(Debug)]
+pub struct SelectedWindowClosed;
+
+impl std::fmt::Display for SelectedWindowClosed {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str("the selected capture window is gone")
+    }
+}
+
+impl std::error::Error for SelectedWindowClosed {}
+
 fn side(v: u32) -> Option<u32> {
     (1..=MAX_SIDE).contains(&v).then_some(v)
 }
@@ -266,7 +278,7 @@ impl Transport for WorkerTransport {
                     news.push(TransportEvent::Resized { width, height });
                 }
                 kind::SOURCE_GONE if self.source.window.is_some() => {
-                    bail!("the selected capture window is gone")
+                    return Err(SelectedWindowClosed.into());
                 }
                 kind::SOURCE_GONE => bail!("capture source {} is gone", self.source.gdi_name),
                 other => tracing::debug!(kind = other, "capture worker: unknown event"),
