@@ -196,7 +196,7 @@ impl Dispatch<ExtDataControlSourceV1, ()> for State {
     ) {
         use ext_data_control_source_v1::Event;
         match event {
-            Event::Send { mime_type, fd } => match super::wayland_to_wire(&mime_type) {
+            Event::Send { mime_type, fd } => match super::paste_wire(&mime_type) {
                 Some(wire) => {
                     let _ = state.tx.send(ClipEvent::Paste {
                         mime: wire.to_string(),

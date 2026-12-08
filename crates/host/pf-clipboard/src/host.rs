@@ -11,6 +11,7 @@
 //! [`windows`] watches `WM_CLIPBOARDUPDATE` and serves via `WM_RENDERFORMAT`.
 //! [`macos`] polls `NSPasteboard`'s change count and writes a client offer once fetched.
 
+mod file_bundle;
 #[cfg(target_os = "linux")]
 mod gamescope;
 /// Pasteboard types ↔ wire MIMEs and the change-count ledger. No AppKit, so its tests also
@@ -314,6 +315,17 @@ pub const WIRE_PNG: &str = "image/png";
 pub const WIRE_JPEG: &str = "image/jpeg";
 /// GIF verbatim; transcoding would drop animation.
 pub const WIRE_GIF: &str = "image/gif";
+pub(super) const FILE_URLS: &str = "text/uri-list";
+#[cfg(not(target_os = "windows"))]
+pub(super) const GNOME_FILES: &str = "x-special/gnome-copied-files";
+
+#[cfg(target_os = "linux")]
+fn paste_wire(mime: &str) -> Option<&str> {
+    match mime {
+        FILE_URLS | GNOME_FILES => Some(mime),
+        _ => wayland_to_wire(mime),
+    }
+}
 
 /// Canonical wire MIME, or `None` for compositor internals (`TARGETS`,
 /// `TIMESTAMP`, `SAVE_TARGETS`). Aliases collapse so the offer list dedups.
@@ -420,6 +432,10 @@ pub fn wayland_offers_for(wire_mimes: &[String]) -> Vec<String> {
             WIRE_PNG => push("image/png"),
             WIRE_JPEG => push("image/jpeg"),
             WIRE_GIF => push("image/gif"),
+            crate::FILE_BUNDLE => {
+                push(FILE_URLS);
+                push(GNOME_FILES);
+            }
             // Uncanonicalized MIME is a client-controlled Wayland string. The generated
             // encoder `unwrap()`s a `CString`; an interior NUL panics. Wire UTF-8 lossy
             // keeps `\0`. Validate here, at the libwayland boundary.

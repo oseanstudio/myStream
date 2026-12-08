@@ -415,6 +415,7 @@ struct Closed {
 /// between arms. One method per arm here, one per inbound message in `inbound.rs`.
 struct ControlTask {
     task: Task,
+    clipboard_files: bool,
     closed: Closed,
     /// First-of-class `warn!` for grant drops: a revoked client spamming the gated messages
     /// must not flood the log.
@@ -560,6 +561,7 @@ impl ControlTask {
         let mut link_tick = tokio::time::interval(std::time::Duration::from_secs(60));
         link_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         ControlTask {
+            clipboard_files: false,
             closed: Closed::default(),
             denied: crate::session_status::GrantDrops::new(task.plane),
             held: task.terms.intent,

@@ -1504,6 +1504,7 @@ final class StreamLayerUIView: UIView {
     private lazy var phoneTextEntry: PhoneTextEntry = {
         let input = PhoneTextEntry(sendText: { [weak self] text in self?.insertText(text) },
                                    sendDelete: { [weak self] in self?.deleteBackward() })
+        input.offerFiles = { [weak self] data in self?.keyRowClient?.offerFiles?(data) == true }
         input.didDismiss = { [weak self] in self?.summonKeyRow(false) }
         input.canDismiss = { [weak self] in
             guard let self else { return true }

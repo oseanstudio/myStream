@@ -17,6 +17,7 @@
 // Phase 1 formats only (text / RTF / HTML / PNG / JPEG / GIF). Files ride Phase 2.
 #if !os(tvOS)
 import Foundation
+import PunktfunkCore
 import os
 
 /// One live session's clipboard bridge. Created by the session model when streaming begins on a
@@ -59,6 +60,9 @@ public final class ClipboardSync: NSObject {
     /// is not a local copy, so no session announces it to its own host.
     private static let hostWrite = OSAllocatedUnfairLock(initialState: -1)
     private var offerSeq: UInt32 = 0
+    private var allowsFileBundles = false
+    private var pendingFileBundle: Data?
+    private var fileOffer: (seq: UInt32, data: Data)?
     private var lastSeenChangeCount = 0
     /// The changeCount of the last pasteboard write WE made (echo suppression, and "do we still
     /// own the pasteboard" on teardown).
@@ -125,12 +129,15 @@ public final class ClipboardSync: NSObject {
 
     // MARK: - Lifecycle
 
-    /// Enable sync with the host and start the drain thread. The host answers the enable with a
-    /// `.state` event (surfaced via `onState`) — `BACKEND_UNAVAILABLE` et al. arrive there.
+    /// Start the clipboard drain. iPhone also asks the host for its file clipboard capability.
     public func start() {
         guard !started else { return }
         started = true
+        #if os(iOS)
+        connection.clipControl(enabled: true, flags: UInt8(PUNKTFUNK_CLIP_FLAG_FILES))
+        #else
         connection.clipControl(enabled: true)
+        #endif
         // Baseline: whatever is on the pasteboard when sync starts is announced immediately — the
         // "copy first, then connect and paste" flow must work.
         stateLock.lock()
@@ -207,16 +214,38 @@ public final class ClipboardSync: NSObject {
 
     // MARK: - Local copy → host (announce)
 
-    /// Announce the local pasteboard's format list when it changed, skipping our own writes and
-    /// concealed/transient pasteboards. Runs on the drain thread.
+    /// Queue only a file bundle the player explicitly picked from the iPhone Paste control.
+    public func offerFiles(_ data: Data) -> Bool {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        guard allowsFileBundles, connection.canUseClipboard, !stopped.isRaised,
+              !data.isEmpty, data.count <= Self.maxTransferBytes else { return false }
+        pendingFileBundle = data
+        checkNow.raise()
+        return true
+    }
+
+    /// Announce changed clipboard metadata or a file bundle selected by the player.
     private func announceIfChanged() {
         let count = pasteboard.changeCount
         stateLock.lock()
+        if allowsFileBundles, let data = pendingFileBundle {
+            pendingFileBundle = nil
+            installedRemote = nil
+            lastSeenChangeCount = count
+            offerSeq &+= 1
+            let seq = offerSeq
+            fileOffer = (seq, data)
+            stateLock.unlock()
+            connection.clipOffer(seq: seq, kinds: [.init(mime: PhoneFileBundle.mime, sizeHint: UInt64(data.count))])
+            return
+        }
         guard count != lastSeenChangeCount else {
             stateLock.unlock()
             return
         }
         lastSeenChangeCount = count
+        fileOffer = nil
         guard count != ownedChangeCount else {
             stateLock.unlock() // our own write (a remote offer) — never echo
             return
@@ -236,9 +265,14 @@ public final class ClipboardSync: NSObject {
 
     // MARK: - Event handling (drain thread)
 
+    /// Apply host clipboard state and dispatch transfers off the event drain.
     private func handle(_ ev: PunktfunkConnection.ClipEvent) {
         switch ev {
         case let .state(enabled, policy, reason):
+            stateLock.lock()
+            allowsFileBundles = enabled && policy & PhoneFileBundle.policy != 0
+            if !allowsFileBundles { pendingFileBundle = nil; fileOffer = nil }
+            stateLock.unlock()
             if let onState {
                 DispatchQueue.main.async { onState(enabled, policy, reason) }
             }
@@ -405,13 +439,7 @@ public final class ClipboardSync: NSObject {
 
     // MARK: - Host paste of our data (serve)
 
-    /// Answer a host paste of our offered data from the live pasteboard. A stale `seq` (the local
-    /// clipboard changed since that announce) is cancelled — never serve mismatched bytes.
-    ///
-    /// Runs on `serves`, not the drain thread: reading the pasteboard can block on a user decision
-    /// (iOS's paste permission alert), and the drain thread has to stay live throughout. The
-    /// pasteboard and the session can both change under that wait, so both are checked again
-    /// once the read returns.
+    /// Serve a live selection or the explicitly offered file bundle for this generation.
     private func serveFetch(reqId: UInt32, seq: UInt32, mime: String) {
         stateLock.lock()
         let count = pasteboard.changeCount
@@ -419,10 +447,14 @@ public final class ClipboardSync: NSObject {
         // updates the change count too, so without it a fetch for our promise would be served by
         // reading that promise — which fetches back from the host and blocks this queue on it.
         let fresh = seq == offerSeq && count == lastSeenChangeCount && installedRemote == nil
+        let staged = allowsFileBundles && fileOffer?.seq == seq ? fileOffer?.data : nil
         stateLock.unlock()
-        guard fresh, !stopped.isRaised,
-              let data = pasteboard.read(wire: mime, unchangedSince: count),
-              !stopped.isRaised, data.count <= Self.maxTransferBytes
+        guard fresh, !stopped.isRaised, connection.canUseClipboard else {
+            connection.clipCancel(id: reqId)
+            return
+        }
+        let data = mime == PhoneFileBundle.mime ? staged : pasteboard.read(wire: mime, unchangedSince: count)
+        guard !stopped.isRaised, connection.canUseClipboard, let data, data.count <= Self.maxTransferBytes
         else {
             connection.clipCancel(id: reqId)
             return

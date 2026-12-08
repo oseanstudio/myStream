@@ -245,8 +245,7 @@ impl ControlTask {
         Ok(())
     }
 
-    /// Clipboard sync on or off, under the operator policy, the live grant and the backend
-    /// ([`resolve_clip_control`]), answered with the state that resolved.
+    /// Resolve the clipboard grant and advertise file bundles only when both peers enable files.
     async fn on_clip_control(&mut self, ctl: ClipControl) -> Step {
         let granted = self.task.session_grants.load(Ordering::Relaxed)
             & punktfunk_core::quic::GRANT_CLIPBOARD
@@ -258,6 +257,9 @@ impl ControlTask {
             ctl,
         );
         self.task.clip_enabled.store(enabled, Ordering::SeqCst);
+        self.clipboard_files = enabled
+            && resolved_policy & punktfunk_core::quic::CLIP_POLICY_FILES != 0
+            && ctl.flags & punktfunk_core::quic::CLIP_FLAG_FILES != 0;
         // Enable re-announces the host clipboard; disable drops our selection. Inert handle:
         // a dropped send is fine.
         let _ = self
@@ -272,13 +274,18 @@ impl ControlTask {
         );
         let state = ClipState {
             enabled,
-            policy: resolved_policy,
+            policy: resolved_policy
+                | if self.clipboard_files {
+                    pf_clipboard::FILE_BUNDLE_POLICY
+                } else {
+                    0
+                },
             reason,
         };
         self.send(&state).await
     }
 
-    /// The WRITE half of CLIPBOARD: a client selection to install on the host clipboard.
+    /// Install a client selection. Only the negotiated file bundle may expose native file paths.
     fn on_clip_offer(&mut self, offer: ClipOffer) -> Step {
         if clip_offer_permitted(
             self.task.session_grants.load(Ordering::Relaxed),
@@ -289,7 +296,17 @@ impl ControlTask {
                 kinds = offer.kinds.len(),
                 "clipboard offer from client"
             );
-            let mimes = offer.kinds.iter().map(|k| k.mime.clone()).collect();
+            let mimes = offer
+                .kinds
+                .into_iter()
+                .filter_map(|kind| match kind.mime.as_str() {
+                    "text/uri-list"
+                    | "x-special/gnome-copied-files"
+                    | "application/x-punktfunk-files" => None,
+                    pf_clipboard::FILE_BUNDLE if !self.clipboard_files => None,
+                    _ => Some(kind.mime),
+                })
+                .collect();
             let _ = self.task.clip.cmd_tx.send(ClipCoordCmd::RemoteOffer {
                 seq: offer.seq,
                 mimes,

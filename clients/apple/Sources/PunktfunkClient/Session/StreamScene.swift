@@ -118,7 +118,8 @@ struct StreamScene: View {
             },
             fire: { [weak model, ring] action, phase in
                 model?.runShortcut(action, phase, pad: nil, ring: ring, confirmEndStream: true)
-            }))
+            },
+            offerFiles: { [weak model] data in model?.offerClipboardFiles(data) == true }))
         #endif
         #if os(visionOS)
         // One path for the whole session: the presenter always draws the texture, which shows

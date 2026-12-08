@@ -27,7 +27,7 @@ use x11rb::protocol::Event;
 use x11rb::rust_connection::{DefaultStream, RustConnection};
 use x11rb::wrapper::ConnectionExt as _;
 
-use super::{ClipEvent, PasteResponder, WIRE_HTML, WIRE_RTF, WIRE_TEXT};
+use super::{ClipEvent, PasteResponder, FILE_URLS, GNOME_FILES, WIRE_HTML, WIRE_RTF, WIRE_TEXT};
 use crate::GamescopeXwayland;
 
 x11rb::atom_manager! {
@@ -40,6 +40,8 @@ x11rb::atom_manager! {
         INCR,
         TEXT_PLAIN: b"text/plain",
         TEXT_PLAIN_UTF8: b"text/plain;charset=utf-8",
+        FILE_URLS: b"text/uri-list",
+        GNOME_FILES: b"x-special/gnome-copied-files",
         PF_CLIP,
     }
 }
@@ -70,6 +72,7 @@ struct Live {
     /// Our selection owner and conversion requestor. Never mapped.
     window: Window,
     atoms: Atoms,
+    has_files: AtomicBool,
 }
 
 #[derive(Default)]
@@ -122,18 +125,19 @@ impl GamescopeClipboard {
         }
     }
 
-    /// Takes `CLIPBOARD` when the offer has text, which is all gamescope keeps. A rich-only offer
-    /// counts; a paste then asks the client for plain text, which it may not have.
+    /// Claim the Xwayland selection for text or explicitly offered file paths.
     pub fn set_offer(&self, wire_mimes: &[String]) -> Result<()> {
         let text = wire_mimes
             .iter()
             .any(|m| matches!(m.as_str(), WIRE_TEXT | WIRE_HTML | WIRE_RTF));
-        if !text {
+        let files = wire_mimes.iter().any(|mime| mime == crate::FILE_BUNDLE);
+        if !text && !files {
             return self.clear_offer();
         }
         let Some(live) = self.live() else {
             return Ok(());
         };
+        live.has_files.store(files, Ordering::SeqCst);
         live.conn
             .set_selection_owner(live.window, live.atoms.CLIPBOARD, x11rb::CURRENT_TIME)?;
         live.conn.flush().context("flush set_selection_owner")
@@ -144,6 +148,7 @@ impl GamescopeClipboard {
         let Some(live) = self.live() else {
             return Ok(());
         };
+        live.has_files.store(false, Ordering::SeqCst);
         let owner = live
             .conn
             .get_selection_owner(live.atoms.CLIPBOARD)?
@@ -265,6 +270,7 @@ impl Live {
             conn,
             window,
             atoms,
+            has_files: AtomicBool::new(false),
         })
     }
 }
@@ -358,7 +364,7 @@ fn serve(
     Ok(())
 }
 
-/// Answer a request for our selection. `true` when it took text, which the client sends later.
+/// Answer for the offered selection. `true` means the client owes data for this request.
 fn answer(
     live: &Arc<Live>,
     req: SelectionRequestEvent,
@@ -378,6 +384,9 @@ fn answer(
     if req.target == atoms.TARGETS {
         let mut list = vec![atoms.TARGETS];
         list.extend(atoms.text());
+        if live.has_files.load(Ordering::SeqCst) {
+            list.extend([atoms.FILE_URLS, atoms.GNOME_FILES]);
+        }
         live.conn.change_property32(
             PropMode::REPLACE,
             req.requestor,
@@ -388,13 +397,19 @@ fn answer(
         notify(&live.conn, req, property)?;
         return Ok(false);
     }
-    if !atoms.text().contains(&req.target) {
+    let mime = if atoms.text().contains(&req.target) {
+        WIRE_TEXT
+    } else if live.has_files.load(Ordering::SeqCst) && req.target == atoms.FILE_URLS {
+        FILE_URLS
+    } else if live.has_files.load(Ordering::SeqCst) && req.target == atoms.GNOME_FILES {
+        GNOME_FILES
+    } else {
         notify(&live.conn, req, x11rb::NONE)?;
         return Ok(false);
-    }
+    };
     let (paste, bytes) = oneshot::channel();
     let _ = tx.send(ClipEvent::Paste {
-        mime: WIRE_TEXT.to_string(),
+        mime: mime.to_string(),
         responder: PasteResponder::Channel(paste),
     });
     // The client answers over the network; the event loop keeps serving meanwhile.

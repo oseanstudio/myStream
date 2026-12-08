@@ -23,10 +23,14 @@ punktfunk-core = { path = "../../core/punktfunk-core", features = ["quic"] }
 anyhow = "1"
 tracing = "0.1"
 quinn = { workspace = true }
+tempfile = "3"
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "time", "macros"] }
 # CF_DIB <-> PNG conversion (winfmt) - most Windows apps paste bitmaps, not the "PNG" format.
 # Unconditional (not windows-gated) so winfmt's pure-conversion unit tests also run on Linux.
 image = { version = "0.25", default-features = false, features = ["png", "bmp", "jpeg", "gif"] }
+
+[target.'cfg(not(target_os = "windows"))'.dependencies]
+url = "2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Mutter's direct RemoteDesktop clipboard is raw D-Bus via `ashpd::zbus` — NOT the xdg

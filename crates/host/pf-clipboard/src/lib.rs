@@ -14,6 +14,11 @@ use std::sync::{Arc, Mutex};
 
 use punktfunk_core::quic::ClipOffer;
 
+/// Optional myStream clipboard representation of files supplied by the client.
+pub const FILE_BUNDLE: &str = "application/x-mystream-file-bundle";
+/// A Files-enabled host can decode the myStream file representation.
+pub const FILE_BUNDLE_POLICY: u8 = 0x04;
+
 /// Per-OS backends and the backend-agnostic [`host::session`] coordinator.
 #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
 pub mod host;
