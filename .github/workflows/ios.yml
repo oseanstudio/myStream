@@ -3,7 +3,7 @@ name: Build iPhone IPA
 on:
   push:
     branches: [main]
-    paths-ignore: ['plugins/**', '.gitmodules', '.github/README.md']
+    paths-ignore: ['plugins/**', '.gitmodules', '.github/README.md', '.github/sync/**', '.github/workflows/upstream.yml']
   workflow_dispatch:
   workflow_call:
     inputs:

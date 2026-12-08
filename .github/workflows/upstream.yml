@@ -73,7 +73,7 @@ jobs:
       - name: Fast-forward main after builds pass
         run: |
           git push origin HEAD:refs/heads/main
-          git push origin --delete "automation/sync-$GITHUB_RUN_ID"
+          git push origin --delete "automation/sync-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
 
   replacements:
     needs: [prepare, promote]
