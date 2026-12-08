@@ -3,12 +3,14 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
@@ -24,18 +26,25 @@ internal static class WindowPreview
     {
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
-        var directory = AppDomain.CurrentDomain.BaseDirectory;
         var messages = LoadMessages();
-        if (!File.Exists(Path.Combine(directory, "punktfunk-host.exe")) ||
-            !File.Exists(Path.Combine(directory, "punktfunk-capture-worker.exe")))
+        string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "myStream");
+        string directory;
+        try
         {
-            MessageBox.Show(messages["tools_window_preview_missing"], "myStream");
+            directory = PrepareRuntime(Path.Combine(root, "Runtime"));
+        }
+        catch (IOException)
+        {
+            MessageBox.Show(messages["tools_window_preview_runtime_failed"], "myStream");
+            return;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            MessageBox.Show(messages["tools_window_preview_runtime_failed"], "myStream");
             return;
         }
 
-        string config = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                                     "myStream", "WindowPreview");
-        Application.Run(new PreviewForm(directory, config, messages));
+        Application.Run(new PreviewForm(directory, Path.Combine(root, "WindowPreview"), messages));
     }
 
     internal static Dictionary<string, string> LoadMessages()
@@ -47,6 +56,43 @@ internal static class WindowPreview
             return catalog.Where(entry => entry.Key.StartsWith("tools_window_preview_", StringComparison.Ordinal))
                           .ToDictionary(entry => entry.Key, entry => (string)entry.Value);
         }
+    }
+
+    internal static string PrepareRuntime(string root)
+    {
+        using (var bundle = Assembly.GetExecutingAssembly().GetManifestResourceStream("myStream.runtime.zip"))
+        using (var sha = SHA256.Create())
+        {
+            if (bundle == null) throw new IOException("missing host and capture worker");
+            string id = BitConverter.ToString(sha.ComputeHash(bundle)).Replace("-", "");
+            string directory = Path.Combine(root, id);
+            Directory.CreateDirectory(directory);
+            bundle.Position = 0;
+            using (var archive = new ZipArchive(bundle, ZipArchiveMode.Read))
+            {
+                ExtractRuntimeFile(archive, directory, "punktfunk-host.exe");
+                ExtractRuntimeFile(archive, directory, "punktfunk-capture-worker.exe");
+            }
+            return directory;
+        }
+    }
+
+    private static void ExtractRuntimeFile(ZipArchive archive, string directory, string name)
+    {
+        string path = Path.Combine(directory, name);
+        if (File.Exists(path)) return;
+        var entry = archive.GetEntry(name);
+        if (entry == null) throw new IOException("missing " + name);
+        string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            using (var input = entry.Open())
+            using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write))
+                input.CopyTo(output);
+            try { File.Move(temp, path); }
+            catch (IOException) { if (!File.Exists(path)) throw; }
+        }
+        finally { File.Delete(temp); }
     }
 }
 

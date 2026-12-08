@@ -14,7 +14,7 @@
 	"tools_window_preview_pair_failed": "Couldn't get a PIN. Try again.",
 	"tools_window_preview_start_failed": "Couldn't start sharing. Close any other myStream preview and try again.",
 	"tools_window_preview_closed": "The shared window closed. Choose an app to share again.",
-	"tools_window_preview_missing": "Extract the full myStream ZIP before opening the app.",
+	"tools_window_preview_runtime_failed": "Couldn't prepare the Windows host. Close myStream and open it again.",
 	"setup_cancelled": "Nothing was changed.",
 	"setup_floor_continue": "Continue anyway?",
 	"setup_punt_not_linux": "This installer is for Linux hosts — Windows: {url}",
