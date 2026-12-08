@@ -46,7 +46,8 @@ jobs:
 
       - name: Sign and package the preview
         run: |
-          app="$RUNNER_TEMP/Punktfunk.xcarchive/Products/Applications/Punktfunk.app"
+          app="$RUNNER_TEMP/Punktfunk.xcarchive/Products/Applications/myStream.app"
+          [[ "$(plutil -extract CFBundleDisplayName raw "$app/Contents/Info.plist")" == myStream ]]
           entitlements="$RUNNER_TEMP/preview.entitlements"
           cp clients/apple/Config/Punktfunk-macOS.entitlements "$entitlements"
           # Without a provisioning profile the client uses the file keychain.

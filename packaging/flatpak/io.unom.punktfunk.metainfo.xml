@@ -6,10 +6,10 @@
   <id>io.unom.punktfunk</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT OR Apache-2.0</project_license>
-  <name>Punktfunk</name>
-  <name xml:lang="de">Punktfunk</name>
-  <name xml:lang="es">Punktfunk</name>
-  <name xml:lang="fr">Punktfunk</name>
+  <name>myStream</name>
+  <name xml:lang="de">myStream</name>
+  <name xml:lang="es">myStream</name>
+  <name xml:lang="fr">myStream</name>
   <summary>Stream your PC's games and desktop</summary>
   <summary xml:lang="de">Spiele und Desktop deines PCs streamen</summary>
   <summary xml:lang="es">Transmite los juegos y el escritorio de tu PC</summary>
