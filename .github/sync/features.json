@@ -29,7 +29,7 @@
   },
   {
     "id": "windows-single-window-capture",
-    "commits": ["505f02e92a356c62aa9ac4d572b51b3ac6def8b7", "0dd9830a986bc239d44e1be0379b0a9d36160c34"],
+    "commits": ["505f02e92a356c62aa9ac4d572b51b3ac6def8b7", "0dd9830a986bc239d44e1be0379b0a9d36160c34", "f07aecd9690eb4f649bf0787714fe0896238cc2a"],
     "baseline": "4923b0a35916da5275cde76bc9540828aea34bf8",
     "paths": ["crates/host/punktfunk-capture-worker", "crates/host/punktfunk-host/src/windows"],
     "subject": "(single[- ](app|window)|app(lication)?[- ]window|window[- ]only).*(capture|stream)|(capture|stream).*(single[- ](app|window)|app(lication)?[- ]window|window[- ]only)|createforwindow"
