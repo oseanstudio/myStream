@@ -32,10 +32,10 @@ jobs:
 
       - name: Build the native core
         env:
-          BUILD_IOS: '1'
+          BUILD_IOS: device
           CODESIGN_IDENTITY: '-'
         run: |
-          rustup target add aarch64-apple-darwin x86_64-apple-darwin aarch64-apple-ios aarch64-apple-ios-sim
+          rustup target add aarch64-apple-ios
           bash scripts/build-xcframework.sh
 
       - name: Archive for iPhone
