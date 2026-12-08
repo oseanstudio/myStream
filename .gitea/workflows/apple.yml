@@ -457,7 +457,7 @@ jobs:
             -skipMacroValidation -skipPackagePluginValidation \
             MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD_NUM" \
             CODE_SIGNING_ALLOWED=NO
-          APP="$RUNNER_TEMP/Punktfunk-macos.xcarchive/Products/Applications/Punktfunk.app"
+          APP="$RUNNER_TEMP/Punktfunk-macos.xcarchive/Products/Applications/myStream.app"
           # Sandboxed Developer ID: sign with the SAME macOS entitlements the App Store build
           # uses. codesign won't expand $(AppIdentifierPrefix) — resolve it to the team prefix.
           RESOLVED="$RUNNER_TEMP/macos.entitlements"
@@ -584,7 +584,7 @@ jobs:
             CODE_SIGN_STYLE=Automatic \
             DEVELOPMENT_TEAM="$TEAM_ID"
           # App Review rejects an Accessibility event tap (guideline 2.4.5); never upload one.
-          MAS_BIN="$RUNNER_TEMP/Punktfunk-macos-appstore.xcarchive/Products/Applications/Punktfunk.app/Contents/MacOS/Punktfunk"
+          MAS_BIN="$RUNNER_TEMP/Punktfunk-macos-appstore.xcarchive/Products/Applications/myStream.app/Contents/MacOS/myStream"
           if nm -u "$MAS_BIN" | grep -qE '_AXIsProcessTrusted|_CGEventTapCreate'; then
             echo "::error::App Store build links an Accessibility trust check or event tap (guideline 2.4.5)"
             exit 1

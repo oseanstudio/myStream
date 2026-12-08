@@ -31,7 +31,7 @@ sleep_s() { perl -e "select(undef,undef,undef,$1)"; }
 
 # A Punktfunk client streaming to another machine: running now would change its desktop.
 client_streaming() {
-    for pid in $(pgrep -f "Punktfunk.app/Contents/MacOS/Punktfunk"); do
+    for pid in $(pgrep -f "myStream.app/Contents/MacOS/myStream"); do
         if lsof -nP -i -a -p "$pid" 2>/dev/null | grep -- '->' |
             grep -vqE -- '->(127\.0\.0\.1|\[::1\])'; then
             return 0

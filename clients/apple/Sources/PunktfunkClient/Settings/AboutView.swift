@@ -105,7 +105,7 @@ struct AboutView: View {
     private var identity: some View {
         VStack(spacing: 10) {
             AppIconView(side: Self.iconSide)
-            Text("Punktfunk")
+            Text("myStream")
                 .font(.geist(Self.nameFont, .bold, relativeTo: .largeTitle))
             Text(Self.versionLine)
                 .font(.geist(Self.versionFont, relativeTo: .callout))

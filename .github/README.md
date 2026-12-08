@@ -5,7 +5,7 @@ myStream is an Osean Studio downstream of [Punktfunk](https://git.unom.io/unom/p
 ## Builds
 
 - [iPhone previews](https://github.com/oseanstudio/myStream/releases?q=ios-&expanded=true) contain an unsigned device IPA. Download `myStream-iOS.ipa` and install it with AltStore, SideStore, or Sideloadly using your Apple account. GitHub builds the IPA. Your sideloading tool signs and installs it.
-- [Mac previews](https://github.com/oseanstudio/myStream/releases?q=macos-&expanded=true) contain `Punktfunk.app` for Apple Silicon and Intel, with an ad hoc test signature.
+- [Mac previews](https://github.com/oseanstudio/myStream/releases?q=macos-&expanded=true) contain `myStream.app` for Apple Silicon and Intel, with an ad hoc test signature.
 - [Host previews](https://github.com/oseanstudio/myStream/releases?q=hosts-&expanded=true) provide executables for Windows x64, macOS Apple Silicon, and Linux x64. Follow the upstream setup guide for host drivers, permissions, and pairing.
 - On Mac, **Input → Swap Command and Control** uses the existing Modifier keys mapping. On iPhone, stay in portrait and pinch the stream to zoom. The viewport follows the host pointer. A tap on a text cursor can open the iPhone keyboard, and the keyboard supports swipe typing and pasting text. Three-finger swipe up still opens it manually.
 

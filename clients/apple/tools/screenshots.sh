@@ -96,7 +96,7 @@ shoot_macos() {
     -destination platform=macOS -derivedDataPath "$dd" -skipMacroValidation \
     CODE_SIGNING_ALLOWED=NO build >/dev/null \
     || die "macOS: xcodebuild failed"
-  local bin="$dd/Build/Products/Debug/Punktfunk.app/Contents/MacOS/Punktfunk"
+  local bin="$dd/Build/Products/Debug/myStream.app/Contents/MacOS/myStream"
   [ -x "$bin" ] || die "build produced no $bin"
 
   for scene in "${SCENES[@]}"; do
