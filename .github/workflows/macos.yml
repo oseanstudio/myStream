@@ -27,6 +27,13 @@ jobs:
           ref: ${{ inputs.revision || github.sha }}
           persist-credentials: false
 
+      - name: Validate the Mac helpers
+        run: |
+          for helper in myStreamDockLauncher myStreamUpdater; do
+            xcrun --sdk macosx swiftc -parse-as-library -typecheck \
+              -target arm64-apple-macos14.0 "scripts/macos/$helper.swift"
+          done
+
       - name: Build the native core
         env:
           CODESIGN_IDENTITY: '-'
@@ -46,7 +53,14 @@ jobs:
 
       - name: Sign and package the preview
         run: |
-          app="$RUNNER_TEMP/Punktfunk.xcarchive/Products/Applications/Punktfunk.app"
+          applications="$RUNNER_TEMP/Punktfunk.xcarchive/Products/Applications"
+          app="$applications/myStream.app"
+          mv "$applications/Punktfunk.app" "$app"
+          /usr/libexec/PlistBuddy -c 'Set :CFBundleName myStream' "$app/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Set :CFBundleDisplayName myStream' "$app/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c "Add :MyStreamSourceRevision string $(git rev-parse --short=12 HEAD)" "$app/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c "Add :MyStreamBuildDate string $(date -u +%Y-%m-%dT%H:%M:%SZ)" "$app/Contents/Info.plist"
+          bash scripts/macos/build-dock-launcher.sh "$app"
           entitlements="$RUNNER_TEMP/preview.entitlements"
           cp clients/apple/Config/Punktfunk-macOS.entitlements "$entitlements"
           # Without a provisioning profile the client uses the file keychain.

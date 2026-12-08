@@ -242,6 +242,8 @@ pub fn run(opts: Options) -> Result<()> {
             capture::capture_virtual_output(
                 vout,
                 capture::VirtualCaptureRequest {
+                    #[cfg(windows)]
+                    window: None,
                     output: want,
                     codec: Some(opts.codec),
                     encoder: resolved.clone(),

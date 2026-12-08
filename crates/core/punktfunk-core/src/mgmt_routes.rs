@@ -117,6 +117,7 @@ pub fn paired_may_access(method: &str, path: &str) -> bool {
                 | "/api/v1/actions"
                 // The screen picker: this device's pick, and which device streams each head.
                 | "/api/v1/display/targets"
+                | "/api/v1/stream-sources"
                 // Rosters are not on this lane: they name every other paired device. Library
                 // GET is; POST/PUT/DELETE stay token-only via this exact-path match.
                 | "/api/v1/library"

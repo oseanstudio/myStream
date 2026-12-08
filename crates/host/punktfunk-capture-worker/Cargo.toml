@@ -54,6 +54,7 @@ windows = { version = "0.62", features = [
     "Win32_System_WinRT_Graphics_Capture",
     # Per-monitor awareness, so the capture item and the output are both in real pixels.
     "Win32_UI_HiDpi",
+    "Win32_UI_WindowsAndMessaging",
 ] }
 
 # The x86-64-only backends, as the driver turns them on.

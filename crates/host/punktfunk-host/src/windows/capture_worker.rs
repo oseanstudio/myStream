@@ -16,16 +16,15 @@ use windows::Win32::Foundation::{SetHandleInformation, HANDLE, HANDLE_FLAGS, HAN
 use windows::Win32::Security::SECURITY_ATTRIBUTES;
 use windows::Win32::System::Pipes::CreatePipe;
 use windows::Win32::System::Threading::{
-    CreateProcessAsUserW, DeleteProcThreadAttributeList, InitializeProcThreadAttributeList,
-    UpdateProcThreadAttribute, CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT,
-    EXTENDED_STARTUPINFO_PRESENT, LPPROC_THREAD_ATTRIBUTE_LIST, PROCESS_INFORMATION,
-    PROC_THREAD_ATTRIBUTE_HANDLE_LIST, STARTF_USESTDHANDLES, STARTUPINFOEXW,
+    CreateProcessAsUserW, CreateProcessW, DeleteProcThreadAttributeList,
+    InitializeProcThreadAttributeList, UpdateProcThreadAttribute, CREATE_NO_WINDOW,
+    CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT, LPPROC_THREAD_ATTRIBUTE_LIST,
+    PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, STARTF_USESTDHANDLES, STARTUPINFOEXW,
 };
 
 const WORKER_EXE: &str = "punktfunk-capture-worker.exe";
 
-/// The worker's image: beside this one, where the installer puts both. The directory is one
-/// the user cannot write, which is what makes running it with their token safe.
+/// Use the worker beside the host so the installed pair shares a protocol version.
 fn worker_exe() -> Result<PathBuf> {
     let exe = std::env::current_exe()
         .context("locate the host executable")?
@@ -66,12 +65,19 @@ fn keep(end: &OwnedHandle) -> Result<()> {
     .context("SetHandleInformation")
 }
 
-/// Start a capture worker as the signed-in user of this process's session. Fails when nobody
-/// is signed in: there is then no desktop a worker could capture.
+/// Start a worker on the interactive desktop. A foreground window preview uses its own token.
 pub(crate) fn spawn() -> Result<pf_capture::WorkerProcess> {
     let exe = worker_exe()?;
-    let primary = super::interactive::session_user_token()?;
-    let env = super::interactive::user_env_block(&primary, &[]);
+    let primary = if crate::window_capture::enabled()
+        && super::interactive::current_process_session_id()? != 0
+    {
+        None
+    } else {
+        Some(super::interactive::session_user_token()?)
+    };
+    let env = primary
+        .as_ref()
+        .map(|token| super::interactive::user_env_block(token, &[]));
 
     // (child reads, host writes), (host reads, child writes), (host reads, child's stderr).
     let (requests_child, requests) = pipe()?;
@@ -124,27 +130,44 @@ pub(crate) fn spawn() -> Result<pf_capture::WorkerProcess> {
     .collect();
     let cwd = exe.parent().map(|d| HSTRING::from(d.as_os_str()));
     let mut pi = PROCESS_INFORMATION::default();
-    // SAFETY: `primary` is the live primary token; `cmd`, `desktop`, `cwd` and `env` are
-    // NUL-terminated locals that outlive the call (`env` doubly so); `si` is a whole
-    // STARTUPINFOEXW whose list is initialised above; `pi` is a live out-param.
+    let flags = CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT;
+    let cwd = cwd.as_ref().map_or(PCWSTR::null(), |d| PCWSTR(d.as_ptr()));
+    let env = env.as_ref().map(|bytes| bytes.as_ptr().cast());
+    // SAFETY: the owned token and NUL-terminated buffers outlive both calls. The initialized
+    // startup handle list limits inheritance to the three pipe ends in either launch.
     let created = listed.and_then(|()| unsafe {
-        CreateProcessAsUserW(
-            Some(*primary),
-            None,
-            Some(PWSTR(cmd.as_mut_ptr())),
-            None,
-            None,
-            true,
-            CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT,
-            Some(env.as_ptr().cast()),
-            cwd.as_ref().map_or(PCWSTR::null(), |d| PCWSTR(d.as_ptr())),
-            &si.StartupInfo,
-            &mut pi,
-        )
+        let cmd = Some(PWSTR(cmd.as_mut_ptr()));
+        match &primary {
+            Some(primary) => CreateProcessAsUserW(
+                Some(**primary),
+                None,
+                cmd,
+                None,
+                None,
+                true,
+                flags,
+                env,
+                cwd,
+                &si.StartupInfo,
+                &mut pi,
+            ),
+            None => CreateProcessW(
+                None,
+                cmd,
+                None,
+                None,
+                true,
+                flags,
+                None,
+                cwd,
+                &si.StartupInfo,
+                &mut pi,
+            ),
+        }
     });
     // SAFETY: `list` was initialised above and is not used after this.
     unsafe { DeleteProcThreadAttributeList(list) };
-    created.context("CreateProcessAsUserW (capture worker)")?;
+    created.context("start the interactive capture worker")?;
     // SAFETY: the launch succeeded, so both handles in `pi` are this frame's alone.
     let (process, _thread) = unsafe {
         (

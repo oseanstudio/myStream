@@ -174,8 +174,7 @@ pub(super) struct Launch {
     pub(super) client_label: String,
 }
 
-/// The library launch, before the display opens. Its prep guard, waiting row and audio
-/// policy are held to the session's end. A game the join dropped is refused onto `outcome`.
+/// Hold a library launch's prep, wait and audio policy through the session.
 pub(super) async fn launch_session(
     scope: &mut SessionScope,
     who: &Admitted,
@@ -204,6 +203,16 @@ pub(super) async fn launch_session(
             height: n.welcome.mode.height,
         }),
     };
+    if crate::window_capture::enabled() {
+        return Ok(Launch {
+            target: None,
+            command: None,
+            claim: None,
+            stamp: None,
+            owner,
+            client_label,
+        });
+    }
     #[cfg(test)]
     super::tests::fail_at_launch(&conn, scope.life())?;
     if n.launch_dropped {

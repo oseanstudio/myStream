@@ -743,6 +743,8 @@ fn open_gs_mirror_source(
     crate::capture::capture_virtual_output(
         vout,
         crate::capture::VirtualCaptureRequest {
+            #[cfg(windows)]
+            window: None,
             output: plan.output_format(&cfg.encoder),
             codec: Some(plan.codec),
             encoder: cfg.encoder.clone(),
@@ -966,6 +968,8 @@ fn gs_capture_output(
     let mut capturer = capture::capture_virtual_output(
         vout,
         capture::VirtualCaptureRequest {
+            #[cfg(windows)]
+            window: None,
             output: plan.output_format(&cfg.encoder),
             codec: Some(plan.codec),
             encoder: cfg.encoder.clone(),
