@@ -742,6 +742,8 @@ fn attach_pipeline(
             screen,
             gamescope_cursor: plan.gamescope_cursor,
             mirrored: plan.mirrored,
+            #[cfg(windows)]
+            window: terms.window,
             #[cfg(target_os = "macos")]
             framing: intent.framing(),
         },

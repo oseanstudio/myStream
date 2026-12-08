@@ -2710,8 +2710,7 @@ struct Admission {
     session: Option<crate::native_pairing::SessionCountGuard>,
 }
 
-/// Resolve the client's grants before starting a stream. An idle window preview accepts pairing
-/// but has no source to stream until the operator picks a window.
+/// Resolve the client's grants before streaming. A preview accepts only paired viewers.
 async fn admit(
     host: &SessionHost,
     fp_hex: Option<&str>,
@@ -2747,7 +2746,10 @@ async fn admit(
         };
         host.np.note_session(fp_hex, platform);
     }
-    if grants & GRANT_LAUNCH == 0 && first.hello.launch.is_some() {
+    if grants & GRANT_LAUNCH == 0
+        && first.hello.launch.is_some()
+        && !crate::window_capture::remote()
+    {
         close_rejected(
             conn,
             punktfunk_core::reject::RejectReason::LaunchNotPermitted,
@@ -2760,7 +2762,7 @@ async fn admit(
             close_rejected(conn, punktfunk_core::reject::RejectReason::AccessExpired).await;
             anyhow::bail!("window capture requires a paired client");
         }
-        if first.hello.launch.is_some() {
+        if !crate::window_capture::remote() && first.hello.launch.is_some() {
             close_rejected(
                 conn,
                 punktfunk_core::reject::RejectReason::LaunchNotPermitted,
@@ -2769,7 +2771,7 @@ async fn admit(
             anyhow::bail!("window capture requires an app selected on the host");
         }
         #[cfg(windows)]
-        if crate::window_capture::selection()?.is_none() {
+        if !crate::window_capture::remote() && crate::window_capture::selection()?.is_none() {
             close_rejected(conn, punktfunk_core::reject::RejectReason::SetupFailed).await;
             anyhow::bail!("no window selected for capture");
         }

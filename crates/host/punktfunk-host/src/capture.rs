@@ -182,6 +182,8 @@ pub(crate) struct VirtualCaptureRequest {
     pub screen: u8,
     pub gamescope_cursor: bool,
     pub mirrored: bool,
+    #[cfg(windows)]
+    pub window: Option<pf_driver_proto::worker::WindowTarget>,
     #[cfg(target_os = "macos")]
     pub framing: Option<(punktfunk_core::video_fit::VideoFit, (u32, u32))>,
 }

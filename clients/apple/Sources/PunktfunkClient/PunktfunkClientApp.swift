@@ -52,7 +52,7 @@ struct PunktfunkClientApp: App {
     }
 
     var body: some Scene {
-        WindowGroup("Punktfunk", id: Self.mainSceneID) {
+        WindowGroup("myStream", id: Self.mainSceneID) {
             // Pin the whole app's tint to the brand purple explicitly — the asset-catalog accent
             // resolution is environment/timing-sensitive and can fall back to system blue. Wraps the
             // screenshot harness too, so captured screens are on-brand.
@@ -121,6 +121,15 @@ struct PunktfunkClientApp: App {
             }
         }
         .defaultSize(width: 720, height: 540)
+        WindowGroup(String(localized: L10n.appleStreamSourcesWindow),
+                    id: MacStreamTarget.sceneID, for: MacStreamTarget.self) { $target in
+            if let target {
+                ContentView(remoteStream: target)
+                    .tint(.brand)
+                    .navigationTitle(target.title)
+            }
+        }
+        .defaultSize(width: 960, height: 600)
         Settings {
             // A separate scene: tint and font do not cross scene boundaries, so both are applied
             // again here. Without them the window falls back to the asset accent and system type.

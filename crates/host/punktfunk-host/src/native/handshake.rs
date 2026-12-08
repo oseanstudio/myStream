@@ -626,6 +626,8 @@ pub(in crate::native) struct SessionTerms {
     screen: Option<ScreenEcho>,
     /// The screen this session wants ([`session_screen`]), which every open re-checks.
     pub(in crate::native) wanted: Option<crate::vdisplay::policy::DisplayTarget>,
+    #[cfg(windows)]
+    pub(in crate::native) window: Option<pf_driver_proto::worker::WindowTarget>,
     /// The topology its own screen opens under ([`session_screen`]); rebuilds reuse it.
     pub(in crate::native) topology: Option<crate::vdisplay::policy::Topology>,
     /// The role the Welcome states ([`role_echo`]).
@@ -669,7 +671,24 @@ pub(super) async fn negotiate(
     if crate::window_capture::enabled() {
         use punktfunk_core::quic::{VIDEO_CAP_10BIT, VIDEO_CAP_444, VIDEO_CAP_HDR};
         hello.video_caps &= !(VIDEO_CAP_10BIT | VIDEO_CAP_444 | VIDEO_CAP_HDR);
+        hello.launch = None;
     }
+    #[cfg(windows)]
+    let window = if crate::window_capture::enabled() {
+        let id = n.first.hello.launch.clone();
+        match tokio::task::spawn_blocking(move || crate::window_capture::select(id.as_deref()))
+            .await?
+        {
+            Ok(window) => window,
+            Err(error) => {
+                super::close_rejected(n.conn, punktfunk_core::reject::RejectReason::SetupFailed)
+                    .await;
+                return Err(error);
+            }
+        }
+    } else {
+        None
+    };
     // The encoder this handshake advertises and the session keeps; `resolved` is the profile.
     let encoder = crate::encode::resolve();
     // Pairing ran before this future: a client here is paired, or the host is `--open`.
@@ -820,6 +839,8 @@ pub(super) async fn negotiate(
         audio_kbps: 0,
         screen,
         wanted,
+        #[cfg(windows)]
+        window,
         topology,
         role,
         display_mm,
@@ -889,7 +910,6 @@ async fn session_screen(
             matches!(n.source, Punktfunk1Source::Virtual) && !joined,
             "single-window capture requires an independent native session"
         );
-        crate::window_capture::target()?;
         return tokio::task::spawn_blocking(|| {
             let inventory = pf_win_display::display_events::snapshot_or_query();
             let head = inventory
@@ -2475,6 +2495,8 @@ pub(crate) mod tests {
             audio_kbps: 0,
             screen: None,
             wanted: None,
+            #[cfg(windows)]
+            window: None,
             topology: None,
             role: None,
             display_mm: None,
