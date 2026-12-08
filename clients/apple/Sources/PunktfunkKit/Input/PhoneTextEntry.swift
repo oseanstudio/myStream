@@ -1,5 +1,6 @@
 #if os(iOS)
 import UIKit
+import UniformTypeIdentifiers
 
 /// An offscreen editing buffer gives the system keyboard a place to commit swipe input.
 final class PhoneTextEntry: UITextView, UITextViewDelegate {
@@ -12,12 +13,13 @@ final class PhoneTextEntry: UITextView, UITextViewDelegate {
     init(sendText: @escaping (String) -> Void, sendDelete: @escaping () -> Void) {
         self.sendText = sendText
         self.sendDelete = sendDelete
-        super.init(frame: CGRect(x: -2, y: -2, width: 1, height: 1), textContainer: nil)
+        super.init(frame: CGRect(x: 0, y: 0, width: 1, height: 1), textContainer: nil)
         backgroundColor = .clear
         textColor = .clear
         tintColor = .clear
         accessibilityElementsHidden = true
         autocapitalizationType = .none
+        pasteConfiguration = UIPasteConfiguration(acceptableTypeIdentifiers: [UTType.plainText.identifier])
         delegate = self
     }
 
@@ -29,6 +31,29 @@ final class PhoneTextEntry: UITextView, UITextViewDelegate {
     func resetBuffer() {
         sent = ""
         text = ""
+    }
+
+    /// A system Paste control reads the clipboard only when the player taps it.
+    func accessory(with keyRow: UIView?) -> UIInputView {
+        let config = UIPasteControl.Configuration()
+        config.displayMode = .iconOnly
+        let paste = UIPasteControl(configuration: config)
+        paste.target = self
+        let row = UIStackView(arrangedSubviews: [keyRow ?? UIView(), paste])
+        row.alignment = .center
+        row.spacing = 8
+        row.translatesAutoresizingMaskIntoConstraints = false
+        let height = max(44, keyRow?.intrinsicContentSize.height ?? 0)
+        let accessory = UIInputView(frame: CGRect(x: 0, y: 0, width: 0, height: height),
+                                    inputViewStyle: .keyboard)
+        accessory.addSubview(row)
+        NSLayoutConstraint.activate([
+            row.leadingAnchor.constraint(equalTo: accessory.leadingAnchor, constant: 8),
+            row.trailingAnchor.constraint(equalTo: accessory.trailingAnchor, constant: -8),
+            row.topAnchor.constraint(equalTo: accessory.topAnchor),
+            row.bottomAnchor.constraint(equalTo: accessory.bottomAnchor),
+        ])
+        return accessory
     }
 
     override func deleteBackward() {

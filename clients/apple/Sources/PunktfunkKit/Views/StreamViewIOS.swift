@@ -1833,7 +1833,7 @@ final class StreamLayerUIView: UIView {
             guard !softKeyboardUp else { return }
             summonKeyRow(true)
             phoneTextEntry.resetBuffer()
-            phoneTextEntry.inputAccessoryView = keyRow
+            phoneTextEntry.inputAccessoryView = phoneTextEntry.accessory(with: keyRow)
             if !phoneTextEntry.becomeFirstResponder() { summonKeyRow(false) }
             return
         }
