@@ -174,6 +174,7 @@
           "host"
         ],
         "summary": "Exchange a device signature for a token",
+        "description": "A device on an older key moves to a stronger one here: the exchange its current key signs\nregisters `next_key`.",
         "operationId": "postDeviceToken",
         "requestBody": {
           "content": {
@@ -197,7 +198,7 @@
             }
           },
           "401": {
-            "description": "Unknown device, stale nonce, or a bad signature",
+            "description": "Unknown device, stale nonce, or a bad signature. A key that signed correctly hears a `code`: `device_key_moved` when the device moved to a newer key, `device_access_expired` when its access ended. Any key of a kind this host no longer accepts hears `device_key_retired`, before its signature is checked.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1176,7 +1177,7 @@
           "display"
         ],
         "summary": "Arrange virtual displays",
-        "description": "Persist per-identity-slot `(x, y)` offsets and switch the layout to manual. Applies on the next\nconnect (a live group re-applies on its next acquire). Locks current effective behavior into\nexplicit fields so arranging never silently changes keep-alive/topology/conflict/identity.\nSee `design/display-management.md`.",
+        "description": "Persist per-identity-slot `(x, y)` offsets and switch the layout to manual. Screens on a Linux\ndesktop move at once; on Windows the layout applies at the group's next change. Locks current\neffective behavior into explicit fields so arranging never silently changes\nkeep-alive/topology/conflict/identity. See `design/display-management.md`.",
         "operationId": "setDisplayLayout",
         "requestBody": {
           "content": {
@@ -1571,7 +1572,7 @@
           "display"
         ],
         "summary": "Set the display-management policy",
-        "description": "Persists (validated + clamped). Applies on the next connect/teardown; a running session keeps\nthe display it opened on. `keep_alive: forever` pins until `POST /display/release`.",
+        "description": "Persists (validated + clamped). Applies on the next connect/teardown; a running session keeps\nthe display it opened on. `keep_alive: forever` pins until `POST /display/release`. Switching\nthe layout from manual to automatic arranges the screens on a Linux desktop again at once.",
         "operationId": "setDisplaySettings",
         "requestBody": {
           "content": {
@@ -12469,6 +12470,7 @@
           "display_index",
           "x",
           "y",
+          "scale",
           "topology"
         ],
         "properties": {
@@ -12516,6 +12518,11 @@
             "type": "string",
             "description": "`WIDTHxHEIGHT@HZ`."
           },
+          "scale": {
+            "type": "number",
+            "format": "double",
+            "description": "The compositor's scale for it: its desktop size is `mode` over this. 1 where positions\nare pixels (Windows) or a point is a pixel (macOS)."
+          },
           "sessions": {
             "type": "integer",
             "format": "int32",
@@ -12538,7 +12545,7 @@
           "x": {
             "type": "integer",
             "format": "int32",
-            "description": "Desktop-space top-left (auto-row or manual layout)."
+            "description": "Desktop-space top-left. On Linux and macOS where the compositor has it, in\n`/display/monitors`' space; on Windows and gamescope where the host computes it, in the\ngroup's own space."
           },
           "y": {
             "type": "integer",
@@ -17406,7 +17413,7 @@
       },
       "LayoutMode": {
         "type": "string",
-        "description": "Arrangement in desktop space. Computed only in `layout::arrange`: `/display/state`, the\nWindows manager and Linux position apply (KWin, Hyprland, sway, niri) consume it.",
+        "description": "Arrangement in desktop space. On Linux the registry's pass places each display and\n`/display/state` reads where it put them; the Windows manager applies `layout::arrange`.",
         "enum": [
           "auto-row",
           "manual"
@@ -18145,6 +18152,11 @@
             "example": 1,
             "minimum": 0
           },
+          "key_algorithm": {
+            "type": "string",
+            "description": "The algorithm of the key the device proves itself with: `p256`, `p384` or `mldsa87`. A\ndevice on `p256` moves off it on its next connect from an app or page of 0.49 or newer;\none that has not moved by 1.0.0 pairs again. Always sent; a host before 0.49 sends none.",
+            "example": "mldsa87"
+          },
           "last_seen_unix": {
             "type": [
               "integer",
@@ -18356,6 +18368,24 @@
             "format": "int64",
             "description": "The file's size after the write.",
             "minimum": 0
+          }
+        }
+      },
+      "NextKey": {
+        "type": "object",
+        "description": "A device's next key, proven by its own signature over the exchange's message.",
+        "required": [
+          "device_key",
+          "signature"
+        ],
+        "properties": {
+          "device_key": {
+            "type": "string",
+            "description": "Base64 SPKI of a P-384 or ML-DSA-87 public key."
+          },
+          "signature": {
+            "type": "string",
+            "description": "Base64 signature by that key over the same message as the request's `signature`."
           }
         }
       },
@@ -22193,7 +22223,11 @@
           },
           "fingerprint": {
             "type": "string",
-            "description": "The device's own fingerprint, so a client can show which identity it is using."
+            "description": "The device's own fingerprint, so a client can show which identity it is using. It stays\nthe fingerprint of the key the device paired with after the device moves to a next key."
+          },
+          "next_key": {
+            "type": "boolean",
+            "description": "The host took the request's `next_key`: the device signs with that key from now on.\nAlways sent; a host before 0.49 sends none."
           },
           "token": {
             "type": "string",
@@ -22212,7 +22246,18 @@
         "properties": {
           "device_key": {
             "type": "string",
-            "description": "Base64 SPKI of the device's P-256 public key — the same bytes it paired with, whose\nSHA-256 the host stored."
+            "description": "Base64 SPKI of the device's public key: P-256, P-384 or ML-DSA-87. The key it paired\nwith, or the one it moved to with `next_key`."
+          },
+          "next_key": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NextKey",
+                "description": "A P-384 or ML-DSA-87 key to move this device to. Its first exchange makes it the\ndevice's key, and the key it replaces proves nothing from then on."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "nonce": {
             "type": "string",
@@ -22220,7 +22265,7 @@
           },
           "signature": {
             "type": "string",
-            "description": "Base64 ECDSA-P256-SHA256 signature, ASN.1 DER, over the same message the control stream\nuses: context, the host's identity fingerprint, then the nonce."
+            "description": "Base64 signature over the same message the control stream uses: context, the host's\nidentity fingerprint, then the nonce. ECDSA is ASN.1 DER, P-256 with SHA-256 and P-384\nwith SHA-384. ML-DSA-87 has an empty context."
           }
         }
       },
@@ -22645,16 +22690,24 @@
             "type": "boolean",
             "description": "`allowPooling: true` is a `TypeError` when combined with `serverCertificateHashes`, so a\nclient must pass this. Stated here because a browser that ignores it fails at Web PKI\nvalidation with no useful error."
           },
+          "browser_cert_der": {
+            "type": "string",
+            "description": "The browser key's certificate — the key that verifies `browser_sig`."
+          },
+          "browser_sig": {
+            "type": "string",
+            "description": "The ECDSA-P384-SHA384 signature (ASN.1 DER) by the host's browser key. This field and the\nfour after it are always sent; a host before 0.49 sends none of them."
+          },
           "cert_hash_sha256": {
             "type": "string",
-            "description": "Lowercase hex SHA-256 of the leaf certificate DER — the bytes that go in\n`serverCertificateHashes[0].value`."
+            "description": "Lowercase hex SHA-256 of the leaf certificate DER — the bytes that go in\n`serverCertificateHashes[0].value`. The certificate is ECDSA P-384."
           },
           "cert_hash_sig": {
             "type": [
               "string",
               "null"
             ],
-            "description": "Hex ECDSA-P256-SHA256 signature (ASN.1 DER) by the host's long-lived native identity over\n`\"punktfunk-wt-cert-v1:\" + cert_hash_sha256`. Absent when that identity is not a P-256\nkey. A browser that has paired MUST check this; one that has not cannot, and does not."
+            "description": "The ECDSA-P256-SHA256 signature (ASN.1 DER) by the host's P-256 identity. A browser that\npins that identity MUST check this; one that has not paired cannot, and does not."
           },
           "expires_at": {
             "type": "integer",
@@ -22667,13 +22720,25 @@
               "string",
               "null"
             ],
-            "description": "Base64 DER of the native identity's leaf certificate — the key that verifies\n`cert_hash_sig`. A browser hashes it and compares with the fingerprint it stored at\npairing; trusting it without that check would defeat the whole exercise."
+            "description": "The P-256 identity's certificate — the key that verifies `cert_hash_sig`."
+          },
+          "mldsa_cert_der": {
+            "type": "string",
+            "description": "The ML-DSA-87 identity's certificate — the key that verifies `mldsa_sig`."
+          },
+          "mldsa_sig": {
+            "type": "string",
+            "description": "The ML-DSA-87 signature by the host's ML-DSA-87 identity."
           },
           "port": {
             "type": "integer",
             "format": "int32",
             "description": "UDP port the plane listens on. Not the management port, and not the native plane's.",
             "minimum": 0
+          },
+          "rollover_sig": {
+            "type": "string",
+            "description": "The P-256 identity's ECDSA-P256-SHA256 signature (ASN.1 DER) over\n`\"punktfunk-wt-pin-v1:\"` + the lowercase hex SHA-256 of `browser_cert_der` + that of\n`mldsa_cert_der`. A browser that pins the P-256 identity moves its pin to those two keys\non it."
           }
         }
       },

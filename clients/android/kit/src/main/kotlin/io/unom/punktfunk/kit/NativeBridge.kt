@@ -19,6 +19,12 @@ object NativeBridge {
     external fun nativeGenerateIdentity(): String
 
     /**
+     * Mint this device's ML-DSA-87 identity, in [nativeGenerateIdentity]'s form, or `""` on error.
+     * Kept beside the P-256 one (`IdentityStore`), and handed to every connect with it.
+     */
+    external fun nativeGenerateIdentityMldsa87(): String
+
+    /**
      * Connect as [ConnectRequest.toJson] describes. Returns an opaque session handle, or `0` on
      * failure ([nativeTakeLastError] says why). Pair with exactly one [nativeClose].
      */
@@ -73,6 +79,13 @@ object NativeBridge {
 
     /** 64-hex SHA-256 of the cert the host presented on [handle]; valid after a successful connect. */
     external fun nativeHostFingerprint(handle: Long): String
+
+    /**
+     * The host's ML-DSA-87 pin the connect on [handle] learned: 33 bytes, `1` (pending: the next
+     * connect dials it) or `2` (confirmed: this connect ran on it), then the pin. Null: nothing
+     * learned, keep what is saved. Read with [io.unom.punktfunk.kit.security.parsePqPin].
+     */
+    external fun nativePqPin(handle: Long): ByteArray?
 
     /** The session on [handle] started on a screen another device opened and sized. */
     external fun nativeSharesScreen(handle: Long): Boolean
@@ -135,15 +148,19 @@ object NativeBridge {
     external fun nativeLaunchRefusal(handle: Long): String
 
     /**
-     * Run the SPAKE2 PIN ceremony, presenting [certPem]/[keyPem]. Returns the host's verified
-     * fingerprint (64-hex) to persist + pin, or `""` on failure (wrong PIN / MITM / unreachable).
-     * Blocking — call off the main thread.
+     * Run the SPAKE2 PIN ceremony, presenting [certPem]/[keyPem] and offering the ML-DSA-87
+     * identity [pqCertPem]/[pqKeyPem] when both are set. Returns the host's verified fingerprint
+     * (64-hex) to persist + pin, then, when the host answered the offer, ` 1 ` (pending) or ` 2 `
+     * (confirmed) and its ML-DSA-87 pin (64-hex): `parsePaired` reads it. `""` on failure (wrong
+     * PIN / MITM / unreachable). Blocking — call off the main thread.
      */
     external fun nativePair(
         host: String,
         port: Int,
         certPem: String,
         keyPem: String,
+        pqCertPem: String,
+        pqKeyPem: String,
         pin: String,
         name: String,
     ): String
@@ -151,8 +168,8 @@ object NativeBridge {
     /**
      * Ask for access with no PIN and wait (up to `pf_client_core::trust::REQUEST_ACCESS_TIMEOUT`)
      * for the host's operator to approve. [pinHex] is the host's advertised fingerprint; a host
-     * that advertised none pairs by PIN, and `""` comes back for it at once. Otherwise returns the
-     * host's fingerprint (64-hex) to persist as paired, or `""` with the cause in
+     * that advertised none pairs by PIN, and `""` comes back for it at once. Otherwise returns
+     * what [nativePair] does, to persist as paired, or `""` with the cause in
      * [nativeTakeLastError]. Never streams. Blocking — call off the main thread.
      */
     external fun nativeRequestAccess(
@@ -160,6 +177,8 @@ object NativeBridge {
         port: Int,
         certPem: String,
         keyPem: String,
+        pqCertPem: String,
+        pqKeyPem: String,
         pinHex: String,
         name: String,
     ): String
@@ -299,6 +318,26 @@ object NativeBridge {
      * per host serves every call. Blocking; never on the main thread.
      */
     external fun nativeMgmtRequest(
+        host: String,
+        port: Int,
+        certPem: String,
+        keyPem: String,
+        pinHex: String,
+        method: String,
+        path: String,
+        contentType: String,
+        body: ByteArray,
+        timeoutMs: Int,
+    ): ByteArray?
+
+    /**
+     * [nativeMgmtRequest]'s arguments, sent over HTTPS to the host's management port on core's
+     * pinned TLS, which Android's own has no ML-DSA-87 certificates to match. The reply as two
+     * bytes of big-endian status, then its body; `[0, 0]` when the host is not the pinned one;
+     * null when it did not answer. At most four calls to one host run at once, and the rest wait.
+     * Blocking; never on the main thread.
+     */
+    external fun nativeHttpsRequest(
         host: String,
         port: Int,
         certPem: String,
@@ -538,6 +577,14 @@ object NativeBridge {
      * decoder service hung, and only a restart of the device brings it back. `false` on `0`.
      */
     external fun nativeVideoDecoderStuck(handle: Long): Boolean
+
+    /**
+     * Whether the stream's current mode has shown no picture: `0` it has, or it is too soon to
+     * say; `1` frames have arrived at it for 5 s and none decoded; `2` every decoder configuration
+     * at it was refused. A new mode starts over. Only the MediaCodec lane reports it, so a
+     * PyroWave session reads `0`, as does a `0` handle.
+     */
+    external fun nativeVideoNoPicture(handle: Long): Int
 
     /**
      * The background keep-alive's video drain: pop access units and discard them while no decode

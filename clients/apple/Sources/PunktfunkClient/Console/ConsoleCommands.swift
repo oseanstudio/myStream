@@ -198,20 +198,25 @@ extension ConsoleModel {
             pushSpeed(key, ["Failed": String(localized: L10n.appleTrustNoIdentity)])
             return
         }
-        let pin = host(fp: fp, addr: addr, port: port)?.pinnedSHA256
+        let saved = host(fp: fp, addr: addr, port: port)
+        let pin = saved?.pinnedSHA256
         Task.detached(priority: .userInitiated) { [weak self] in
+            let pq = saved.flatMap { ClientIdentityStore.pqTrust(for: $0) }
             let conn: PunktfunkConnection
             do {
                 // A diagnostic session: probes only.
                 conn = try PunktfunkConnection(
                     host: addr, port: port, width: 1280, height: 720, refreshHz: 60,
-                    pinSHA256: pin, identity: identity,
+                    pinSHA256: pin, identity: identity, pq: pq,
                     deliveryFlags: PunktfunkConnection.deliveryProbeOnly)
             } catch {
                 await self?.pushSpeed(key, ["Failed": L10n.appleSpeedtestUnreachableBody(address: addr)])
                 return
             }
             defer { conn.close() }
+            // This connect may have moved the host's ML-DSA-87 pin: keep it.
+            let learned = conn.pqPin
+            if let saved { await self?.store.keepPQPin(saved.id, learned) }
             await self?.pushSpeed(key, "Measuring")
             // The whole check, reported once: the ceiling, the clean round and the findings.
             guard let r = conn.networkCheck() else {
@@ -618,8 +623,8 @@ extension ConsoleModel {
     private func pair(addr: String, port: UInt16, pin: String, deviceName: String, req: Any) {
         bridge.push(.pair, ConsoleJSON.pairBusy(req))
         accessRequest = UUID() // a request still waiting answers no screen now
-        ceremony.run(host: addr, port: port, pin: pin, clientName: deviceName) { [weak self] cert in
-            self?.paired(addr: addr, port: port, cert: cert, req: req)
+        ceremony.run(host: addr, port: port, pin: pin, clientName: deviceName) { [weak self] host in
+            self?.paired(addr: addr, port: port, as: host, req: req)
         }
     }
 
@@ -639,13 +644,14 @@ extension ConsoleModel {
                     guard let pin else { throw PunktfunkClientError.invalidPin }
                     let identity = try ClientIdentityStore.shared.loadForPairing()
                     return try PunktfunkKit.requestAccess(
-                        host: addr, port: port, identity: identity, pinSHA256: pin, name: name)
+                        host: addr, port: port, identity: identity,
+                        pq: ClientIdentityStore.pqIdentity(), pinSHA256: pin, name: name)
                 }
             }.value
             guard let self, accessRequest == token else { return }
             switch result {
-            case .success(let cert):
-                paired(addr: addr, port: port, cert: cert, req: req)
+            case .success(let host):
+                paired(addr: addr, port: port, as: host, req: req)
             case .failure(let error):
                 let hostName = host(fp: "", addr: addr, port: port)?.displayName ?? addr
                 let why = ConnectOffer.failureMessage(
@@ -656,15 +662,15 @@ extension ConsoleModel {
         }
     }
 
-    /// Pin `cert` and tell the Pair screen that sent `req`. The record is the one a command
-    /// naming `cert` at `addr:port` means (`ConsoleJSON.host`), else the advert there, saved as
-    /// a tap on it would.
-    private func paired(addr: String, port: UInt16, cert: Data, req: Any) {
-        let fp = cert.map { String(format: "%02x", $0) }.joined()
+    /// Pin what the pairing gave and tell the Pair screen that sent `req`. The record is the one
+    /// a command naming that fingerprint at `addr:port` means (`ConsoleJSON.host`), else the
+    /// advert there, saved as a tap on it would.
+    private func paired(addr: String, port: UInt16, as paired: PairedHost, req: Any) {
+        let fp = paired.fingerprint.map { String(format: "%02x", $0) }.joined()
         let host = self.host(fp: fp, addr: addr, port: port)
             ?? saveAdvert(addr: addr, port: port, fp: fp)
-        store.pin(host.id, fingerprint: cert)
-        actions.paired(host, cert)
+        store.pin(host.id, fingerprint: paired.fingerprint, pqPin: paired.pqPin)
+        actions.paired(host, paired)
         bridge.push(.pair, ConsoleJSON.pairPaired(req, key: fp))
         pushHosts()
     }

@@ -37,6 +37,7 @@ pub mod mgmt;
 mod pad_mouse;
 mod pad_touch;
 mod pairing;
+pub use self::pairing::PairedHost;
 mod planes;
 mod probe;
 mod pump;
@@ -325,6 +326,9 @@ pub struct NativeClient {
     worker: Option<std::thread::JoinHandle<()>>,
     /// SHA-256 of the cert the host presented. A TOFU caller (`pin = None`) persists this.
     pub host_fingerprint: [u8; 32],
+    /// What this connect changed of the host's ML-DSA-87 pin ([`ConnectParams::pq`]), for the
+    /// embedder to keep. `None`: nothing.
+    pub pq_pin: Option<PqPin>,
     /// Host-resolved compositor. `Auto` = older host. Clients pin the capture mouse mode on a
     /// Gamescope host.
     pub resolved_compositor: CompositorPref,
@@ -505,7 +509,8 @@ fn send_recovery(shared: &ClientShared, ask: RecoveryAsk) {
         RecoveryAsk::Rfi(first, last) => {
             let _ = send_rfi(shared, first, last);
         }
-        RecoveryAsk::Keyframe => shared.ask_keyframe(),
+        RecoveryAsk::Keyframe => shared.ask_keyframe(None),
+        RecoveryAsk::AnchorFailed(anchor) => shared.ask_keyframe(Some(anchor)),
         RecoveryAsk::StarvedKeyframe => shared.ask_starved_keyframe(),
         RecoveryAsk::None => {}
     }
@@ -652,6 +657,9 @@ pub struct ConnectParams {
     pub pin: Option<[u8; 32]>,
     /// PEM cert + PKCS#8 key ([`endpoint::generate_identity`]); `None` = anonymous.
     pub identity: Option<(String, String)>,
+    /// This client's ML-DSA-87 identity and what it holds of the host's ML-DSA-87 pin. A held
+    /// pin is dialed only beside `pin`; a dial that presents `identity` offers this identity.
+    pub pq: Option<PqTrust>,
     /// Settings preset this dial names; the host shows it and hands it to hooks, the stream is
     /// unchanged. `None` names none.
     pub preset: Option<crate::quic::SessionPreset>,
@@ -701,6 +709,33 @@ pub struct ConnectParams {
 /// sooner: approval, a refusal, or its own timeout.
 pub const APPROVAL_WAIT: Duration = Duration::from_secs(10 * 60);
 
+/// This client's ML-DSA-87 identity and what it holds of one host's ML-DSA-87 pin.
+#[derive(Clone, Debug)]
+pub struct PqTrust {
+    /// PEM cert + PKCS#8 key ([`endpoint::generate_identity_mldsa87`]).
+    pub identity: (String, String),
+    /// The host's pin. `None`: a dial on P-256 offers this identity for the host to hold.
+    pub host_pin: Option<PqPin>,
+}
+
+/// A host's ML-DSA-87 certificate fingerprint as this client holds it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PqPin {
+    /// The host answered this client's offer. A dial tries it first, and the host's P-256
+    /// certificate once when that fails.
+    Pending([u8; 32]),
+    /// A connect succeeded on it. It is the only certificate this host is dialed on.
+    Confirmed([u8; 32]),
+}
+
+impl PqPin {
+    pub fn fingerprint(self) -> [u8; 32] {
+        match self {
+            PqPin::Pending(fp) | PqPin::Confirmed(fp) => fp,
+        }
+    }
+}
+
 impl ConnectParams {
     /// A plain dial to `host:port` at (up to) `mode`, giving up after `timeout`.
     pub fn new(host: impl Into<String>, port: u16, mode: Mode, timeout: Duration) -> Self {
@@ -733,6 +768,7 @@ impl ConnectParams {
             name: None,
             pin: None,
             identity: None,
+            pq: None,
             preset: None,
             probe_only: false,
             profile: None,
@@ -909,6 +945,7 @@ impl NativeClient {
                 && welcome.bitrate_kbps > 0,
             asked_444,
             host_fingerprint: negotiated.host_fingerprint,
+            pq_pin: negotiated.pq_pin,
             resolved_compositor: welcome.compositor,
             resolved_gamepad: welcome.gamepad,
             requested_gamepad,
@@ -1006,7 +1043,11 @@ impl NativeClient {
     /// to, so a rate change alone leaves its scale in place.
     pub fn request_mode(&self, mode: Mode) -> Result<()> {
         self.ctrl_tx
-            .try_send(CtrlRequest::Mode(mode, None))
+            .try_send(CtrlRequest::Mode(
+                mode,
+                None,
+                crate::quic::DisplaySize::Kept,
+            ))
             .map_err(|_| PunktfunkError::Closed)
     }
 
@@ -1015,7 +1056,29 @@ impl NativeClient {
     pub fn request_mode_view(&self, mode: Mode, view: Option<(u32, u32)>) -> Result<()> {
         let view = view.unwrap_or((mode.width, mode.height));
         self.ctrl_tx
-            .try_send(CtrlRequest::Mode(mode, Some(view)))
+            .try_send(CtrlRequest::Mode(
+                mode,
+                Some(view),
+                crate::quic::DisplaySize::Kept,
+            ))
+            .map_err(|_| PunktfunkError::Closed)
+    }
+
+    /// A mode switch for a picture that changed size on the glass, as a resized window or one
+    /// moved to another screen does. `display_mm` is the size it has at `mode`, measured as
+    /// [`ConnectParams::display_mm`] is, and the host scales its desktop for it. `view` is
+    /// [`Reconfigure::view`]: `None` keeps the host's view while the size stays, a view the
+    /// size of `mode` clears it. Another mode on the same glass is [`Self::request_mode`].
+    ///
+    /// [`Reconfigure::view`]: crate::quic::Reconfigure::view
+    pub fn request_mode_sized(
+        &self,
+        mode: Mode,
+        view: Option<(u32, u32)>,
+        display_mm: crate::quic::DisplaySize,
+    ) -> Result<()> {
+        self.ctrl_tx
+            .try_send(CtrlRequest::Mode(mode, view, display_mm))
             .map_err(|_| PunktfunkError::Closed)
     }
 
@@ -1839,8 +1902,9 @@ impl NativeClient {
         self.planes.rumble_sched.set_quirks(pad, quirks);
     }
 
-    /// Pad HID output ([`HidOutput`]): DualSense lightbar / LEDs / adaptive triggers, and the
-    /// raw reports a Steam Controller backend sends back for passthrough.
+    /// Pad HID output ([`HidOutput`]): DualSense lightbar / LEDs / adaptive triggers, the raw
+    /// reports a Steam Controller backend sends back for passthrough, and a virtual Switch Pro's
+    /// rumble reports.
     pub fn next_hidout(&self, timeout: Duration) -> Result<HidOutput> {
         pull(&self.planes.hidout, timeout)
     }
@@ -2510,7 +2574,8 @@ mod probe_tests {
         let (server, _socket) = rt
             .block_on(async {
                 let addr = "127.0.0.1:0".parse().unwrap();
-                endpoint::server_shared(addr, &cert, &key, endpoint::DEFAULT_IDLE_TIMEOUT, &alpns)
+                let certs = endpoint::host_certs_minting_mldsa87(&cert, &key).unwrap();
+                endpoint::server_shared(addr, certs, endpoint::DEFAULT_IDLE_TIMEOUT, &alpns)
             })
             .unwrap();
         let port = server.local_addr().unwrap().port();
@@ -2721,7 +2786,8 @@ mod host_port_tests {
         let alpns = [crate::quic::v2::registry::ALPN];
         let (host, _media) = {
             let _in_rt = rt.enter();
-            endpoint::server_shared((v6, 0).into(), &cert, &key, idle, &alpns).unwrap()
+            let certs = endpoint::host_certs_minting_mldsa87(&cert, &key).unwrap();
+            endpoint::server_shared((v6, 0).into(), certs, idle, &alpns).unwrap()
         };
         let port = host.local_addr().unwrap().port();
         rt.spawn(async move {

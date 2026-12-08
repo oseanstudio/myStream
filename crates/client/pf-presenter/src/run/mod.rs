@@ -445,8 +445,9 @@ struct StreamState {
     mode_period_ns: u64,
     /// Smoothing: one present per latch slot, aimed a measured margin ahead.
     slots: crate::slot_pick::SlotPick,
-    /// `(pts, aimed latch)` of presents awaiting their glass stamp; 0 = not slot-aimed.
-    aimed: std::collections::VecDeque<(u64, u64)>,
+    /// `(pts, aimed latch, sent)` of presents awaiting their glass stamp; an aimed latch of
+    /// 0 = not slot-aimed.
+    aimed: std::collections::VecDeque<(u64, u64, u64)>,
     /// The pace step's memory: the slot mark and what holds the front frame.
     pace: pace_step::PaceState,
     last_displayed_ns: u64,
@@ -694,6 +695,18 @@ fn window_panel_mm(window: &sdl3::video::Window) -> Option<(u32, u32)> {
     {
         let display = window.get_display().and_then(|d| d.get_name()).ok()?;
         crate::display_size::panel_mm(&display, &crate::display_size::connected_edids())
+    }
+}
+
+/// The size in millimetres of display `display`'s panel, from its EDID. `None` when the panel
+/// states none, or no single connector is the display's.
+fn display_panel_mm(display: &sdl3::video::Display) -> Option<(u32, u32)> {
+    #[cfg(windows)]
+    return crate::display_size::edid_size_mm(&crate::win32::display_edid(display)?);
+    #[cfg(target_os = "linux")]
+    {
+        let name = display.get_name().ok()?;
+        crate::display_size::panel_mm(&name, &crate::display_size::connected_edids())
     }
 }
 
