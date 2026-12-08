@@ -84,6 +84,7 @@ struct PunktfunkClientApp: App {
             .font(.geist(29, relativeTo: .body))
             #elseif os(macOS)
             .font(.geist(13, relativeTo: .body))
+            .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
             #else
             .font(.geist(17, relativeTo: .body))
             #endif
@@ -91,6 +92,7 @@ struct PunktfunkClientApp: App {
         // The Stream menu: the menu bar on macOS, the app menu on iPad and Vision Pro. tvOS has
         // neither.
         #if os(macOS)
+        .handlesExternalEvents(matching: ["*"])
         .commands {
             StreamCommands()
             MacNavigationCommands()
