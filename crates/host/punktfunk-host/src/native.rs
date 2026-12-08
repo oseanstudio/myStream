@@ -335,7 +335,8 @@ pub(crate) async fn serve(
     // The door places every connect and runs no session, so it opens no audio, input or display
     // and the senders below reach nobody.
     let door = pf_paths::seat::role().is_door();
-    let desktop_controls = !door && !crate::window_capture::enabled();
+    let window_preview = crate::window_capture::enabled();
+    let desktop_controls = !door && !window_preview;
     // A sinkless capturer handed session to session (`AudioCapSlot`, `park_audio_capture`).
     let audio_cap: AudioCapSlot = Arc::new(std::sync::Mutex::new(None));
     // Host-lifetime injector shared by every session: a portal session per stream session can
@@ -364,14 +365,14 @@ pub(crate) async fn serve(
     // Failure logs once and leaves pads working without pad audio. A seat's pad endpoints come
     // from its listener's enumerator; the box-wide ones are the console host's.
     #[cfg(target_os = "windows")]
-    if desktop_controls && !pf_paths::seat::role().is_seat_host() {
+    if !window_preview && !pf_paths::seat::role().is_seat_host() {
         crate::audio::pad_endpoint::provision_at_startup(true);
     }
     // Windows: mint "Punktfunk Speakers/Microphone" (Valve streaming drivers). Best-effort;
     // without Steam's drivers the wiring plan keeps its name-based ladder. The Speakers hide
     // between captures, so Windows never defaults to the silent sink on its own.
     #[cfg(target_os = "windows")]
-    if desktop_controls {
+    if !window_preview {
         crate::audio::minted::provision_at_startup(true);
     }
     // Debounced TV-session restore on idle, not per-disconnect. Dropping this stops it.
