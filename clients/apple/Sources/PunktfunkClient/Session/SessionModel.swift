@@ -507,6 +507,11 @@ final class SessionModel: ObservableObject {
         // Main actor: a screen read. HDR is advertised only to a display that presents it.
         let displayHDR = NativeDisplay.presentsHDR
         let unlocking = unlock != nil
+        #if os(iOS)
+        let phoneViewport = NativeDisplay.screen.traitCollection.userInterfaceIdiom == .phone
+        #else
+        let phoneViewport = false
+        #endif
         Task.detached(priority: .userInitiated) {
             // PunktfunkConnection.init blocks on the QUIC handshake — keep it off the main
             // actor. The persistent identity is presented on every connect so a paired
@@ -522,7 +527,8 @@ final class SessionModel: ObservableObject {
                 effective, mode: mode, displayHDR: displayHDR,
                 pyroWave: MetalWaveletDecoder.supported, av1: AV1.hardwareDecodeSupported,
                 hw444EightBit: Stage444Probe.hwDecode444_8bit,
-                hw444TenBit: Stage444Probe.hwDecode444_10bit)
+                hw444TenBit: Stage444Probe.hwDecode444_10bit,
+                phoneViewport: phoneViewport)
             let connectLine = "connect \(host.displayName) \(host.address):\(host.port) "
                 + "mode=\(offer.width)x\(offer.height)@\(offer.hz) "
                 + "view=\(view.map { "\($0.width)x\($0.height)" } ?? "-") "

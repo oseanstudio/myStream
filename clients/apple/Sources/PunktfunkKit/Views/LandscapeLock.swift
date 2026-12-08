@@ -1,12 +1,9 @@
-// Phones hold landscape under the stream and the console: both are landscape layouts.
+// The phone console holds landscape until its stream opens.
 
 #if os(iOS)
 import UIKit
 
-/// Holds a phone's screen in landscape while the console shows or the stream's picture does.
-/// Tablets and other large screens stay free, and a monitor that takes the picture frees the
-/// phone. A landscape-only answer also overrides the system portrait lock. The app delegate asks
-/// `mask(for:)` on every rotation, so the screen size is read live: a fold or unfold re-decides.
+/// Locks the phone console to landscape. A stream follows the phone's orientation.
 @MainActor
 public enum LandscapeLock {
     /// Under this shorter screen side, in points, a screen is a phone's. The smallest iPad is 744.
@@ -28,11 +25,12 @@ public enum LandscapeLock {
         return .landscape
     }
 
+    /// Only a phone showing the console outside a stream needs the lock.
     private static func holds(_ scene: UIWindowScene) -> Bool {
         let size = scene.screen.bounds.size
         guard scene.session.role == .windowApplication, min(size.width, size.height) < phoneSide
         else { return false }
-        return console || (streaming && ExternalDisplay.shared.screen == nil)
+        return console && !streaming
     }
 
     /// Ask every app scene again. One that now holds turns to landscape at once.
