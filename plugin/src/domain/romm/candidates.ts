@@ -52,9 +52,27 @@ export interface RommCandidates {
 	skipped: Skipped[];
 }
 
-/** The registry platform a RomM title is on, by its slug or its folder. */
+/** Arcade set platforms that RomM 5.5 lists apart; RomM 5.4 listed each of them as `arcade`. */
+const ARCADE_SETS: ReadonlySet<string> = new Set([
+	"mame",
+	"mame-advmame",
+	"fbneo",
+	"fba",
+]);
+
+/** The registry platform of a RomM slug: by the slug, its folder, then `arcade` for a set. */
+export const platformOfSlug = (
+	registry: Registry,
+	slug: string,
+	folder: string,
+) =>
+	registry.find(slug) ??
+	registry.find(folder) ??
+	(ARCADE_SETS.has(slug) ? registry.find("arcade") : undefined);
+
+/** The registry platform a RomM title is on. */
 export const platformOfRom = (registry: Registry, rom: Rom) =>
-	registry.find(rom.platform_slug) ?? registry.find(rom.platform_fs_slug);
+	platformOfSlug(registry, rom.platform_slug, rom.platform_fs_slug);
 
 /**
  * Every ROM of a server as a candidate. A ROM on a system the registry lacks, one RomM lost from

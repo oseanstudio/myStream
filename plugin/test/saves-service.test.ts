@@ -383,6 +383,15 @@ describe("saves between two hosts through RomM", () => {
 		expect(server.rows).toHaveLength(2);
 	});
 
+	test("a slotless save in a RomM save channel stays with the client that synced it", async () => {
+		const server = makeServer();
+		server.legacy(7, "OLD-SAVE.tar", bytes("a snapshot"));
+		Object.assign(server.rows[0] ?? {}, { channel_id: "c1" });
+		const b = hostDeps(server, "B");
+		await b.cycle();
+		expect(server.rows).toHaveLength(1);
+	});
+
 	test("a host that has an older-format save already counts as synced, not in conflict", async () => {
 		const server = makeServer();
 		server.legacy(7, "OLD-SAVE.tar", bytes("same"));

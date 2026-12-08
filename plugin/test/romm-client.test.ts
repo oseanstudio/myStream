@@ -59,8 +59,25 @@ describe("client", () => {
 		expect(calls.length).toBe(2);
 		expect(calls[0]).toContain("platform_ids=3&platform_ids=4");
 		expect(calls[0]).toContain("with_files=false");
+		expect(calls[0]).toContain("with_provider_metadata=false");
 		expect(calls[0]?.endsWith(" Bearer rmm_x")).toBe(true);
 		expect("sha1_hash" in (roms[0] as object)).toBe(false);
+	});
+
+	test("now playing clears with the device in the query", async () => {
+		const seen: string[] = [];
+		const fetchImpl: Fetch = async (url, init) => {
+			seen.push(`${init.method} ${url} ${init.body ?? ""}`);
+			return new Response(null, { status: 204 });
+		};
+		await makeClient("https://romm.lan", "rmm_x", fetchImpl).playing(
+			"dev-1",
+			7,
+			false,
+		);
+		expect(seen).toEqual([
+			"DELETE https://romm.lan/api/activity/heartbeat?device_id=dev-1 ",
+		]);
 	});
 
 	test("a refused token and a redirect say what to fix", async () => {

@@ -311,7 +311,8 @@ const clearConflict = (deps: SaveDeps, id: string) =>
  * Saves this plugin uploaded before slots existed sit on the server without one, which RomM never
  * pairs. Each is copied into the slot of its name once, as a copy no device synced, so every host
  * is offered it. A host that holds the same save already (compared file by file: the old plugin
- * wrote times into its tars) sends its own copy instead and counts as synced.
+ * wrote times into its tars) sends its own copy instead and counts as synced. A row in a save
+ * channel has no slot either, but another client's sync owns it: it stays as it is.
  */
 const adoptLegacy = (
 	s: SaveSession,
@@ -326,6 +327,7 @@ const adoptLegacy = (
 		const legacy = rows.filter(
 			(r: RommSave) =>
 				!r.slot &&
+				!r.channel_id &&
 				(!r.emulator || r.emulator === s.emulator) &&
 				r.download_path &&
 				!slotted.has(r.file_name),

@@ -4,6 +4,7 @@ import type { DetectedEmulator } from "../src/domain/emulators.js";
 import { computeDesired } from "../src/domain/reconcile.js";
 import {
 	externalIdFor,
+	platformOfRom,
 	players,
 	romIdOf,
 	rommCandidates,
@@ -170,6 +171,15 @@ describe("RomM titles in the library", () => {
 				(a) => a.value === "/dl/ps2/7/Okami (USA).iso",
 			),
 		).toBe(true);
+	});
+
+	test("an arcade set RomM 5.5 lists apart still plays as arcade; a board does not", () => {
+		const r = reg([RA]);
+		const on = (slug: string) =>
+			platformOfRom(r, rom({ platform_slug: slug, platform_fs_slug: slug }));
+		expect(on("fbneo")?.id).toBe("arcade");
+		expect(on("mame")?.id).toBe("arcade");
+		expect(on("naomi")).toBeUndefined();
 	});
 
 	test("what cannot be listed is reported, never silently dropped", () => {
