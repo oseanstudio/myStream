@@ -34,6 +34,12 @@ jobs:
               -target arm64-apple-macos14.0 "scripts/macos/$helper.swift"
           done
 
+      - name: Test preview identity migration storage
+        run: |
+          store=clients/apple/Sources/PunktfunkClient/Stores/MacPreviewIdentityStorage.swift
+          xcrun --sdk macosx swiftc -parse-as-library "$store" scripts/macos/test-preview-identity-storage.swift -o "$RUNNER_TEMP/test-preview-identity-storage"
+          "$RUNNER_TEMP/test-preview-identity-storage"
+
       - name: Build the native core
         env:
           CODESIGN_IDENTITY: '-'
@@ -60,8 +66,7 @@ jobs:
           bash scripts/macos/build-dock-launcher.sh "$app"
           entitlements="$RUNNER_TEMP/preview.entitlements"
           cp clients/apple/Config/Punktfunk-macOS.entitlements "$entitlements"
-          # The ad hoc preview reads and writes the login Keychain.
-          /usr/libexec/PlistBuddy -c 'Add :PunktfunkUseLoginKeychain bool true' "$app/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Add :PunktfunkUsePreviewIdentityStorage bool true' "$app/Contents/Info.plist"
           /usr/libexec/PlistBuddy -c 'Delete :keychain-access-groups' "$entitlements"
           codesign --force --sign - --timestamp=none --entitlements "$entitlements" "$app"
           codesign --verify --deep --strict "$app"

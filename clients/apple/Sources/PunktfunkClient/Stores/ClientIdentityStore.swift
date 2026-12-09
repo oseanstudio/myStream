@@ -1,13 +1,7 @@
-// This client's persistent punktfunk/1 identities: a self-signed certificate + key (PEM) each,
-// P-256 and ML-DSA-87, generated once and stored in the data-protection Keychain,
-// this-device-only (with a legacy file-keychain fallback for unsigned builds — see
-// `query(dataProtection:)`). The P-256 certificate's fingerprint is how hosts recognize this
-// client after PIN pairing; the ML-DSA-87 one becomes the pin a host holds once its pin has
-// moved. Losing a key un-pairs this device from every host, so each pair is presented on every
-// connect but never regenerated once stored (and never leaves this device: see `add`). That
-// invariant drives the error handling below: a Keychain that *refuses access* (locked, ACL
-// denied) is an error, not a first run — minting a replacement would silently shadow the
-// durable identity and break every existing pairing.
+// Stores the P-256 and ML-DSA-87 identities used for pairing and reconnecting. Each
+// identity has a certificate and private key. Signed builds use the data-protection
+// Keychain. Mac previews migrate the same identities from the login Keychain into
+// their app sandbox. A denied read never authorizes creating a new identity.
 
 import Foundation
 import os
@@ -26,6 +20,8 @@ final class ClientIdentityStore: @unchecked Sendable {
     private static let log = Logger(subsystem: "io.unom.punktfunk", category: "client-identity")
 
     #if os(macOS)
+    private static let usePreviewIdentityStorage =
+        Bundle.main.object(forInfoDictionaryKey: "PunktfunkUsePreviewIdentityStorage") as? Bool == true
     private static let useLoginKeychain =
         Bundle.main.object(forInfoDictionaryKey: "PunktfunkUseLoginKeychain") as? Bool == true
     #else
@@ -40,6 +36,7 @@ final class ClientIdentityStore: @unchecked Sendable {
     enum IdentityError: Error {
         /// The Keychain refused access (locked, ACL denied, …) — an identity may exist.
         case keychain(OSStatus)
+        case invalidStoredIdentity
         /// The identity lives only in memory (Keychain write failed); good enough to
         /// present on a connect, not good enough to pair against.
         case notPersisted
@@ -55,10 +52,13 @@ final class ClientIdentityStore: @unchecked Sendable {
         return try loadLocked(retryPersistence: false)
     }
 
-    /// Read the durable identity first when retrying a write. A session may have started with a
-    /// memory-only identity before the Keychain was available.
+    /// Load the durable identity, retrying persistence before pairing when needed.
     private func loadLocked(retryPersistence: Bool) throws -> (identity: ClientIdentity, persisted: Bool) {
         if let cached, cached.persisted || !retryPersistence { return cached }
+
+        #if os(macOS)
+        if Self.usePreviewIdentityStorage { return try loadPreviewIdentity() }
+        #endif
 
         let (stored, dataProtection) = copyStored()
         switch stored {
@@ -105,9 +105,45 @@ final class ClientIdentityStore: @unchecked Sendable {
         return identity
     }
 
+    #if os(macOS)
+    /// Import the existing preview identity once. Leave the login Keychain item available
+    /// to older previews and preserve the same certificate and private key.
+    private func loadPreviewIdentity() throws -> (identity: ClientIdentity, persisted: Bool) {
+        let support = try FileManager.default.url(
+            for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+        let directory = support.appendingPathComponent("myStream", isDirectory: true)
+            .appendingPathComponent("Pairing", isDirectory: true)
+        let data = try MacPreviewIdentityStorage(directory: directory).load(account: account) {
+            let identity: ClientIdentity
+            switch read(dataProtection: false) {
+            case .found(let previous): identity = previous
+            case .absent: identity = try mint()
+            case .corrupt: throw IdentityError.invalidStoredIdentity
+            case .denied(let status): throw IdentityError.keychain(status)
+            }
+            return try JSONEncoder().encode(Stored(identity))
+        }
+        guard let stored = try? JSONDecoder().decode(Stored.self, from: data) else {
+            throw IdentityError.invalidStoredIdentity
+        }
+        let entry = (stored.identity, true)
+        cached = entry
+        return entry
+    }
+    #endif
+
     private struct Stored: Codable {
         var certPEM: String
         var keyPEM: String
+
+        init(_ identity: ClientIdentity) {
+            certPEM = identity.certPEM
+            keyPEM = identity.keyPEM
+        }
+
+        var identity: ClientIdentity {
+            ClientIdentity(certPEM: certPEM, keyPEM: keyPEM)
+        }
     }
 
     private enum ReadResult {
@@ -134,8 +170,7 @@ final class ClientIdentityStore: @unchecked Sendable {
         return q
     }
 
-    /// Previews use the file-based Keychain for both reads and writes. Other builds can fall
-    /// back to it when their signature cannot use data protection.
+    /// A build without data-protection access can use the login Keychain.
     private func copyStored() -> (result: ReadResult, dataProtection: Bool) {
         if Self.useLoginKeychain { return (read(dataProtection: false), false) }
         let result = read(dataProtection: true)
@@ -164,7 +199,7 @@ final class ClientIdentityStore: @unchecked Sendable {
             guard let data = out as? Data,
                   let stored = try? JSONDecoder().decode(Stored.self, from: data)
             else { return .corrupt }
-            return .found(ClientIdentity(certPEM: stored.certPEM, keyPEM: stored.keyPEM))
+            return .found(stored.identity)
         case errSecItemNotFound:
             return .absent
         case let status:
@@ -172,10 +207,9 @@ final class ClientIdentityStore: @unchecked Sendable {
         }
     }
 
+    /// Write the identity to the selected Keychain and apply device-only protection where available.
     private func add(_ identity: ClientIdentity, dataProtection: Bool) -> OSStatus {
-        guard let data = try? JSONEncoder().encode(
-            Stored(certPEM: identity.certPEM, keyPEM: identity.keyPEM))
-        else { return errSecParam }
+        guard let data = try? JSONEncoder().encode(Stored(identity)) else { return errSecParam }
         var add = query(dataProtection: dataProtection)
         add[kSecValueData as String] = data
         if !dataProtection { return SecItemAdd(add as CFDictionary, nil) }
