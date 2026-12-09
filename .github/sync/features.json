@@ -40,5 +40,12 @@
     "baseline": "4923b0a35916da5275cde76bc9540828aea34bf8",
     "paths": ["crates/host/punktfunk-host/src/window_capture", "crates/host/punktfunk-host/src/native"],
     "subject": "library.*window.*(capture|stream)|(capture|stream).*library.*window"
+  },
+  {
+    "id": "windows-app-taskbar",
+    "commits": ["38575291312702b7f582f930ee08fd19c38cc22c"],
+    "baseline": "4923b0a35916da5275cde76bc9540828aea34bf8",
+    "paths": ["clients/windows/src", "crates/client/pf-presenter/src", "crates/client/pf-client-core/src"],
+    "subject": "(remote app|library app|app window).*(taskbar|appusermodelid)|(taskbar|appusermodelid).*(remote app|library app|app window)"
   }
 ]

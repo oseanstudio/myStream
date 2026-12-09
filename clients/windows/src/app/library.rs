@@ -760,6 +760,7 @@ enum TitleAct {
     Details,
     CopyLink,
     Shortcut,
+    OpenWindow,
     End,
 }
 
@@ -852,12 +853,35 @@ impl RowCx {
                     .link(&g.id)
                     .ok_or_else(|| client::lib_host_not_saved().to_string())
                     .and_then(|url| {
-                        crate::deeplink::write_shortcut(&label, &url)
-                            .map_err(desktop::desktop_shortcut_failed)
+                        if self.here || g.id == DESKTOP_ID {
+                            crate::deeplink::write_shortcut(&label, &url)
+                        } else {
+                            app_launch(&g.title, url)
+                                .and_then(|app| crate::deeplink::write_app_shortcut(&label, &app))
+                        }
+                        .map_err(desktop::desktop_shortcut_failed)
                     });
                 match made {
                     Ok(p) => tracing::info!(path = %p.display(), "shortcut written"),
                     Err(sentence) => svc.set_status.call(sentence),
+                }
+            }
+            TitleAct::OpenWindow => {
+                let Some(url) = self.link(&g.id) else {
+                    svc.set_status
+                        .call(client::lib_host_not_saved().to_string());
+                    return;
+                };
+                let launched = app_launch(&g.title, url).and_then(|app| {
+                    std::process::Command::new(std::env::current_exe().map_err(|e| e.to_string())?)
+                        .args(app.arguments())
+                        .spawn()
+                        .map_err(|e| e.to_string())
+                });
+                if let Err(e) = launched {
+                    tracing::warn!(error = %e, "start separate app stream");
+                    svc.set_status
+                        .call(client::dial_session_not_started().to_string());
                 }
             }
             TitleAct::End => self.set_end_game.call(EndGameUi {
@@ -896,6 +920,12 @@ impl RowCx {
         }
         m.push(client::lib_title_details(), TitleAct::Details);
         m.separator();
+        if !self.here && g.id != DESKTOP_ID {
+            m.push(
+                desktop::desktop_lib_open_separate_window(),
+                TitleAct::OpenWindow,
+            );
+        }
         m.push(client::hostcard_copy_link(), TitleAct::CopyLink);
         m.push(
             desktop::desktop_hostcard_create_shortcut(),
@@ -914,6 +944,12 @@ impl RowCx {
         self.menu_rows(g)
             .build(self.bump.clone(), move |act: &TitleAct| cx.act(*act, &game))
     }
+}
+
+fn app_launch(title: &str, url: String) -> Result<pf_client_core::windows_app::Launch, String> {
+    let executable = crate::deeplink::shortcut_target()?;
+    pf_client_core::windows_app::Launch::new(title, url, executable)
+        .ok_or_else(|| client::lib_host_not_saved().to_string())
 }
 
 /// A poster's face: the artwork, or what stands in for it. A launcher rarely has poster art,

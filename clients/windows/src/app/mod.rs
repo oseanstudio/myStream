@@ -173,6 +173,7 @@ pub(crate) struct Shared {
 
 pub struct AppCtx {
     pub(crate) identity: (String, String),
+    pub(crate) app_window: Option<pf_client_core::windows_app::Launch>,
     /// The settings snapshot the UI renders from. Loaded once at startup, and RE-BASED on
     /// the file when the settings page is (re)entered (`settings::refresh_snapshot`) and
     /// inside every `commit` — this process is not the file's only writer (session resize,
@@ -920,9 +921,11 @@ const WINDOW_H: f64 = 760.0;
 pub fn run(
     identity: (String, String),
     gamepad: GamepadService,
+    app_window: Option<pf_client_core::windows_app::Launch>,
 ) -> Result<(), impl std::fmt::Display> {
     let ctx = Arc::new(AppCtx {
         identity,
+        app_window,
         settings: Mutex::new(Settings::load()),
         gamepad,
         shared: Arc::new(Shared::default()),

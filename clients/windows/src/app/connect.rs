@@ -9,8 +9,8 @@ use super::{pair, profiles};
 use super::{AppCtx, AsyncSetState, ConnectRequest, Screen, Svc};
 use crate::trust::{self, KnownHosts};
 use pf_client_core::orchestrate::{
-    self, wake_and_wait, wake_parked_line, CancelHandle, Connect, ExitRoute, Gate, HostTarget,
-    WhoPlays, Woken,
+    self, wake_and_wait, wake_parked_line, CancelHandle, Connect, ConnectOutcome, ExitRoute, Gate,
+    HostTarget, WhoPlays, Woken,
 };
 use pf_client_core::unlock::{self, Pending};
 use pf_fluent::Palette;
@@ -163,11 +163,8 @@ fn redial_profile(
         });
 }
 
-/// One dial of `connect` in the punktfunk-session binary, its events turned into screens. The
-/// child never connects unpinned: a stored or ceremony pin, else the advertised fingerprint
-/// (TOFU, saved once ready proves the host holds it); no fingerprint routes to the PIN
-/// ceremony. The events run with the connect, and its exit goes to [`exited`]. `dial.unlock`
-/// rides the child's stdin.
+/// Spawn a pinned dial. A standalone launcher tags its matching app window and closes its
+/// temporary shell on clean exit. An unpinned dial enters the pairing flow.
 fn connect_spawn(
     ctx: &Arc<AppCtx>,
     mut connect: Connect,
@@ -200,11 +197,29 @@ fn connect_spawn(
     let (ss, st) = (set_screen.clone(), set_status.clone());
     let host = connect.request().host.dialing(&fp_hex);
     let spec = connect.dial(&fp_hex, tofu, dial);
+    let app_window = ctx.app_window.as_ref().filter(|app| {
+        spec.req
+            .launch
+            .as_deref()
+            .is_some_and(|id| app.for_target(&fp_hex, id).is_some())
+    });
+    let standalone = app_window.is_some();
     let mut connect = Some(connect);
     // A dial with an unlock waits for its desktop on this screen, with a progress line.
     let mut starting = false;
-    let spawned = crate::spawn::spawn_session(spec, child, move |event| {
+    let mut ready = false;
+    let spawned = crate::spawn::spawn_session(spec, app_window, child, move |event| {
         use crate::spawn::SpawnEvent;
+        if standalone
+            && ready
+            && matches!(
+                &event,
+                SpawnEvent::Exited(ConnectOutcome::Ended(_) | ConnectOutcome::Cancelled)
+            )
+        {
+            crate::shell_window::close();
+            return;
+        }
         // The child is gone: bring the shell back, so a Ready that raced a Cancel and
         // hid the shell never strands it hidden.
         if matches!(event, SpawnEvent::Exited { .. }) {
@@ -225,6 +240,7 @@ fn connect_spawn(
                 Pending::Starting => {}
             },
             SpawnEvent::Ready => {
+                ready = true;
                 if std::mem::take(&mut starting) {
                     st.call(String::new());
                 }

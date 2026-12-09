@@ -138,6 +138,17 @@ windows = { workspace = true, optional = true, features = [
     "winnt",
     # OpenClipboard's HWND.
     "windef",
+    # Per-app taskbar grouping and relaunch metadata on windows and shortcuts.
+    "combaseapi",
+    "oaidl",
+    "objbase",
+    "objidl",
+    "propidlbase",
+    "propkey",
+    "propsys",
+    "shellapi",
+    "winerror",
+    "wtypes",
 ] }
 
 [dev-dependencies]

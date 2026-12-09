@@ -95,6 +95,8 @@ pub mod logring;
 // `punktfunk://` grammar (`design/client-deep-links.md`). One parser/emitter, held to the Swift/Kotlin ports by a shared vector file.
 #[cfg(portable)]
 pub mod deeplink;
+#[cfg(all(desktop, windows))]
+pub mod windows_app;
 // Where a bare launch opens (`design/default-host.md`). One resolver, held to the Swift/Kotlin ports by a shared vector file.
 #[cfg(portable)]
 pub mod start;

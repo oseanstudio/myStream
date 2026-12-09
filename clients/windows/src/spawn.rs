@@ -42,6 +42,7 @@ pub(crate) fn log_hint() -> String {
 /// shell's sessions run from the same effective (preset-aware) settings as every other one.
 pub(crate) fn spawn_session(
     dial: DialSpec,
+    app_window: Option<&pf_client_core::windows_app::Launch>,
     slot: CancelHandle,
     on_event: impl FnMut(SpawnEvent) + Send + 'static,
 ) -> Result<(), String> {
@@ -51,7 +52,15 @@ pub(crate) fn spawn_session(
         return Err(pf_l10n::client::error_local_nothing_to_stream().to_string());
     };
     plan.connect_timeout_secs = Some(orchestrate::DEFAULT_CONNECT_TIMEOUT_SECS);
-    let (cmd, spec_path) = orchestrate::session_command(&plan);
+    let (mut cmd, spec_path) = orchestrate::session_command(&plan);
+    cmd.env_remove(pf_client_core::windows_app::SESSION_ENV);
+    if let Some(app) = app_window {
+        let payload = app.session_payload().map_err(|e| {
+            tracing::error!(error = %e, "serialize app launch");
+            pf_l10n::client::dial_session_not_started().to_string()
+        })?;
+        cmd.env(pf_client_core::windows_app::SESSION_ENV, payload);
+    }
     spawn(cmd, spec_path, &label, slot, dial.who.unlock, on_event)
 }
 

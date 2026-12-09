@@ -78,12 +78,17 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let flag = |name: &str| args.iter().any(|a| a == name);
 
-    // A `punktfunk://` link — from protocol activation, `start`, or a shortcut. If a shell is
-    // already running, hand it over and get out of the way: one window, and the link opens
-    // where the user's hosts already are. A hand-off that finds nobody falls through and this
-    // process becomes the shell that opens it, so the link is never simply lost.
-    let link = deeplink::positional_url(&args);
-    if let Some(url) = &link
+    // Normal links reuse the main shell. An app launcher owns its own connection and window.
+    let app_window = deeplink::shortcut_target()
+        .ok()
+        .and_then(|target| pf_client_core::windows_app::Launch::from_args(&args, target));
+    let link = if let Some(app) = &app_window {
+        Some(app.link().to_owned())
+    } else {
+        deeplink::positional_url(&args)
+    };
+    if app_window.is_none()
+        && let Some(url) = &link
         && !deeplink::claim_primary()
         && deeplink::forward_to_primary(url)
     {
@@ -136,8 +141,10 @@ fn main() {
         // a second shell. A launched link already tried to claim it above.
         deeplink::claim_primary();
     }
-    deeplink::install_receiver();
-    let outcome = app::run(identity, gamepad);
+    if app_window.is_none() {
+        deeplink::install_receiver();
+    }
+    let outcome = app::run(identity, gamepad, app_window);
     // Hand the single-instance mutex back before exiting, so the next launch claims it as
     // primary immediately rather than waiting for the kernel to notice this process is gone.
     deeplink::release_primary();
