@@ -5,7 +5,8 @@ description: Choose what happens to your screens when a device connects — pres
 
 When a device connects, Punktfunk creates a virtual display at that device's resolution and
 refresh rate and streams it. The **Displays** page of the [web console](/docs/web-console) decides
-what happens around it. A change applies to the next connection.
+what happens around it. A change applies to the next connection; moving a screen on the map can
+apply sooner (see [Up to this many screens at once](#up-to-this-many-screens-at-once)).
 
 The page shows your monitors and streamed screens to scale, with a dashed **Next device** where the
 next device's screen lands. Under the map, **Screens** lists every monitor and streamed screen;
@@ -110,7 +111,14 @@ identity each device gets: see [Persistent scaling](#persistent-scaling).
 
 Under **Advanced**: 1 to 16 (default 4). Several devices become monitors of one desktop, side by
 side. Drag a streamed screen on the map to place it; the host then keeps each device where you put
-it. **Arrange automatically**, under **Advanced**, puts them back in a row.
+it. On Linux the screen moves at once, on Windows when the next screen connects or leaves, and a Mac
+host does not move streamed screens from the map. **Arrange automatically**, under **Advanced**,
+places them again: devices side by side, each device's screens as its monitors sit.
+
+A device that streams several screens gets them side by side as its own monitors sit. On KDE
+Plasma, screens you rearrange in System Settings stay there until the device's monitors move or
+it streams a different number of screens. Gamescope shows one screen, so there the device's other
+screens wait until it streams a desktop.
 
 ## Per-device settings
 
@@ -197,14 +205,22 @@ misbehaves afterwards, turn this off and replug it.
 Set scaling once while streaming and each device gets it back on the next connection.
 
 Windows and macOS hosts give the streamed screen the physical size the picture has on your device,
-so Windows starts it at the scale it picks for a monitor that size. With **Match window** on, that
-is the device's whole screen. A device that does not report its screen's size gets a screen sized
-at 96 DPI, which keeps a TV at its couch scale.
+so Windows starts it at the scale it picks for a monitor that size. A macOS host draws the screen
+at two pixels to a point, like a Retina display, where the picture is dense enough for it: on an
+iPad, or filling a 27-inch 4K monitor. A device that does not report its screen's size gets a
+screen sized at 96 DPI, which keeps a TV at its couch scale.
+
+With **Match window** on, the size is the window's, and each resize sends the new one. A Windows
+host keeps the scale the screen already has.
 
 A Linux desktop takes a scale, not a size. A KDE Plasma, GNOME, niri, Hyprland or Sway host
 starts the streamed screen at the scale that fits your device's screen: 150% for a 27-inch 4K
 monitor. A scale you set as the table says stays. A device that does not report its screen's size
 starts at 100%.
+
+A device that streams several screens reports each monitor's size, so every screen starts at the
+scale that fits its own monitor: a 27-inch 4K beside a 1440p monitor starts at 150%, the 1440p
+at 100%.
 
 Steam Gaming Mode has no desktop scale: Steam sizes its own interface. A host with
 [`punktfunk-gamescope`](/docs/gamescope#hdr-on-gamescope) tells Steam the size of your device's
@@ -219,7 +235,7 @@ A **UI Scale** you set in Steam's Display settings stays.
 | **niri** | Pick **Scale its screen at** in the device's **Display settings…**; the screen starts at it. |
 | **Hyprland** | Not supported; the streamed screen starts at the scale that fits your device. |
 | **Sway** | Not supported; set the scale in your sway config. |
-| **Umbriel** | Not supported; the streamed screen is always at scale 1. |
+| **Umbriel** | Set `scale` in the output's [config section](/docs/umbriel#output-name). |
 | **mango** | Not supported; the streamed screen runs at scale 1 unless a mango monitor rule names it. |
 
 ## Troubleshooting

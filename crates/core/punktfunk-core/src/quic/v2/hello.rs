@@ -68,7 +68,8 @@ pub struct ClientHello {
     /// once this device may connect, and starts no session. An older host streams instead.
     pub access_only: bool,
     /// Every screen this client shows, screen 0 first and matching `hello.mode`; empty for
-    /// one. Under [`reg::FEATURE_SCREENS`]. The further screens' views ride as tag 31.
+    /// one. Under [`reg::FEATURE_SCREENS`]. The further screens' views ride as tag 31, their
+    /// areas and panel sizes as tag 36.
     pub screens: Vec<super::msg::Screen>,
     /// The size the client shows the picture at, when smaller than `hello.mode`: the host builds
     /// the display at the mode and scales the picture to this before encoding. `None` encodes
@@ -83,6 +84,9 @@ pub struct ClientHello {
     /// The OS the client runs on, as [`platform_id`] reads it ([`PLATFORM`] in core's own
     /// dials). Shown beside a paired device; never a fact the host acts on.
     pub platform: Option<String>,
+    /// The fingerprint of this client's ML-DSA-87 certificate, offered on a dial with its P-256
+    /// one for the host to hold as this device's pin. [`ServerHello::rollover`] answers it.
+    pub rollover: Option<[u8; 32]>,
 }
 
 impl ClientHello {
@@ -149,6 +153,7 @@ impl V2Message for ClientHello {
             .as_deref()
             .filter(|p| p.len() <= PROFILE_ID_MAX);
         let views = super::msg::screen_views(&self.screens);
+        let areas = super::msg::screen_areas(&self.screens);
         // Tag 24 goes before 23; `tests::start_extensions_and_session_fields_ride_along` pins it.
         let f = f
             .when(label.is_some(), |f| f.str(19, label.unwrap_or("")))
@@ -184,6 +189,12 @@ impl V2Message for ClientHello {
             .when(platform.is_some(), |f| {
                 f.str(35, platform.as_deref().unwrap_or_default())
             })
+            .when(areas.is_some(), |f| {
+                f.bytes(36, areas.as_deref().unwrap_or_default())
+            })
+            .when(self.rollover.is_some(), |f| {
+                f.bytes(37, &self.rollover.unwrap_or_default())
+            })
     }
 
     fn from_body(body: &[u8]) -> Result<Self> {
@@ -213,9 +224,9 @@ impl V2Message for ClientHello {
         let (mut pyrowave_bpp_x100, mut slices) = (0u16, 0u8);
         let mut features = FeatureSet::default();
         let (mut profile, mut access_only) = (None, false);
-        let (mut screens, mut view, mut views) = (Vec::new(), None, None);
+        let (mut screens, mut view, mut views, mut areas) = (Vec::new(), None, None, None);
         let (mut screen_wish, mut exact_mhz, mut display_mm) = (None, 0, None);
-        let mut platform = None;
+        let (mut platform, mut rollover) = (None, None);
         let mut seen = Vec::new();
         let mut r = FieldReader::new(body);
         while let Some((tag, v)) = r.next_field()? {
@@ -279,11 +290,15 @@ impl V2Message for ClientHello {
                 33 => exact_mhz = super::msg::exact_rate_of(v),
                 34 => display_mm = mm_of(v),
                 35 => platform = std::str::from_utf8(v).ok().and_then(platform_id),
+                36 => areas = Some(v),
+                // A fingerprint of another length offers nothing.
+                37 => rollover = <[u8; 32]>::try_from(v).ok(),
                 _ => {}
             }
         }
         h.mode = h.mode.stating(exact_mhz);
         super::msg::read_screen_views(&mut screens, views.unwrap_or_default());
+        super::msg::read_screen_areas(&mut screens, areas.unwrap_or_default());
         // Fold what this build cannot honour onto its default.
         h.audio_channels = crate::audio::normalize_channels(h.audio_channels);
         if h.audio_rate_hz == 0 {
@@ -311,6 +326,7 @@ impl V2Message for ClientHello {
             screen_wish,
             display_mm,
             platform,
+            rollover,
         })
     }
 }
@@ -555,6 +571,9 @@ pub struct ServerHello {
     pub picture: Option<(u32, u32)>,
     /// The role this session got among the host's screens. `None` from a host that does not say.
     pub role: Option<RoleEcho>,
+    /// The fingerprint of the host's ML-DSA-87 certificate, once the host holds the client's
+    /// [`ClientHello::rollover`] as that device's pin. The client holds it as the host's pin.
+    pub rollover: Option<[u8; 32]>,
 }
 
 impl V2Message for ServerHello {
@@ -605,7 +624,9 @@ impl V2Message for ServerHello {
         let f = self.picture.put(f, 29).when(self.role.is_some(), |f| {
             f.bytes(30, &self.role.map_or([0; 2], RoleEcho::wire))
         });
-        super::msg::put_exact_rate(f, 31, &w.mode)
+        super::msg::put_exact_rate(f, 31, &w.mode).when(self.rollover.is_some(), |f| {
+            f.bytes(32, &self.rollover.unwrap_or_default())
+        })
     }
 
     fn from_body(body: &[u8]) -> Result<Self> {
@@ -640,7 +661,7 @@ impl V2Message for ServerHello {
         let (mut session_id, mut clock_origin_ns, mut suite) = (None, 0, None);
         let mut features = FeatureSet::default();
         let (mut profile, mut screen, mut picture, mut role) = (None, None, None, None);
-        let mut exact_mhz = 0;
+        let (mut exact_mhz, mut rollover) = (0, None);
         let mut seen = Vec::new();
         let mut r = FieldReader::new(body);
         while let Some((tag, v)) = r.next_field()? {
@@ -699,6 +720,7 @@ impl V2Message for ServerHello {
                 29 => picture = <Option<(u32, u32)> as FieldValue>::get(v)?,
                 30 => role = RoleEcho::of_wire(v),
                 31 => exact_mhz = super::msg::exact_rate_of(v),
+                32 => rollover = <[u8; 32]>::try_from(v).ok(),
                 _ => {}
             }
         }
@@ -730,6 +752,7 @@ impl V2Message for ServerHello {
             screen,
             picture,
             role,
+            rollover,
         })
     }
 }
@@ -910,12 +933,12 @@ mod tests {
         /// changes nothing.
         #[test]
         fn hellos_settle_after_one_trip(h in hello_strategy(), w in welcome_strategy()) {
-            let ch = ClientHello { hello: h, client_label: None, abr_features: 0, preset: None, link: LinkFacts::default(), probe_only: false, pyrowave_bpp_x100: 0, slices: 0, resume: None, suites: vec![], features: FeatureSet::default(), profile: None, access_only: false, screens: vec![], view: None, screen_wish: None, display_mm: None, platform: None };
+            let ch = ClientHello { hello: h, client_label: None, abr_features: 0, preset: None, link: LinkFacts::default(), probe_only: false, pyrowave_bpp_x100: 0, slices: 0, resume: None, suites: vec![], features: FeatureSet::default(), profile: None, access_only: false, screens: vec![], view: None, screen_wish: None, display_mm: None, platform: None, rollover: None };
             let once = ClientHello::from_body(&ch.fields().into_body()).unwrap();
             let twice = ClientHello::from_body(&once.fields().into_body()).unwrap();
             prop_assert_eq!(twice, once);
 
-            let sh = ServerHello { welcome: w, session_id: [7; 16], clock_origin_ns: 1, suite: None, features: FeatureSet::default(), profile: None, screen: None, picture: None, role: None };
+            let sh = ServerHello { welcome: w, session_id: [7; 16], clock_origin_ns: 1, suite: None, features: FeatureSet::default(), profile: None, screen: None, picture: None, role: None, rollover: None };
             let once = ServerHello::from_body(&sh.fields().into_body()).unwrap();
             let twice = ServerHello::from_body(&once.fields().into_body()).unwrap();
             prop_assert_eq!(twice, once);
@@ -987,6 +1010,30 @@ mod tests {
         ] {
             assert_eq!(read(torn), None, "{torn:02x?}");
         }
+    }
+
+    /// The client's offer rides `ClientHello` tag 37, the host's answer `ServerHello` tag 32.
+    #[test]
+    fn a_rollover_offer_rides_both_hellos() {
+        let mut ch = ClientHello::from_body(&Fields::new().into_body()).unwrap();
+        assert_eq!(ch.rollover, None);
+        ch.rollover = Some([0xc1; 32]);
+        let back = ClientHello::from_body(&ch.fields().into_body()).unwrap();
+        assert_eq!(back.rollover, Some([0xc1; 32]));
+        // A fingerprint of another length offers nothing and fails no handshake.
+        let short = Fields::new().bytes(37, &[0xc1; 31]).into_body();
+        assert_eq!(ClientHello::from_body(&short).unwrap().rollover, None);
+
+        let mut sh = ServerHello::from_body(&Fields::new().bytes(1, &[0; 16]).into_body()).unwrap();
+        assert_eq!(sh.rollover, None);
+        sh.rollover = Some([0x4b; 32]);
+        let back = ServerHello::from_body(&sh.fields().into_body()).unwrap();
+        assert_eq!(back.rollover, Some([0x4b; 32]));
+        let long = Fields::new().bytes(1, &[0; 16]).bytes(32, &[0x4b; 33]);
+        assert_eq!(
+            ServerHello::from_body(&long.into_body()).unwrap().rollover,
+            None
+        );
     }
 
     /// The ask rides `ClientHello` tag 23 with the `PROFILES` bit, the echo `ServerHello` tag 27.
@@ -1261,6 +1308,7 @@ mod tests {
     #[test]
     fn start_extensions_and_session_fields_ride_along() {
         let ch = ClientHello {
+            rollover: None,
             hello: Hello {
                 mode: Mode {
                     width: 1920,
@@ -1388,7 +1436,26 @@ mod tests {
         );
         assert_eq!(ClientHello::from_body(&body).unwrap(), wished);
 
+        // A further screen's area and panel size ride last, as tag 36.
+        let placed = {
+            let mut p = wished.clone();
+            p.screens[1].area = Some(super::super::msg::ScreenArea {
+                x: 1920,
+                y: 0,
+                width: 1920,
+                height: 1080,
+            });
+            p.screens[1].panel_mm = Some((527, 296));
+            p
+        };
+        let body = placed.fields().into_body();
+        let plain = wished.fields().into_body();
+        assert_eq!(body[..plain.len()], plain[..]);
+        assert_eq!(body[plain.len()..plain.len() + 2], [0x24, 0x18]);
+        assert_eq!(ClientHello::from_body(&body).unwrap(), placed);
+
         let sh = ServerHello {
+            rollover: None,
             welcome: ServerHello::from_body(&Fields::new().bytes(1, &[0; 16]).into_body())
                 .unwrap()
                 .welcome,

@@ -604,3 +604,129 @@ async fn a_host_with_no_browser_plane_stamps_nothing() {
     let res = app.oneshot(preflight).await.unwrap();
     assert_ne!(res.status(), StatusCode::NO_CONTENT, "no CORS answer");
 }
+
+/// One device exchange against `app`: `key` signs, and `next` rides along as the next key.
+async fn device_exchange(
+    app: &axum::Router,
+    key: &rcgen::KeyPair,
+    next: Option<&rcgen::KeyPair>,
+) -> (StatusCode, serde_json::Value) {
+    use base64::Engine as _;
+    use rcgen::{PublicKeyData as _, SigningKey as _};
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let req = axum::http::Request::post("/api/v1/auth/device/challenge")
+        .body(Body::empty())
+        .unwrap();
+    let (_, challenge) = send(app, req).await;
+    let nonce = challenge["nonce"].as_str().unwrap().to_string();
+    let n = <[u8; 32] as hex::FromHex>::from_hex(&nonce).unwrap();
+    // `[0x5a; 32]` is the binding `test_app_native` installs as the host identity.
+    let msg = punktfunk_core::quic::auth_signed_message(&[0x5a; 32], &n);
+    let mut body = serde_json::json!({
+        "device_key": b64.encode(key.subject_public_key_info()),
+        "nonce": nonce,
+        "signature": b64.encode(key.sign(&msg).unwrap()),
+    });
+    if let Some(next) = next {
+        body["next_key"] = serde_json::json!({
+            "device_key": b64.encode(next.subject_public_key_info()),
+            "signature": b64.encode(next.sign(&msg).unwrap()),
+        });
+    }
+    let req = axum::http::Request::post("/api/v1/auth/device/token")
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    send(app, req).await
+}
+
+/// A browser on a P-256 key registers a P-384 key over an exchange the old key signs. The new
+/// key's first exchange makes it the device's key, under the same name, and the old key buys
+/// nothing after that. A P-256 key is never a next key. A key that signed correctly hears why
+/// it is refused; a key no record knows hears nothing.
+#[tokio::test]
+async fn a_device_moves_to_its_next_key_over_the_exchange() {
+    use rcgen::{KeyPair, PublicKeyData as _};
+
+    let path = crate::test_support::scratch().join("pf-mgmt-next-key.json");
+    let np =
+        Arc::new(crate::native_pairing::NativePairing::load_with(Some(path), None, false).unwrap());
+    let old = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
+    let next = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P384_SHA384).unwrap();
+    let name = hex::encode(crate::https::sha256(&old.subject_public_key_info()));
+    np.add("Browser", &name).unwrap();
+    let app = test_app_native(test_state(), np.clone());
+
+    let weak = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
+    let (status, grant) = device_exchange(&app, &old, Some(&weak)).await;
+    assert_eq!(status, StatusCode::OK, "{grant}");
+    assert_eq!(grant["next_key"], false, "a P-256 next key is not taken");
+
+    let (status, grant) = device_exchange(&app, &next, None).await;
+    assert_eq!(
+        status,
+        StatusCode::UNAUTHORIZED,
+        "not registered yet: {grant}"
+    );
+    assert!(grant["code"].is_null(), "an unknown key hears no reason");
+
+    let (status, grant) = device_exchange(&app, &old, Some(&next)).await;
+    assert_eq!((status, &grant["next_key"]), (StatusCode::OK, &true.into()));
+    assert_eq!(grant["fingerprint"].as_str(), Some(name.as_str()));
+    let (status, _) = device_exchange(&app, &old, None).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "pending: either key proves the device"
+    );
+
+    let (status, grant) = device_exchange(&app, &next, None).await;
+    assert_eq!(status, StatusCode::OK, "{grant}");
+    assert_eq!(grant["fingerprint"].as_str(), Some(name.as_str()));
+    let (status, body) = device_exchange(&app, &old, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "the old key is retired");
+    assert_eq!(body["code"], "device_key_moved", "{body}");
+    assert_eq!(np.list()[0].key_algorithm.as_deref(), Some("p384"));
+
+    let ended = crate::native_pairing::Access {
+        grants: punktfunk_core::quic::GRANT_ALL,
+        expires_unix: Some(1),
+        until_disconnect: false,
+    };
+    assert!(np.set_access(&name, ended).unwrap());
+    let (status, body) = device_exchange(&app, &next, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(body["code"], "device_access_expired", "{body}");
+}
+
+/// Once P-256 is refused (1.0.0), a browser on a P-256 key hears that it pairs again, whether
+/// it is paired or not. One that moved to P-384 signs in as before.
+#[tokio::test]
+async fn a_refused_p256_browser_key_is_told_to_pair_again() {
+    use rcgen::{KeyPair, PublicKeyData as _};
+
+    let path = crate::test_support::scratch().join("pf-mgmt-refuse-p256.json");
+    let _ = std::fs::remove_file(&path);
+    let np =
+        Arc::new(crate::native_pairing::NativePairing::load_with(Some(path), None, false).unwrap());
+    let old = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
+    let next = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P384_SHA384).unwrap();
+    np.add(
+        "Browser",
+        &hex::encode(crate::https::sha256(&old.subject_public_key_info())),
+    )
+    .unwrap();
+    let app = test_app_native(test_state(), np.clone());
+    let (status, grant) = device_exchange(&app, &old, Some(&next)).await;
+    assert_eq!((status, &grant["next_key"]), (StatusCode::OK, &true.into()));
+
+    np.refuse_p256();
+    let stranger = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
+    for key in [&old, &stranger] {
+        let (status, body) = device_exchange(&app, key, None).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(body["code"], "device_key_retired", "{body}");
+    }
+    let (status, grant) = device_exchange(&app, &next, None).await;
+    assert_eq!(status, StatusCode::OK, "{grant}");
+}

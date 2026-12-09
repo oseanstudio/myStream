@@ -191,18 +191,31 @@ struct Args {
 }
 
 /// The screens `--screens` asks for: `--mode` each at `--view`, left to right; empty for one.
+/// Each further screen names its area and, with `--display-mm`, its panel, as a client does.
 fn screens_ask(args: &Args) -> Vec<punktfunk_core::quic::v2::msg::Screen> {
     if args.screens < 2 {
         return Vec::new();
     }
+    let (w, h) = (args.mode.width, args.mode.height);
     (0..args.screens)
-        .map(|i| punktfunk_core::quic::v2::msg::Screen {
-            index: i,
-            mode: args.mode,
-            x: i32::from(i) * args.mode.width as i32,
-            primary: i == 0,
-            view: args.view,
-            ..Default::default()
+        .map(|i| {
+            let x = i32::from(i) * w as i32;
+            let further = i > 0;
+            punktfunk_core::quic::v2::msg::Screen {
+                index: i,
+                mode: args.mode,
+                x,
+                primary: i == 0,
+                view: args.view,
+                area: further.then_some(punktfunk_core::quic::v2::msg::ScreenArea {
+                    x,
+                    y: 0,
+                    width: w,
+                    height: h,
+                }),
+                panel_mm: args.display_mm.filter(|_| further),
+                ..Default::default()
+            }
         })
         .collect()
 }
@@ -505,11 +518,13 @@ fn run(args: Args) -> Result<()> {
             host,
             port.parse().context("port")?,
             (&identity.0, &identity.1),
+            None,
             pin,
             &args.name,
             std::time::Duration::from_secs(90),
         )
-        .map_err(|e| anyhow!("pairing failed: {e:?} (wrong PIN?)"))?;
+        .map_err(|e| anyhow!("pairing failed: {e:?} (wrong PIN?)"))?
+        .host;
         tracing::info!(
             fingerprint = %hex(&fp),
             "PAIRED — connect with --pin {} from now on",
@@ -1024,6 +1039,8 @@ async fn handshake(
         view: args.view,
         screen_wish: None,
         display_mm: args.display_mm,
+        // A measurement tool keeps its pin; it offers no ML-DSA-87 one.
+        rollover: None,
     };
     v2io::send(send, &hello).await?;
     // `Pending` repeats while the host asks its console about this probe.
@@ -2752,6 +2769,7 @@ mod tests {
             pts_ns: 7,
             host_us: 300,
             stages: None,
+            ready_us: None,
         };
         assert!(matches!(
             classify_side_datagram(&q::encode_host_timing_datagram(&t), false),
@@ -2807,11 +2825,13 @@ mod tests {
             pts_ns: 20,
             host_us: 2_000,
             stages: None,
+            ready_us: None,
         });
         split.host_timing(HostTiming {
             pts_ns: 99,
             host_us: 1,
             stages: None,
+            ready_us: None,
         });
         split.host_timing(HostTiming {
             pts_ns: 10,
@@ -2821,6 +2841,7 @@ mod tests {
                 encode_us: 2_000,
                 pace_us: 500,
             }),
+            ready_us: None,
         });
         assert_eq!(split.host_us, [2_000, 9_000]);
         assert_eq!(split.net_us, [4_000, 0], "the network never goes negative");

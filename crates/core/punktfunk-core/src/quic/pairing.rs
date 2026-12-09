@@ -58,6 +58,9 @@ pub struct PairRequest {
     /// Trailing and optional: a host that predates it rejects a message carrying one, and only
     /// carriers without mTLS send it. Those carriers are newer than the field.
     pub device_key: Vec<u8>,
+    /// The SHA-256 of this device's ML-DSA-87 certificate, offered as its pin.
+    /// [`PairResult::rollover`] answers it. `punktfunk/2` framing only.
+    pub rollover: Option<[u8; 32]>,
 }
 
 /// `host → client`: prove you still hold the device key you paired with.
@@ -75,10 +78,11 @@ pub struct AuthChallenge {
 /// valid signature by an unpaired key proves possession of nothing that matters.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AuthResponse {
-    /// SPKI DER, the same bytes sent in [`PairRequest::device_key`].
+    /// SPKI DER of the device key: the one sent in [`PairRequest::device_key`], or a key the
+    /// device moved to since.
     pub device_key: Vec<u8>,
-    /// ECDSA P-256 / SHA-256, ASN.1 DER — what WebCrypto's `ECDSA` produces once converted
-    /// from its raw `r || s`.
+    /// The device key's signature: ECDSA in ASN.1 DER, P-256 with SHA-256 or P-384 with
+    /// SHA-384 (WebCrypto's raw `r || s`, converted), or ML-DSA-87 as WebCrypto makes it.
     pub signature: Vec<u8>,
 }
 
@@ -98,9 +102,16 @@ pub struct PairProof {
 }
 
 /// `host → client`: ceremony outcome.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PairResult {
     pub ok: bool,
+    /// The SHA-256 of the host's ML-DSA-87 certificate when the host now holds
+    /// [`PairRequest::rollover`] as the device's next pin. `punktfunk/2` framing only.
+    pub rollover: Option<[u8; 32]>,
+    /// The SHA-256 of the host's P-256 certificate, which names the host, for a device that
+    /// paired on ML-DSA-87 and saw only the host's ML-DSA-87 certificate. `punktfunk/2`
+    /// framing only.
+    pub name: Option<[u8; 32]>,
 }
 
 /// `host → client`: the close that follows, in words. `code` is one of
@@ -182,6 +193,7 @@ impl PairRequest {
             name,
             spake_a: spake_a.to_vec(),
             device_key: device_key.to_vec(),
+            rollover: None,
         })
     }
 }
@@ -245,7 +257,10 @@ impl PairResult {
         if b.len() != 6 || &b[0..4] != CTL_MAGIC || b[4] != MSG_PAIR_RESULT {
             return Err(PunktfunkError::InvalidArg("bad PairResult"));
         }
-        Ok(PairResult { ok: b[5] != 0 })
+        Ok(PairResult {
+            ok: b[5] != 0,
+            ..Default::default()
+        })
     }
 }
 
@@ -319,7 +334,14 @@ mod tests {
             back.reason.chars().all(|c| c == 'é'),
             "cut on a char boundary"
         );
-        assert!(Refused::decode_pkf1(&PairResult { ok: true }.encode_pkf1()).is_err());
+        assert!(Refused::decode_pkf1(
+            &PairResult {
+                ok: true,
+                ..Default::default()
+            }
+            .encode_pkf1()
+        )
+        .is_err());
     }
 
     #[test]
@@ -328,6 +350,7 @@ mod tests {
             name: "Enrico's Mac".into(),
             spake_a: vec![1, 2, 3, 4, 5],
             device_key: Vec::new(),
+            rollover: None,
         };
         assert_eq!(PairRequest::decode_pkf1(&pr.encode_pkf1()).unwrap(), pr);
         let keyed = PairRequest {
@@ -347,9 +370,15 @@ mod tests {
         assert_eq!(PairProof::decode_pkf1(&pp.encode_pkf1()).unwrap(), pp);
         for ok in [true, false] {
             assert_eq!(
-                PairResult::decode_pkf1(&PairResult { ok }.encode_pkf1())
-                    .unwrap()
-                    .ok,
+                PairResult::decode_pkf1(
+                    &PairResult {
+                        ok,
+                        ..Default::default()
+                    }
+                    .encode_pkf1()
+                )
+                .unwrap()
+                .ok,
                 ok
             );
         }
@@ -366,6 +395,7 @@ mod tests {
             name: format!("{}\u{00fc}", "x".repeat(HELLO_NAME_MAX - 1)),
             spake_a: vec![1, 2, 3],
             device_key: Vec::new(),
+            rollover: None,
         };
         let dec = PairRequest::decode_pkf1(&pr.encode_pkf1()).unwrap();
         assert!(dec.name.len() <= HELLO_NAME_MAX && dec.name.starts_with('x'));
@@ -383,6 +413,7 @@ mod tests {
             name: "old client".into(),
             spake_a: vec![7; 33],
             device_key: Vec::new(),
+            rollover: None,
         };
         let bytes = pr.encode_pkf1();
         let mut expected = Vec::new();

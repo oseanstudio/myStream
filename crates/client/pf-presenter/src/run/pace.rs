@@ -40,12 +40,11 @@ impl Shell {
         let now_ns = session::now_ns();
         let facts = st.pace_facts(&self.presenter, self.pacing_active, now_ns);
         let slot_after = |t: u64| st.clock.next_slot_after(t);
-        // Newest-wins at a latch slot keeps one frame of backlog; everywhere else the
-        // store's own rule.
+        // At a latch slot the newest due frame wins; everywhere else the store's own rule.
         let due = move |p: &Paced| p.due_ns <= now_ns as i64;
         let take = || {
             if facts.on_grid() && !facts.smoothing {
-                st.store.take_due_bounded(due)
+                st.store.take_newest_due(due)
             } else {
                 st.store.take(due)
             }
@@ -112,7 +111,12 @@ impl Shell {
             self.presenter.note_presented(pts_ns, decoded_ns);
             st.gate.note_present(now_ns);
             st.win.out_max = st.win.out_max.max(self.presenter.presents_outstanding());
-            st.aimed.push_back((pts_ns, aim_ns));
+            // Latency, aimed at the latch of the present before it: that present is given up.
+            let half = st.clock.period_ns() / 2;
+            let same_latch = |&(_, aim, _): &(u64, u64, u64)| aim.abs_diff(aim_ns) < half;
+            let takes_over = !st.store.is_smoothing() && aim_ns > 0;
+            st.win.taken_over += u32::from(takes_over && st.aimed.back().is_some_and(same_latch));
+            st.aimed.push_back((pts_ns, aim_ns, now_ns));
             while st.aimed.len() > 16 {
                 st.aimed.pop_front();
             }
@@ -187,6 +191,8 @@ impl Shell {
         st.win.start = Instant::now();
         // Under MAILBOX a missed latch leaves no stamp: the successor replaces the frame and
         // the engine reports it unshown. Both feed the margin, for either intent on a grid.
+        // A present given up on purpose is no miss.
+        let unaimed = unshown.saturating_sub(st.win.taken_over);
         let on_grid =
             (st.store.is_smoothing() || st.pacer.paces_latency()) && !st.pacer.free_running();
         // From a settled window only: a stream still ramping, or arrival jitter past an
@@ -195,7 +201,7 @@ impl Shell {
         let shown: u64 = st.win.steps.iter().map(|&n| u64::from(n)).sum();
         let settled = shown.saturating_mul(st.source_interval_ns.max(0) as u64) >= 800_000_000
             && st.pacer.health().jitter_ns < st.clock.period_ns() as i64 / 8;
-        if on_grid && settled && st.slots.note_window(st.win.misses + unshown, st.win.early) {
+        if on_grid && settled && st.slots.note_window(st.win.misses + unaimed, st.win.early) {
             tracing::info!(
                 margin_us = st.slots.margin_ns() / 1000,
                 misses = st.win.misses,
@@ -246,6 +252,8 @@ impl Shell {
                 misses = st.win.misses,
                 // Frames shown before the latch they were aimed at: the lead is long.
                 early = st.win.early,
+                // Presents that took the latch of the present before them.
+                taken_over = st.win.taken_over,
                 out_max = st.win.out_max,
                 steps = ?st.win.steps,
                 busy = ?st.win.busy,
@@ -322,12 +330,12 @@ impl StreamState {
             // of stamp slack). Smoothing without an aim: past one period plus the margin from
             // submit. Store evictions happen whenever the stream out-runs the panel and say
             // nothing about the latch.
-            let target_ns = self
+            let (target_ns, sent_ns) = self
                 .aimed
                 .iter()
-                .position(|&(pts, _)| pts == s.pts_ns)
+                .position(|&(pts, ..)| pts == s.pts_ns)
                 .and_then(|i| self.aimed.remove(i))
-                .map_or(0, |(_, t)| t);
+                .map_or((0, 0), |(_, target, sent)| (target, sent));
             self.cadence
                 .note_aimed(s.displayed_ns, target_ns, s.exact, self.mode_period_ns);
             if target_ns > 0 || self.store.is_smoothing() {
@@ -337,15 +345,20 @@ impl StreamState {
                     s.displayed_ns.saturating_sub(s.submitted_ns) > period + self.slots.margin_ns()
                 };
                 self.win.misses += u32::from(missed);
-                // A slot before its aim: the lead reaches past the previous latch.
+                // Shown a slot before its aim on at least a step less than the lead: the
+                // lead is long. A frame that had the whole lead says nothing against it.
+                let took =
+                    s.displayed_ns.saturating_sub(sent_ns) + crate::slot_pick::MARGIN_STEP_NS;
+                let spare = took <= self.slots.lead_ns(period);
                 self.win.early +=
-                    u32::from(target_ns > 0 && s.displayed_ns + period / 2 < target_ns);
+                    u32::from(spare && target_ns > 0 && s.displayed_ns + period / 2 < target_ns);
             }
             tracing::trace!(
                 pts_ns = s.pts_ns,
                 displayed_ns = s.displayed_ns,
                 target_ns,
                 submitted_ns = s.submitted_ns,
+                gpu_done_ns = s.gpu_done_ns,
                 "frame glass"
             );
             if self.last_displayed_ns != 0 && period > 0 {
@@ -373,7 +386,8 @@ impl StreamState {
             }
         }
         if !estimated {
-            self.clock.note_batch(&stamps, self.store.is_smoothing());
+            let own_cadence = self.pacer.own_cadence(self.store.is_smoothing());
+            self.clock.note_batch(&stamps, own_cadence);
         }
         // VRR probe: healthy-window stamps only, against the display mode's period (the
         // learned one adopts a slow stream's cadence as "the grid").
@@ -451,6 +465,7 @@ impl StreamState {
             smoothing,
             paces_latency: self.pacer.paces_latency(),
             free_running: self.pacer.free_running(),
+            source_period_ns: self.source_interval_ns.max(0) as u64,
         }
     }
 
@@ -459,8 +474,9 @@ impl StreamState {
         self.store.front().map(|p| p.due_ns.max(0) as u64)
     }
 
-    /// Present one paced frame through its lane. `Ok(true)`: it reached the swapchain.
-    /// Only a lost device is an error; other failures run the lane's [`Rung`] policy.
+    /// Present one paced frame through its lane. `Ok(true)`: it reached the swapchain, and
+    /// entry → return is Moonlight's rendering time. Only a lost device is an error; other
+    /// failures run the lane's [`Rung`] policy.
     pub(super) fn present(
         &mut self,
         presenter: &mut Presenter,
@@ -473,11 +489,13 @@ impl StreamState {
                 DecodedFrame {
                     pts_ns,
                     decoded_ns,
+                    returned_ns,
                     repeat: _,
                     image,
                 },
             due_ns,
         } = paced;
+        let started_ns = session::now_ns();
         let (rung, res) = match image {
             // PyroWave: already on the presenter's device and fence-complete — a
             // present failure has no demote rung; only device loss ends the session.
@@ -585,12 +603,16 @@ impl StreamState {
         };
         match res {
             Ok(Shown::Busy(image, on)) => {
-                self.hold_busy(on, image, pts_ns, decoded_ns, due_ns);
+                self.hold_busy(on, image, (pts_ns, decoded_ns, returned_ns), due_ns);
                 Ok(false)
             }
             Ok(shown) => {
                 let shown = matches!(shown, Shown::Yes);
                 self.health.presented(rung, shown);
+                if let Some(c) = self.connector.as_ref().filter(|_| shown) {
+                    let hud = c.hud();
+                    hud.note_moonlight_render(returned_ns, started_ns, session::now_ns());
+                }
                 Ok(shown)
             }
             // Import/CSC failure is survivable — a hardware streak means this box
@@ -655,6 +677,8 @@ pub(super) struct PresentWindow {
     misses: u32,
     /// This window's frames shown before the latch they were aimed at.
     early: u32,
+    /// This window's presents aimed at the latch of the present before them.
+    taken_over: u32,
     out_max: usize,
     /// Consecutive on-glass spacings this window, in whole panel periods: `[0, 1, 2, 3, 4, 5+]`.
     /// The mode is the expected step; everything else is judder.
@@ -685,6 +709,7 @@ impl PresentWindow {
             start: Instant::now(),
             misses: 0,
             early: 0,
+            taken_over: 0,
             out_max: 0,
             steps: [0; 6],
             busy: [0; 2],
@@ -726,6 +751,7 @@ impl PresentWindow {
     fn reset_counts(&mut self) {
         self.misses = 0;
         self.early = 0;
+        self.taken_over = 0;
         self.out_max = 0;
         self.steps = [0; 6];
         self.busy = [0; 2];
@@ -870,15 +896,14 @@ impl PresentHealth {
 }
 
 impl StreamState {
-    /// The presenter found `on` busy for `image`: it goes back for the next pass and the
-    /// pace step's busy row holds the loop's wake. Newest-wins drops it if a fresher frame
-    /// lands meanwhile.
+    /// The presenter found `on` busy for `image`: it goes back, with its `(pts, decoded,
+    /// returned)` stamps, for the next pass and the pace step's busy row holds the loop's
+    /// wake. Newest-wins drops it if a fresher frame lands meanwhile.
     pub(super) fn hold_busy(
         &mut self,
         on: crate::vk::BusyOn,
         image: Option<DecodedImage>,
-        pts_ns: u64,
-        decoded_ns: u64,
+        (pts_ns, decoded_ns, returned_ns): (u64, u64, u64),
         due_ns: i64,
     ) {
         let returned = image.is_some();
@@ -887,6 +912,7 @@ impl StreamState {
                 frame: DecodedFrame {
                     pts_ns,
                     decoded_ns,
+                    returned_ns,
                     // Counted at intake; nothing reads the flag past it.
                     repeat: false,
                     image,
