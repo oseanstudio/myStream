@@ -659,9 +659,8 @@ impl SessionTerms {
     }
 }
 
-/// `ClientHello` → `ServerHello` → `Ready`. Borrows the control streams; the caller keeps them
-/// for mid-stream renegotiation. A joiner that can't stream the owner's HDR display, or the
-/// format of a capture it shares, is refused before `ServerHello`.
+/// Validate the source and format before `ServerHello`, then wait for `Ready`.
+/// The caller keeps the control streams for renegotiation.
 pub(super) async fn negotiate(
     n: Negotiation<'_>,
     send: &mut super::link::CtlSend,
@@ -676,8 +675,11 @@ pub(super) async fn negotiate(
     #[cfg(windows)]
     let window = if crate::window_capture::enabled() {
         let id = n.first.hello.launch.clone();
-        match tokio::task::spawn_blocking(move || crate::window_capture::select(id.as_deref()))
-            .await?
+        let view = crate::library::View::session(&n.resolved);
+        match tokio::task::spawn_blocking(move || {
+            crate::window_capture::select(id.as_deref(), &view)
+        })
+        .await?
         {
             Ok(window) => window,
             Err(error) => {
