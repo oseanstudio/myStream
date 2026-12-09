@@ -10,6 +10,7 @@
 // durable identity and break every existing pairing.
 
 import Foundation
+import os
 import PunktfunkKit
 import Security
 
@@ -22,6 +23,14 @@ final class ClientIdentityStore: @unchecked Sendable {
 
     private let account: String
     private let mint: () throws -> ClientIdentity
+    private static let log = Logger(subsystem: "io.unom.punktfunk", category: "client-identity")
+
+    #if os(macOS)
+    private static let useLoginKeychain =
+        Bundle.main.object(forInfoDictionaryKey: "PunktfunkUseLoginKeychain") as? Bool == true
+    #else
+    private static let useLoginKeychain = false
+    #endif
 
     private init(account: String, mint: @escaping () throws -> ClientIdentity) {
         self.account = account
@@ -39,16 +48,20 @@ final class ClientIdentityStore: @unchecked Sendable {
     private let lock = NSLock()
     private var cached: (identity: ClientIdentity, persisted: Bool)?
 
-    /// The identity to present when connecting, generating + persisting it on first run.
-    /// `persisted == false` means the Keychain write failed and it lives only in memory —
-    /// fine for a session, see `loadForPairing()` for the strict variant. Blocking
-    /// (Keychain + key generation) — call off the main actor.
+    /// Read or create the identity off the main actor. A session may use a memory-only identity.
     func load() throws -> (identity: ClientIdentity, persisted: Bool) {
         lock.lock()
         defer { lock.unlock() }
-        if let cached { return cached }
+        return try loadLocked(retryPersistence: false)
+    }
 
-        switch copyStored() {
+    /// Read the durable identity first when retrying a write. A session may have started with a
+    /// memory-only identity before the Keychain was available.
+    private func loadLocked(retryPersistence: Bool) throws -> (identity: ClientIdentity, persisted: Bool) {
+        if let cached, cached.persisted || !retryPersistence { return cached }
+
+        let (stored, dataProtection) = copyStored()
+        switch stored {
         case .found(let identity):
             let hit = (identity, true)
             cached = hit
@@ -56,39 +69,38 @@ final class ClientIdentityStore: @unchecked Sendable {
         case .absent:
             break // genuine first run — mint below
         case .corrupt:
-            // Our own item, undecodable: the pairings it backed are unusable either
-            // way, so deliberately self-heal by replacing it (both keychains, best-effort).
-            SecItemDelete(query(dataProtection: true) as CFDictionary)
-            SecItemDelete(query(dataProtection: false) as CFDictionary)
+            SecItemDelete(query(dataProtection: dataProtection) as CFDictionary)
         case .denied(let status):
+            Self.log.error("Read device identity from Keychain failed (status \(status, privacy: .public))")
             throw IdentityError.keychain(status)
         }
 
-        let fresh = try mint()
+        let fresh = try cached?.identity ?? mint()
         let entry: (ClientIdentity, Bool)
-        switch add(fresh) {
+        switch add(fresh, dataProtection: dataProtection) {
         case errSecSuccess:
             entry = (fresh, true)
         case errSecDuplicateItem:
             // Lost a first-run race with another instance — the stored identity is the
             // durable one, never overwrite it.
-            if case .found(let identity) = copyStored() {
+            if case .found(let identity) = copyStored().result {
                 entry = (identity, true)
             } else {
                 entry = (fresh, false)
             }
-        default:
+        case let status:
+            Self.log.error("Save device identity to Keychain failed (status \(status, privacy: .public))")
             entry = (fresh, false)
         }
         cached = entry
         return entry
     }
 
-    /// Pairing variant: the host is about to durably trust this identity, so it must be
-    /// durable on our side too — a memory-only identity would evaporate on relaunch and
-    /// strand the pairing.
+    /// Retry a failed Keychain write before the host durably trusts this identity.
     func loadForPairing() throws -> ClientIdentity {
-        let (identity, persisted) = try load()
+        lock.lock()
+        defer { lock.unlock() }
+        let (identity, persisted) = try loadLocked(retryPersistence: true)
         guard persisted else { throw IdentityError.notPersisted }
         return identity
     }
@@ -122,12 +134,13 @@ final class ClientIdentityStore: @unchecked Sendable {
         return q
     }
 
-    private func copyStored() -> ReadResult {
+    /// Previews use the file-based Keychain for both reads and writes. Other builds can fall
+    /// back to it when their signature cannot use data protection.
+    private func copyStored() -> (result: ReadResult, dataProtection: Bool) {
+        if Self.useLoginKeychain { return (read(dataProtection: false), false) }
         let result = read(dataProtection: true)
-        // No entitlement (ad-hoc / unsigned build): the data-protection keychain is
-        // unavailable — read the legacy file keychain instead.
         if case .denied(errSecMissingEntitlement) = result {
-            return read(dataProtection: false)
+            return (read(dataProtection: false), false)
         }
         // An item added before the this-device-only switch keeps the accessibility class it was
         // added with — it would keep riding backups forever, because the identity is never
@@ -139,7 +152,7 @@ final class ClientIdentityStore: @unchecked Sendable {
                 [kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
                     as CFDictionary)
         }
-        return result
+        return (result, true)
     }
 
     private func read(dataProtection: Bool) -> ReadResult {
@@ -159,12 +172,13 @@ final class ClientIdentityStore: @unchecked Sendable {
         }
     }
 
-    private func add(_ identity: ClientIdentity) -> OSStatus {
+    private func add(_ identity: ClientIdentity, dataProtection: Bool) -> OSStatus {
         guard let data = try? JSONEncoder().encode(
             Stored(certPEM: identity.certPEM, keyPEM: identity.keyPEM))
         else { return errSecParam }
-        var add = query(dataProtection: true)
+        var add = query(dataProtection: dataProtection)
         add[kSecValueData as String] = data
+        if !dataProtection { return SecItemAdd(add as CFDictionary, nil) }
         // After-first-unlock so a background reconnect can still read it, THIS DEVICE ONLY so it
         // never rides an encrypted backup or a device migration: this key is the whole credential
         // a host pairs with, and a restored backup would silently re-pair the restoring device
