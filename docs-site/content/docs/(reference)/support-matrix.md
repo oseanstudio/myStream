@@ -317,10 +317,8 @@ Apple is one app across macOS, iOS/iPadOS and tvOS. Android TV is the Android ap
 | Android · Android TV | ✅ ¹ | ⚠️ ⁹ | ⚠️ ¹⁰ | ✅ ¹¹ | ✅ ¹² | ✅ |
 | Moonlight | ✅ | ✅ | ❌ ¹³ | ⚠️ ¹⁴ | ⚠️ ¹⁵ | — |
 
-1. Several controllers, each on a stable slot. The pad-type picker on Linux, Windows and the
-   console home offers Automatic, Xbox 360, Xbox One, DualSense, DualShock 4, Steam Deck and Steam
-   Controller 2; Apple and Android offer the first six, with Steam Controller 2 as its own switch.
-   A 2015 Steam Controller on its cable, its dongle or Bluetooth reaches a Linux or Windows host
+1. Several controllers, each on a stable slot. The type each reaches games as, and which host
+   builds which: [Controller types](/docs/controller-types). A 2015 Steam Controller on its cable, its dongle or Bluetooth reaches a Linux or Windows host
    as itself: from the Linux, Windows and Android clients with nothing to set, and from Apple
    devices with the Steam Controller 2 switch on (iPhone, iPad and Apple TV over Bluetooth).
 2. DualSense and DualShock 4 touchpad and motion are forwarded, and adaptive triggers and the
@@ -423,7 +421,7 @@ know is not offered, and the session goes ahead without it — see
 | Contract | Current | Rule |
 |---|---|---|
 | Native protocol | **`punktfunk/2`** | Hosts and apps from 0.44 on mix in either order; from a 0.45 host, a PyroWave app older than 0.45 drops more frames under loss. An app from 0.44 on needs a 0.44 host or newer: an older one shows as offline, and connecting says "update both". |
-| C ABI version | **75** | Between an app and the core library it ships with. |
+| C ABI version | **85** | Between an app and the core library it ships with. |
 | Windows display-driver protocol | **11** | The host drives a driver from protocol 9 up; one below 11 runs whole hertz. The installer updates both. |
 | Windows virtual-gamepad channel | **3** | Host and pad driver must match; same installer. |
 
