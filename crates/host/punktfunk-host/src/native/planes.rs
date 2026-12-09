@@ -344,19 +344,21 @@ pub(super) fn spawn_planes(
             .then(crate::audio::capture_policy::keep_host_audio_guard),
     );
     let source = host.opts.source;
-    spawn_audio_plane(
-        scope,
-        source,
-        &host.audio_cap,
-        welcome,
-        joined,
-        &audio_sink,
-        controls,
-        counters,
-        audio_epochs,
-        n.features
-            .has(punktfunk_core::quic::v2::registry::FEATURE_PCM_PARTS),
-    );
+    if !crate::window_capture::enabled() {
+        spawn_audio_plane(
+            scope,
+            source,
+            &host.audio_cap,
+            welcome,
+            joined,
+            &audio_sink,
+            controls,
+            counters,
+            audio_epochs,
+            n.features
+                .has(punktfunk_core::quic::v2::registry::FEATURE_PCM_PARTS),
+        );
+    }
     // Also for a stream that starts SDR on a display lit in HDR: a decoder rebuilt when its
     // content turns HDR is configured before the capture's own metadata arrives. A joiner's
     // stream never turns, so only its own range counts.

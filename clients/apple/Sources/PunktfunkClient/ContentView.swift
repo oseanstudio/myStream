@@ -10,6 +10,18 @@ import PunktfunkKit
 import SwiftUI
 
 struct ContentView: View {
+    #if os(macOS)
+    private let remoteStream: MacStreamTarget?
+    @Environment(\.openWindow) private var openStreamWindow
+    @Environment(\.dismiss) private var dismissStreamWindow
+    @State private var streamPicker: StoredHost?
+    @State private var streamPreset: PresetSelection = .inherit
+    @State private var remoteStreamStarted = false
+
+    init(remoteStream: MacStreamTarget? = nil) {
+        self.remoteStream = remoteStream
+    }
+    #endif
     @StateObject private var model = SessionModel()
     @ObservedObject private var store = HostStore.shared
     /// The settings-preset catalog (design/client-settings-profiles.md §4.2) — read at every
@@ -272,6 +284,17 @@ struct ContentView: View {
             // The seat of the picked profile is starting; the dial follows once it is up.
             .sheet(item: $seatWait) { SeatWaitView(wait: $0) }
             .sheet(item: $unlockAsk) { UnlockPromptView(ask: $0) }
+            #if os(macOS)
+            .sheet(item: $streamPicker) { host in
+                MacStreamPicker(
+                    host: host,
+                    connect: { source in startWindowsSource(source, host: host) },
+                    unsupported: {
+                        streamPicker = nil
+                        flow.connect(host, preset: streamPreset)
+                    })
+            }
+            #endif
             // Informational deep-link outcome (unknown host, a refused preset, already
             // streaming). Not an error.
             .alert(L10n.linkRefusedTitle, isPresented: deepLinkNoticePresented) {
@@ -332,7 +355,15 @@ struct ContentView: View {
             }
             // The console stays mounted over the stream while its launch hold is up.
             if owner.showsHome {
+                #if os(macOS)
+                if let remoteStream {
+                    Button(L10n.commonConnect) { dialWindowsApp(remoteStream) }
+                } else {
+                    home
+                }
+                #else
                 home
+                #endif
             }
         }
         // The launch hold rides OVER this switch, because it starts before it: the cover leaves
@@ -365,6 +396,12 @@ struct ContentView: View {
                 }
             }
             model.currentRecord = { [store] id in store.hosts.first { $0.id == id } }
+            #if os(macOS)
+            if let remoteStream {
+                dialWindowsApp(remoteStream)
+                return
+            }
+            #endif
             DemoMode.resume(in: store)
             autoConnectIfAsked()
             // An intent that ran before this window subscribed. Ahead of the start screen,
@@ -464,6 +501,9 @@ struct ContentView: View {
         // tvOS too, and an intent that posts to nobody would be a shortcut that silently does
         // nothing.
         .onReceive(NotificationCenter.default.publisher(for: .punktfunkOpenDeepLink)) { note in
+            #if os(macOS)
+            guard remoteStream == nil else { return }
+            #endif
             guard let link = note.object as? NSURL else { return }
             @MainActor func run() {
                 guard DeepLinkInbox.take(link) else { return }
@@ -485,6 +525,14 @@ struct ContentView: View {
             if idle { startStream = nil }
         }
         .onChange(of: model.phase) { _, phase in
+            #if os(macOS)
+            if remoteStream != nil {
+                if phase == .streaming { remoteStreamStarted = true }
+                if phase == .idle && remoteStreamStarted {
+                    dismissStreamWindow()
+                }
+            }
+            #endif
             // A parked dial that streamed, failed or was cancelled has nothing left to wait for.
             if awaitingApproval?.viaDial == true, phase != .connecting { awaitingApproval = nil }
             // The start screen's stream dialed: no pad can take it over now.
@@ -555,7 +603,8 @@ struct ContentView: View {
         // prompt over the blurred stream). The session's mode picks native or panel fullscreen
         // and hides the title bar.
         .background(FullscreenController(
-            active: fullscreenAlways || (fullscreenForSession && model.connection != nil),
+            active: remoteStream == nil
+                && (fullscreenAlways || (fullscreenForSession && model.connection != nil)),
             stream: model.connection.map { CGSize(width: Int($0.width), height: Int($0.height)) },
             captured: model.mouseCaptured,
             spansDisplays: model.connection?.showsScreens == true,
@@ -576,10 +625,11 @@ struct ContentView: View {
             if request != nil { takeHostRequest() }
         }
         .onAppear {
+            guard remoteStream == nil else { return }
             hostRouter.mainWindows += 1
             takeHostRequest()
         }
-        .onDisappear { hostRouter.mainWindows -= 1 }
+        .onDisappear { if remoteStream == nil { hostRouter.mainWindows -= 1 } }
         // The controllers follow the front window: its stream takes them, or its menus do.
         .onChange(of: controlActiveState) { _, state in
             guard state == .key else { return }
@@ -674,7 +724,7 @@ struct ContentView: View {
     /// window `LinkArbiter` sends away leaves it to an idle one, then opens a window of its own
     /// for it.
     private func takeHostRequest() {
-        guard let request = hostRouter.pending else { return }
+        guard remoteStream == nil, let request = hostRouter.pending else { return }
         let kind: LinkArbiter.Kind =
             switch request {
             case .connect, .pair: .hostDial
@@ -692,7 +742,7 @@ struct ContentView: View {
         func saved(_ id: StoredHost.ID) -> StoredHost? { store.hosts.first { $0.id == id } }
         switch request {
         case .connect(let id, let selection):
-            if let host = saved(id) { flow.connect(host, preset: selection) }
+            if let host = saved(id) { chooseMacStream(host, selection) }
         case .browse(let id):
             if let host = saved(id) { libraryTarget = LibraryTarget(host: host) }
         case .wake(let id):
@@ -818,6 +868,9 @@ struct ContentView: View {
     /// background tap), and carries only references — a preset it can't honor refuses with a
     /// notice rather than streaming with the wrong settings.
     private func handleDeepLink(_ url: URL) {
+        #if os(macOS)
+        guard remoteStream == nil else { return }
+        #endif
         // Explicit intent beats the start-screen policy, and the two race on a cold start:
         // `.onOpenURL` and `.onAppear` have no guaranteed order. Claiming the once-per-process
         // slot here is symmetric with `applyStartScreen`, so either order is benign — if the
@@ -835,6 +888,17 @@ struct ContentView: View {
         }
         switch link.route {
         case .connect:
+            #if os(macOS)
+            if let app = link.launch, StreamSource.isApp(app),
+               let id = UUID(uuidString: link.hostRef),
+               let host = store.hosts.first(where: { $0.id == id && $0.pinnedSHA256 != nil }),
+               link.fp == nil, link.pq == nil {
+                openStreamWindow(id: MacStreamTarget.sceneID, value: MacStreamTarget(
+                    hostID: host.id, sourceID: app,
+                    title: link.name ?? String(localized: L10n.appleStreamSourcesWindow)))
+                return
+            }
+            #endif
             break
         case .browse:
             // Open the host's game library without starting a session. `launch=`/`preset=` are
@@ -946,12 +1010,12 @@ struct ContentView: View {
                         store: store, model: model, discovery: discovery,
                         showAddHost: $showAddHost, pairingTarget: pairingBinding,
                         speedTestTarget: $speedTestTarget, libraryTarget: $libraryTarget,
-                        connect: { flow.connect($0, preset: $1) },
-                        connectDiscovered: flow.connectDiscovered,
+                        connect: chooseMacStream,
+                        connectDiscovered: chooseDiscoveredMacStream,
                         onPaired: handlePaired, onLaunchTitle: launchTitle,
                         onConnectShelf: connectFromShelf, wake: { flow.wakeOnly($0) }),
                     onLaunch: launchTitle, onConnectShelf: connectFromShelf,
-                    onConnectHost: { flow.connect($0, preset: .inherit, fromLibrary: true) },
+                    onConnectHost: { chooseMacStream($0, .inherit) },
                     wake: { flow.wakeOnly($0, onOnline: $1) })
                 // On appear too: `returnToLibrary` writes the shelf while the stream is still up.
                 .onAppear(perform: showShelfInSidebar)
@@ -1159,6 +1223,66 @@ struct ContentView: View {
     }
 
     // MARK: - Connect
+
+    #if os(macOS)
+    private func chooseMacStream(_ host: StoredHost, _ preset: PresetSelection) {
+        let advertised = discovery.hosts.contains { host.matches($0) && $0.offersStreamSources }
+        guard advertised || host.port == 48100 else {
+            flow.connect(host, preset: preset)
+            return
+        }
+        guard !model.isBusy else { return }
+        streamPreset = preset
+        if host.pinnedSHA256 != nil {
+            streamPicker = host
+        } else {
+            pairThen = { pinned in
+                Task { @MainActor in
+                    await Task.yield()
+                    streamPicker = pinned
+                }
+            }
+            pairingTarget = host
+        }
+    }
+
+    private func chooseDiscoveredMacStream(_ advert: DiscoveredHost) {
+        guard advert.offersStreamSources else {
+            flow.connectDiscovered(advert)
+            return
+        }
+        if let saved = store.hosts.first(where: { $0.matches(advert) }) {
+            chooseMacStream(saved, .inherit)
+        } else {
+            let host = StoredHost(advert: advert)
+            store.add(host)
+            chooseMacStream(host, .inherit)
+        }
+    }
+
+    private func startWindowsSource(_ source: StreamSource?, host: StoredHost) {
+        streamPicker = nil
+        guard let source else {
+            flow.connect(host, preset: streamPreset, profile: .send(nil))
+            return
+        }
+        let target = MacStreamTarget(hostID: host.id, sourceID: source.id, title: source.title)
+        Task { @MainActor in
+            do {
+                try await MacStreamDock.open(target)
+            } catch {
+                deepLinkNotice = String(localized: L10n.appleStreamSourcesDockFailed)
+                openStreamWindow(id: MacStreamTarget.sceneID, value: target)
+            }
+        }
+    }
+
+    private func dialWindowsApp(_ target: MacStreamTarget) {
+        guard let host = store.hosts.first(where: { $0.id == target.hostID && $0.pinnedSHA256 != nil })
+        else { return }
+        flow.connect(host, launchID: target.sourceID, profile: .send(nil))
+    }
+    #endif
 
     /// The connect, trust and wake flow over this window's model, stores and prompts.
     private var flow: ConnectFlow {

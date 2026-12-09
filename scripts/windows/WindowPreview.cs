@@ -1,0 +1,560 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Net;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+using System.Windows.Forms;
+
+[assembly: AssemblyTitle("myStream")]
+[assembly: AssemblyProduct("myStream")]
+
+internal static class WindowPreview
+{
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern int SetCurrentProcessExplicitAppUserModelID(string id);
+
+    [STAThread]
+    private static void Main(string[] args)
+    {
+        Application.EnableVisualStyles();
+        Application.SetCompatibleTextRenderingDefault(false);
+        var messages = LoadMessages();
+        if (args.Length > 0 && args[0] == "--apply-update")
+        {
+            PreviewUpdate.Install(args, messages);
+            return;
+        }
+        Task.Run((Action)PreviewUpdate.Cleanup);
+        SetCurrentProcessExplicitAppUserModelID("io.unom.punktfunk.client");
+        bool first;
+        using (var open = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\myStream.Open"))
+        using (var instance = new Mutex(true, @"Local\myStream.Windows", out first))
+        {
+            if (!first)
+            {
+                open.Set();
+                return;
+            }
+            Run(open, messages);
+        }
+    }
+
+    private static void Run(EventWaitHandle open, Dictionary<string, string> messages)
+    {
+        string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "myStream");
+        string directory;
+        try
+        {
+            directory = PrepareRuntime(Path.Combine(root, "Runtime"));
+        }
+        catch (IOException)
+        {
+            MessageBox.Show(messages["tools_window_preview_runtime_failed"], "myStream");
+            return;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            MessageBox.Show(messages["tools_window_preview_runtime_failed"], "myStream");
+            return;
+        }
+
+        // The tray owns the message loop. The controls open on demand.
+        using (var controls = new PreviewForm(directory, Path.Combine(root, "WindowPreview"), messages, open))
+        {
+            controls.FormClosed += delegate { Application.ExitThread(); };
+            controls.StartInTray();
+            Application.Run();
+        }
+    }
+
+    internal static Dictionary<string, string> LoadMessages()
+    {
+        using (var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("myStream.messages.json"))
+        using (var reader = new StreamReader(resource))
+        {
+            var catalog = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(reader.ReadToEnd());
+            return catalog.Where(entry => entry.Key.StartsWith("tools_window_preview_", StringComparison.Ordinal))
+                          .ToDictionary(entry => entry.Key, entry => (string)entry.Value);
+        }
+    }
+
+    internal static string PrepareRuntime(string root)
+    {
+        using (var bundle = Assembly.GetExecutingAssembly().GetManifestResourceStream("myStream.runtime.zip"))
+        using (var sha = SHA256.Create())
+        {
+            if (bundle == null) throw new IOException("missing host and capture worker");
+            string id = BitConverter.ToString(sha.ComputeHash(bundle)).Replace("-", "");
+            string directory = Path.Combine(root, id);
+            Directory.CreateDirectory(directory);
+            bundle.Position = 0;
+            using (var archive = new ZipArchive(bundle, ZipArchiveMode.Read))
+            {
+                ExtractRuntimeFile(archive, directory, "punktfunk-host.exe");
+                ExtractRuntimeFile(archive, directory, "punktfunk-capture-worker.exe");
+                ExtractRuntimeFile(archive, directory, "punktfunk-client-windows.exe");
+                ExtractRuntimeFile(archive, directory, "punktfunk-session.exe");
+                ExtractRuntimeFile(archive, directory, "SDL3.dll");
+                ExtractRuntimeFile(archive, directory, "Assets/lucide.ttf");
+                ExtractRuntimeFile(archive, directory, "Microsoft.WindowsAppRuntime.Bootstrap.dll");
+                ExtractRuntimeFile(archive, directory, "WindowsAppRuntimeInstall.exe");
+            }
+            return directory;
+        }
+    }
+
+    private static void ExtractRuntimeFile(ZipArchive archive, string directory, string name)
+    {
+        string path = Path.Combine(directory, name);
+        if (File.Exists(path)) return;
+        var entry = archive.GetEntry(name);
+        if (entry == null) throw new IOException("missing " + name);
+        Directory.CreateDirectory(Path.GetDirectoryName(path));
+        string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            using (var input = entry.Open())
+            using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write))
+                input.CopyTo(output);
+            try { File.Move(temp, path); }
+            catch (IOException) { if (!File.Exists(path)) throw; }
+        }
+        finally { File.Delete(temp); }
+    }
+}
+
+internal sealed class PreviewForm : Form
+{
+    private const int NativePort = 48100;
+    private const int ManagementPort = 48101;
+
+    private readonly string directory;
+    private readonly string config;
+    private readonly Dictionary<string, string> messages;
+    private readonly EventWaitHandle open;
+    private readonly NotifyIcon tray;
+    private readonly Button renew = new Button();
+    private readonly Button update = new Button();
+    private readonly TextBox pin = new TextBox();
+    private readonly Label status = new Label();
+    private readonly Label updateStatus = new Label();
+    private readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
+    private Process host;
+    private Process client;
+    private bool arming;
+    private bool quitting;
+    private bool launchingClient;
+    private DateTime expires;
+    private PreviewUpdate availableUpdate;
+
+    internal PreviewForm(string directory, string config, Dictionary<string, string> messages, EventWaitHandle open)
+    {
+        this.directory = directory;
+        this.config = config;
+        this.messages = messages;
+        this.open = open;
+        Text = "myStream";
+        StartPosition = FormStartPosition.CenterScreen;
+        ClientSize = new Size(500, 224);
+        FormBorderStyle = FormBorderStyle.FixedSingle;
+        ShowInTaskbar = false;
+        Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        MaximizeBox = false;
+        AutoScaleMode = AutoScaleMode.Font;
+
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(20), ColumnCount = 2, RowCount = 5 };
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 148));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 27));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 27));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
+
+        AddLabel(layout, Message("pin"), 0);
+        pin.ReadOnly = true;
+        pin.AccessibleName = Message("pin");
+        pin.Font = new Font(Font.FontFamily, 19);
+        pin.Dock = DockStyle.Fill;
+        layout.Controls.Add(pin, 0, 1);
+        AddButton(layout, renew, Message("new_pin"), 1, RenewPin);
+
+        var address = new Label { AutoSize = true, Text = Message("address") + "  " + HostAddress() };
+        layout.Controls.Add(address, 0, 2);
+        layout.SetColumnSpan(address, 2);
+        status.Dock = DockStyle.Fill;
+        layout.Controls.Add(status, 0, 3);
+        layout.SetColumnSpan(status, 2);
+        updateStatus.Dock = DockStyle.Fill;
+        updateStatus.TextAlign = ContentAlignment.MiddleLeft;
+        layout.Controls.Add(updateStatus, 0, 4);
+        AddButton(layout, update, Message("update_check"), 4, UpdateApp);
+        Controls.Add(layout);
+
+        var menu = new ContextMenuStrip();
+        menu.Items.Add(Message("menu_open"), null, delegate { OpenClient(); });
+        menu.Items.Add(Message("pin"), null, async delegate {
+            ShowControls();
+            if (host != null && !arming && pin.TextLength == 0) await ArmPin(host);
+        });
+        menu.Items.Add(Message("update_check"), null, async delegate {
+            ShowControls();
+            await RunUpdate(false);
+        });
+        menu.Items.Add(Message("menu_allow_lan"), null, AllowLan);
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(Message("menu_quit"), null, delegate { Quit(); });
+        tray = new NotifyIcon { Icon = Icon, Text = "myStream", ContextMenuStrip = menu, Visible = true };
+        tray.DoubleClick += delegate { OpenClient(); };
+        FormClosing += delegate(object sender, FormClosingEventArgs args) {
+            if (!quitting && args.CloseReason == CloseReason.UserClosing)
+            {
+                args.Cancel = true;
+                Hide();
+            }
+        };
+        FormClosed += delegate {
+            tray.Dispose();
+            menu.Dispose();
+            timer.Stop();
+            timer.Dispose();
+            if (client != null)
+            {
+                if (!client.HasExited && client.CloseMainWindow()) client.WaitForExit(2000);
+                EndProcess(client);
+                client.Dispose();
+            }
+            StopHost();
+        };
+        timer.Interval = 350;
+        timer.Tick += UpdateSession;
+    }
+
+    internal void StartInTray()
+    {
+        CreateHandle();
+        BeginInvoke((Action)(async delegate {
+            timer.Start();
+            OpenClient();
+            await StartHost();
+        }));
+    }
+
+    private string Message(string key)
+    {
+        return messages["tools_window_preview_" + key];
+    }
+
+    private static void AddLabel(TableLayoutPanel layout, string text, int row)
+    {
+        var label = new Label { AutoSize = true, Text = text };
+        layout.Controls.Add(label, 0, row);
+        layout.SetColumnSpan(label, 2);
+    }
+
+    private static void AddButton(TableLayoutPanel layout, Button button, string text, int row, EventHandler click)
+    {
+        button.Dock = DockStyle.Fill;
+        button.Text = text;
+        button.Click += click;
+        layout.Controls.Add(button, 1, row);
+    }
+
+    private static string HostAddress()
+    {
+        var addresses = NetworkInterface.GetAllNetworkInterfaces()
+            .Where(adapter => adapter.OperationalStatus == OperationalStatus.Up)
+            .Select(adapter => adapter.GetIPProperties())
+            .OrderByDescending(properties => properties.GatewayAddresses.Any(gateway =>
+                gateway.Address.AddressFamily == AddressFamily.InterNetwork && !gateway.Address.Equals(IPAddress.Any)))
+            .SelectMany(properties => properties.UnicastAddresses)
+            .Select(address => address.Address);
+        var lan = addresses.FirstOrDefault(address => address.AddressFamily == AddressFamily.InterNetwork &&
+            !IPAddress.IsLoopback(address) && address.GetAddressBytes()[0] != 169);
+        return (lan == null ? Environment.MachineName : lan.ToString()) + ":" + NativePort;
+    }
+
+    private async Task StartHost()
+    {
+        var start = HostCommand("serve --native-port " + NativePort + " --mgmt-bind 127.0.0.1:" + ManagementPort);
+        start.EnvironmentVariables["PUNKTFUNK_SINGLE_WINDOW"] = "remote";
+        try
+        {
+            host = Process.Start(start);
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            SetIdle("start_failed");
+            return;
+        }
+        await ArmPin(host);
+    }
+
+    private async void RenewPin(object sender, EventArgs args)
+    {
+        if (host != null && !arming) await ArmPin(host);
+    }
+
+    private async void UpdateApp(object sender, EventArgs args)
+    {
+        await RunUpdate(availableUpdate != null);
+    }
+
+    private async Task RunUpdate(bool install)
+    {
+        if (!update.Enabled) return;
+        update.Enabled = false;
+        updateStatus.Text = Message(install ? "update_downloading" : "update_checking");
+        try
+        {
+            if (install)
+            {
+                await Task.Run((Action)availableUpdate.DownloadAndStartInstaller);
+                Quit();
+                return;
+            }
+
+            availableUpdate = null;
+            availableUpdate = await Task.Run((Func<PreviewUpdate>)PreviewUpdate.Check);
+            updateStatus.Text = Message(availableUpdate == null ? "update_latest" : "update_available");
+        }
+        catch (Exception error)
+        {
+            if (!PreviewUpdate.ExpectedFailure(error)) throw;
+            updateStatus.Text = Message(install ? "update_download_failed" : "update_check_failed");
+        }
+        update.Text = Message(availableUpdate == null ? "update_check" : "update_install");
+        update.Enabled = true;
+    }
+
+    private void ShowControls()
+    {
+        Show();
+        WindowState = FormWindowState.Normal;
+        Activate();
+    }
+
+    private void Quit()
+    {
+        quitting = true;
+        Close();
+    }
+
+    private async void AllowLan(object sender, EventArgs args)
+    {
+        var item = (ToolStripItem)sender;
+        item.Enabled = false;
+        try
+        {
+            bool allowed = await Task.Run(() => {
+                string netsh = Path.Combine(Environment.SystemDirectory, "netsh.exe");
+                const string rule = "\"myStream Private LAN\"";
+                var inspect = new ProcessStartInfo(netsh, "advfirewall firewall show rule name=" + rule) {
+                    UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true
+                };
+                using (var existing = Process.Start(inspect))
+                {
+                    existing.StandardOutput.ReadToEnd();
+                    existing.WaitForExit();
+                    if (existing.ExitCode == 0) return true;
+                }
+                var add = new ProcessStartInfo(netsh, "advfirewall firewall add rule name=" + rule
+                    + " dir=in action=allow protocol=UDP localport=" + NativePort
+                    + " remoteip=localsubnet profile=private") {
+                    UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden
+                };
+                using (var permission = Process.Start(add))
+                {
+                    permission.WaitForExit();
+                    return permission.ExitCode == 0;
+                }
+            });
+            updateStatus.Text = Message(allowed ? "menu_lan_allowed" : "menu_lan_failed");
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            updateStatus.Text = Message("menu_lan_failed");
+        }
+        finally
+        {
+            item.Enabled = true;
+            if (!IsDisposed) ShowControls();
+        }
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool ShowWindow(IntPtr window, int command);
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(IntPtr window);
+
+    private async void OpenClient()
+    {
+        if (launchingClient) return;
+        if (client != null && !client.HasExited)
+        {
+            client.Refresh();
+            if (client.MainWindowHandle != IntPtr.Zero)
+            {
+                ShowWindow(client.MainWindowHandle, 9);
+                SetForegroundWindow(client.MainWindowHandle);
+            }
+            return;
+        }
+        if (client != null) client.Dispose();
+        client = null;
+        launchingClient = true;
+        try
+        {
+            await Task.Run((Action)PrepareClientRuntime);
+            if (IsDisposed || quitting) return;
+            client = Process.Start(new ProcessStartInfo(Path.Combine(directory, "punktfunk-client-windows.exe")) {
+                WorkingDirectory = directory, UseShellExecute = false
+            });
+        }
+        catch (Exception error)
+        {
+            if (!PreviewUpdate.ExpectedFailure(error)) throw;
+            updateStatus.Text = Message("menu_open_failed");
+            if (!IsDisposed) ShowControls();
+        }
+        finally { launchingClient = false; }
+    }
+
+    private void PrepareClientRuntime()
+    {
+        string state = Path.Combine(Path.GetDirectoryName(config), "WindowsAppRuntime-2.6.4.ready");
+        if (File.Exists(state)) return;
+        var setup = new ProcessStartInfo(Path.Combine(directory, "WindowsAppRuntimeInstall.exe"), "--quiet") {
+            UseShellExecute = false, CreateNoWindow = true
+        };
+        using (var installer = Process.Start(setup))
+        {
+            if (!installer.WaitForExit(120000) || installer.ExitCode != 0)
+                throw new IOException("install the Windows App Runtime");
+        }
+        File.WriteAllText(state, "ready");
+    }
+
+    private async Task ArmPin(Process expectedHost)
+    {
+        arming = true;
+        pin.Clear();
+        renew.Enabled = false;
+        status.Text = Message("starting");
+        for (int attempt = 0; attempt < 12 && host == expectedHost; attempt++)
+        {
+            await Task.Delay(350);
+            if (host != expectedHost) return;
+            var pair = await Task.Run(() => ReadPin());
+            if (host != expectedHost) return;
+            if (pair != null)
+            {
+                pin.Text = pair.Pin;
+                expires = DateTime.UtcNow.AddSeconds(pair.Lifetime);
+                status.Text = Message("ready");
+                break;
+            }
+        }
+        if (host == expectedHost)
+        {
+            arming = false;
+            renew.Enabled = true;
+            if (pin.TextLength == 0) status.Text = Message("pair_failed");
+        }
+    }
+
+    private ProcessStartInfo HostCommand(string arguments)
+    {
+        var start = new ProcessStartInfo(Path.Combine(directory, "punktfunk-host.exe"), arguments) {
+            WorkingDirectory = directory, UseShellExecute = false, CreateNoWindow = true
+        };
+        start.EnvironmentVariables["PUNKTFUNK_CONFIG_DIR"] = config;
+        start.EnvironmentVariables.Remove("PUNKTFUNK_SINGLE_WINDOW");
+        return start;
+    }
+
+    private PairingPin ReadPin()
+    {
+        var start = HostCommand("ctl pair arm --preset view --json");
+        start.RedirectStandardOutput = true;
+        try
+        {
+            using (var ctl = Process.Start(start))
+            {
+                if (!ctl.WaitForExit(3000))
+                {
+                    EndProcess(ctl);
+                    return null;
+                }
+                if (ctl.ExitCode != 0) return null;
+                var json = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(ctl.StandardOutput.ReadToEnd());
+                var data = (Dictionary<string, object>)json["data"];
+                var code = (string)data["pin"];
+                return new PairingPin { Pin = code, Lifetime = Convert.ToInt32(data["expires_in_secs"]) };
+            }
+        }
+        catch (System.ComponentModel.Win32Exception) { return null; }
+        catch (InvalidOperationException) { return null; }
+        catch (ArgumentException) { return null; }
+        catch (KeyNotFoundException) { return null; }
+    }
+
+    private void UpdateSession(object sender, EventArgs args)
+    {
+        if (open.WaitOne(0)) OpenClient();
+        if (host == null) return;
+        if (host.HasExited)
+        {
+            StopHost();
+            SetIdle("start_failed");
+        }
+        else if (pin.TextLength > 0 && DateTime.UtcNow >= expires)
+        {
+            pin.Clear();
+            status.Text = Message("expired");
+        }
+    }
+
+    private void SetIdle(string reason)
+    {
+        renew.Enabled = false;
+        pin.Clear();
+        status.Text = Message(reason);
+    }
+
+    private void StopHost()
+    {
+        if (host != null)
+        {
+            EndProcess(host);
+            host.WaitForExit(2000);
+            host.Dispose();
+            host = null;
+        }
+        arming = false;
+    }
+
+    private static void EndProcess(Process process)
+    {
+        try { if (!process.HasExited) process.Kill(); }
+        catch (InvalidOperationException) { }
+        catch (System.ComponentModel.Win32Exception) { }
+    }
+
+    private sealed class PairingPin
+    {
+        public string Pin;
+        public int Lifetime;
+    }
+}
