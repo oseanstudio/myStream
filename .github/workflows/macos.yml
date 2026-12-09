@@ -63,7 +63,8 @@ jobs:
           bash scripts/macos/build-dock-launcher.sh "$app"
           entitlements="$RUNNER_TEMP/preview.entitlements"
           cp clients/apple/Config/Punktfunk-macOS.entitlements "$entitlements"
-          # Without a provisioning profile the client uses the file keychain.
+          # The ad hoc preview reads and writes the login Keychain.
+          /usr/libexec/PlistBuddy -c 'Add :PunktfunkUseLoginKeychain bool true' "$app/Contents/Info.plist"
           /usr/libexec/PlistBuddy -c 'Delete :keychain-access-groups' "$entitlements"
           codesign --force --sign - --timestamp=none --entitlements "$entitlements" "$app"
           codesign --verify --deep --strict "$app"

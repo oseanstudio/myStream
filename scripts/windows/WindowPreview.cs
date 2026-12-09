@@ -69,7 +69,13 @@ internal static class WindowPreview
             return;
         }
 
-        Application.Run(new PreviewForm(directory, Path.Combine(root, "WindowPreview"), messages, open));
+        // The tray owns the message loop. The controls open on demand.
+        using (var controls = new PreviewForm(directory, Path.Combine(root, "WindowPreview"), messages, open))
+        {
+            controls.FormClosed += delegate { Application.ExitThread(); };
+            controls.StartInTray();
+            Application.Run();
+        }
     }
 
     internal static Dictionary<string, string> LoadMessages()
@@ -211,7 +217,6 @@ internal sealed class PreviewForm : Form
         menu.Items.Add(Message("menu_quit"), null, delegate { Quit(); });
         tray = new NotifyIcon { Icon = Icon, Text = "myStream", ContextMenuStrip = menu, Visible = true };
         tray.DoubleClick += delegate { OpenClient(); };
-        Shown += async delegate { OpenClient(); await StartHost(); };
         FormClosing += delegate(object sender, FormClosingEventArgs args) {
             if (!quitting && args.CloseReason == CloseReason.UserClosing)
             {
@@ -234,7 +239,16 @@ internal sealed class PreviewForm : Form
         };
         timer.Interval = 350;
         timer.Tick += UpdateSession;
-        timer.Start();
+    }
+
+    internal void StartInTray()
+    {
+        CreateHandle();
+        BeginInvoke((Action)(async delegate {
+            timer.Start();
+            OpenClient();
+            await StartHost();
+        }));
     }
 
     private string Message(string key)
