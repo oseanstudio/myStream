@@ -1495,6 +1495,7 @@ pub(crate) async fn run_admitted(
 struct Admitted {
     fp_hex: Option<String>,
     grants: u32,
+    library_window: bool,
     deadline_unix: Option<i64>,
     /// The trust record's watch, until the access task takes it.
     access_watch: Option<tokio::sync::watch::Receiver<crate::native_pairing::AccessState>>,
@@ -1533,8 +1534,8 @@ fn hold_offered_pin(
     heard.then_some(*host_pq)
 }
 
-/// The trust record, the profile and its placement, a person's own account unlocked first.
-/// `None` once the profile was sent to play on its seat's host.
+/// Admit the device, unlock its profile and settle where it plays.
+/// Return `None` if the profile went to its seat's host.
 async fn admit_here(
     host: &SessionHost,
     conn: &link::SessionLink,
@@ -1545,6 +1546,7 @@ async fn admit_here(
     let fp_hex = conn.peer_fingerprint().map(hex::encode);
     let Admission {
         grants,
+        library_window,
         deadline_unix,
         watch,
         at_unix,
@@ -1599,6 +1601,7 @@ async fn admit_here(
     let who = Admitted {
         fp_hex,
         grants,
+        library_window,
         deadline_unix,
         access_watch: watch,
         expires_in_secs: remaining_secs_wire(deadline_unix, at_unix),
@@ -2070,8 +2073,7 @@ fn spawn_control(
     }));
 }
 
-/// The access task: the expiry clock and the trust record's watch. Only a fingerprint has a
-/// record to watch; with no record there is nothing to expire.
+/// Watch the paired device's access for the lifetime of its session.
 fn watch_access(
     scope: &SessionScope,
     who: &mut Admitted,
@@ -2091,7 +2093,7 @@ fn watch_access(
             };
             scope.task(access_lifecycle(
                 scope.conn().clone(),
-                watch_rx,
+                (watch_rx, who.library_window),
                 controls.clone(),
                 clip_enabled.clone(),
                 access_tx,
@@ -2700,6 +2702,7 @@ fn run_source(
 /// trust record to enforce.
 struct Admission {
     grants: u32,
+    library_window: bool,
     deadline_unix: Option<i64>,
     watch: Option<tokio::sync::watch::Receiver<crate::native_pairing::AccessState>>,
     /// When admission ran; Welcome's remaining time counts from here.
@@ -2710,7 +2713,8 @@ struct Admission {
     session: Option<crate::native_pairing::SessionCountGuard>,
 }
 
-/// Resolve the client's grants before streaming. A preview accepts only paired viewers.
+/// Resolve the client's grants before streaming. Windows preview sessions require pairing
+/// and stay view-only. A Library window also requires the launch grant.
 async fn admit(
     host: &SessionHost,
     fp_hex: Option<&str>,
@@ -2746,10 +2750,15 @@ async fn admit(
         };
         host.np.note_session(fp_hex, platform);
     }
-    if grants & GRANT_LAUNCH == 0
-        && first.hello.launch.is_some()
-        && !crate::window_capture::remote()
-    {
+    let library_window = crate::window_capture::requires_launch(first.hello.launch.as_deref());
+    let launch_allowed = grants & GRANT_LAUNCH != 0
+        && (!library_window
+            || watch
+                .as_ref()
+                .is_some_and(|rx| rx.borrow().grants & GRANT_LAUNCH != 0));
+    let requires_launch =
+        first.hello.launch.is_some() && (!crate::window_capture::remote() || library_window);
+    if requires_launch && !launch_allowed {
         close_rejected(
             conn,
             punktfunk_core::reject::RejectReason::LaunchNotPermitted,
@@ -2781,6 +2790,7 @@ async fn admit(
     };
     Ok(Admission {
         grants,
+        library_window,
         deadline_unix,
         watch,
         at_unix,

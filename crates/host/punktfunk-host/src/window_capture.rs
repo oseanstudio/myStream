@@ -1,4 +1,4 @@
-//! Source selection for the Windows view-only preview.
+//! Source selection for view-only Windows streams.
 
 const ENV: &str = "PUNKTFUNK_SINGLE_WINDOW";
 
@@ -8,6 +8,14 @@ pub(crate) fn enabled() -> bool {
 
 pub(crate) fn remote() -> bool {
     cfg!(windows) && std::env::var_os(ENV).is_some_and(|value| value == "remote")
+}
+
+fn preview_source(id: &str) -> bool {
+    id.starts_with("win-app:")
+}
+
+pub(crate) fn requires_launch(id: Option<&str>) -> bool {
+    remote() && id.is_some_and(|id| !preview_source(id))
 }
 
 #[cfg(windows)]
@@ -25,15 +33,23 @@ pub(crate) fn selection() -> anyhow::Result<Option<pf_driver_proto::worker::Wind
 #[cfg(windows)]
 pub(crate) fn select(
     id: Option<&str>,
+    library: &crate::library::View,
 ) -> anyhow::Result<Option<pf_driver_proto::worker::WindowTarget>> {
     use anyhow::Context;
     match (remote(), id) {
         (true, None) => Ok(None),
-        (true, Some(id)) => windows::catalog()
+        (true, Some(id)) if preview_source(id) => windows::catalog()
             .into_iter()
             .find(|app| app.id == id)
             .map(|app| Some(app.target))
             .context("find the requested Windows app window"),
+        (true, Some(id)) => {
+            let image = crate::library::window_capture_image(library, id)
+                .context("resolve the Library app's executable")?;
+            windows::unique_window(&image)
+                .map(Some)
+                .context("find one open window for the Library app")
+        }
         (false, None) => selection()?
             .map(Some)
             .context("no window selected for capture"),

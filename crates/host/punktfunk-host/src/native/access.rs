@@ -46,17 +46,16 @@ fn access_sleep(deadline: Option<i64>, warned: &[bool; 2], now: i64) -> std::tim
     std::time::Duration::from_secs((next - now).clamp(1, 30) as u64)
 }
 
-/// Per-session access: expiry deadline + watch. Best-effort `AccessUpdate` at T−5 m / T−1 m
-/// and on every grant edit; folds the live mask within one event; typed-close at deadline,
-/// "expire now", unpair or a power action. Closes only this connection — the owner's stream is
-/// untouched. Each close ends `life` as an operator stop first, or the connection watcher reads
-/// the host's own close back as `lost` and the display lingers for a client that cannot return.
-///
-/// A pairing edit wins over a console per-session re-point: this task rewrites both the live
-/// mask and the ceiling the route clamps to.
+/// Send access warnings and apply pairing edits to the live mask and its ceiling.
+/// End the session on expiry, unpair, host power action, or loss of permission
+/// to view a Library window. End the lifecycle before closing the link so the
+/// connection watcher records an operator stop and releases the display.
 pub(super) async fn access_lifecycle(
     conn: link::SessionLink,
-    mut watch_rx: tokio::sync::watch::Receiver<crate::native_pairing::AccessState>,
+    (mut watch_rx, library_window): (
+        tokio::sync::watch::Receiver<crate::native_pairing::AccessState>,
+        bool,
+    ),
     controls: crate::session_status::SessionControls,
     clip_enabled: Arc<AtomicBool>,
     access_tx: tokio::sync::mpsc::UnboundedSender<AccessUpdate>,
@@ -111,6 +110,12 @@ pub(super) async fn access_lifecycle(
                     );
                     life.end(operator);
                     close_rejected(&conn, punktfunk_core::reject::RejectReason::AccessExpired).await;
+                    return;
+                }
+                if library_window && st.grants & punktfunk_core::quic::GRANT_LAUNCH == 0 {
+                    life.end(operator);
+                    close_rejected(&conn, punktfunk_core::reject::RejectReason::LaunchNotPermitted)
+                        .await;
                     return;
                 }
                 // Live mask updates now; the datagram filter reads it on the next event.
