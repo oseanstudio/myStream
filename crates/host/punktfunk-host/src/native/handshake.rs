@@ -626,6 +626,8 @@ pub(in crate::native) struct SessionTerms {
     screen: Option<ScreenEcho>,
     /// The screen this session wants ([`session_screen`]), which every open re-checks.
     pub(in crate::native) wanted: Option<crate::vdisplay::policy::DisplayTarget>,
+    #[cfg(windows)]
+    pub(in crate::native) window: Option<pf_driver_proto::worker::WindowTarget>,
     /// The topology its own screen opens under ([`session_screen`]); rebuilds reuse it.
     pub(in crate::native) topology: Option<crate::vdisplay::policy::Topology>,
     /// The role the Welcome states ([`role_echo`]).
@@ -657,15 +659,38 @@ impl SessionTerms {
     }
 }
 
-/// `ClientHello` → `ServerHello` → `Ready`. Borrows the control streams; the caller keeps them
-/// for mid-stream renegotiation. A joiner that can't stream the owner's HDR display, or the
-/// format of a capture it shares, is refused before `ServerHello`.
+/// Validate the source and format before `ServerHello`, then wait for `Ready`.
+/// The caller keeps the control streams for renegotiation.
 pub(super) async fn negotiate(
     n: Negotiation<'_>,
     send: &mut super::link::CtlSend,
     recv: &mut super::link::CtlReader,
 ) -> Result<Negotiated> {
     let mut hello = n.first.hello.clone();
+    if crate::window_capture::enabled() {
+        use punktfunk_core::quic::{VIDEO_CAP_10BIT, VIDEO_CAP_444, VIDEO_CAP_HDR};
+        hello.video_caps &= !(VIDEO_CAP_10BIT | VIDEO_CAP_444 | VIDEO_CAP_HDR);
+        hello.launch = None;
+    }
+    #[cfg(windows)]
+    let window = if crate::window_capture::enabled() {
+        let id = n.first.hello.launch.clone();
+        let view = crate::library::View::session(&n.resolved);
+        match tokio::task::spawn_blocking(move || {
+            crate::window_capture::select(id.as_deref(), &view)
+        })
+        .await?
+        {
+            Ok(window) => window,
+            Err(error) => {
+                super::close_rejected(n.conn, punktfunk_core::reject::RejectReason::SetupFailed)
+                    .await;
+                return Err(error);
+            }
+        }
+    } else {
+        None
+    };
     // The encoder this handshake advertises and the session keeps; `resolved` is the profile.
     let encoder = crate::encode::resolve();
     // Pairing ran before this future: a client here is paired, or the host is `--open`.
@@ -816,6 +841,8 @@ pub(super) async fn negotiate(
         audio_kbps: 0,
         screen,
         wanted,
+        #[cfg(windows)]
+        window,
         topology,
         role,
         display_mm,
@@ -878,6 +905,41 @@ async fn session_screen(
     joined: bool,
     compositor: Option<crate::vdisplay::Compositor>,
 ) -> Result<SessionScreen> {
+    #[cfg(windows)]
+    if crate::window_capture::enabled() {
+        use crate::vdisplay::policy::DisplayTarget;
+        anyhow::ensure!(
+            matches!(n.source, Punktfunk1Source::Virtual) && !joined,
+            "single-window capture requires an independent native session"
+        );
+        return tokio::task::spawn_blocking(|| {
+            let inventory = pf_win_display::display_events::snapshot_or_query();
+            let head = inventory
+                .targets
+                .iter()
+                .filter(|head| {
+                    head.active
+                        && !head.ours
+                        && !head.gdi_name.is_empty()
+                        && head.width > 0
+                        && head.height > 0
+                })
+                .max_by_key(|head| head.primary)
+                .context("find an active physical display for window capture")?;
+            let target = DisplayTarget::Monitor(head.gdi_name.clone());
+            anyhow::ensure!(
+                crate::vdisplay::mirrors(&target),
+                "window capture requires the unlocked desktop"
+            );
+            Ok(SessionScreen {
+                wanted: Some(target),
+                echo: Some(ScreenEcho::Monitor(head.gdi_name.clone())),
+                ..SessionScreen::default()
+            })
+        })
+        .await
+        .context("resolve the window capture display")?;
+    }
     let may_choose = n.grants & punktfunk_core::quic::GRANT_DISPLAY != 0;
     let wish = n.first.screen_wish.clone();
     let settled = if matches!(n.source, Punktfunk1Source::Virtual) {
@@ -2435,6 +2497,8 @@ pub(crate) mod tests {
             audio_kbps: 0,
             screen: None,
             wanted: None,
+            #[cfg(windows)]
+            window: None,
             topology: None,
             role: None,
             display_mm: None,

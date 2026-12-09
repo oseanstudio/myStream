@@ -153,6 +153,34 @@ pub fn launch_title(view: &View, id: &str) -> Result<WindowsLaunch> {
     Ok(WindowsLaunch { pid, owns_game })
 }
 
+/// Resolve an exact image for a title visible in this profile. The foreground preview
+/// reads Game Bar from its own user's hive. Operator-authored commands supply their own path.
+pub(crate) fn window_capture_image(view: &View, id: &str) -> Option<String> {
+    use winreg::enums::{HKEY_CURRENT_USER, KEY_READ};
+    use winreg::RegKey;
+
+    let entry = find_game_for(view, id)?;
+    let spec = entry.launch?;
+    match spec.kind.as_str() {
+        "gamebar" => {
+            let children = RegKey::predef(HKEY_CURRENT_USER)
+                .open_subkey_with_flags(r"System\GameConfigStore\Children", KEY_READ)
+                .ok()?;
+            gamebar_spawn_in(&spec.value, &gamebar_entries(children))?;
+            Some(spec.value)
+        }
+        "command" if entry.store == "custom" && entry.provider.is_none() => {
+            let image = spec_from_command(&spec.value)
+                .exe?
+                .into_os_string()
+                .into_string()
+                .ok()?;
+            valid_gamebar_exe(&image).then_some(image)
+        }
+        _ => None,
+    }
+}
+
 /// Map from [`LaunchSpec`] to a spawn recipe; it spawns nothing. `None` = no Windows recipe.
 ///
 /// CreateProcessAsUserW does no shell or protocol resolution: URI/flags go to
@@ -856,8 +884,7 @@ fn user_sid(name: &str) -> bool {
     })
 }
 
-/// Every `MatchedExeFullPath` under the session player's `System\GameConfigStore\Children`: the
-/// exes Game Bar recorded as their games. Another account's list never names what runs as them.
+/// Read the Game Bar entries from the session player's hive before running a title.
 fn gamebar_exes() -> Vec<String> {
     use winreg::enums::{HKEY_USERS, KEY_READ};
     use winreg::RegKey;
@@ -872,18 +899,22 @@ fn gamebar_exes() -> Vec<String> {
                 .open_subkey_with_flags(format!(r"{sid}\System\GameConfigStore\Children"), KEY_READ)
                 .ok()
         })
-        .flat_map(|children| {
+        .flat_map(gamebar_entries)
+        .collect()
+}
+
+fn gamebar_entries(children: winreg::RegKey) -> Vec<String> {
+    use winreg::enums::KEY_READ;
+
+    children
+        .enum_keys()
+        .flatten()
+        .filter_map(|n| {
             children
-                .enum_keys()
-                .flatten()
-                .filter_map(|n| {
-                    children
-                        .open_subkey_with_flags(&n, KEY_READ)
-                        .ok()?
-                        .get_value::<String, _>("MatchedExeFullPath")
-                        .ok()
-                })
-                .collect::<Vec<_>>()
+                .open_subkey_with_flags(&n, KEY_READ)
+                .ok()?
+                .get_value::<String, _>("MatchedExeFullPath")
+                .ok()
         })
         .collect()
 }

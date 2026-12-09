@@ -58,7 +58,7 @@ mod windows;
 #[cfg(target_os = "windows")]
 pub use self::windows::remote::encoder::DriverEncodeOpenError;
 #[cfg(target_os = "windows")]
-pub use self::windows::wgc::{open_wgc, WgcSource, WorkerProcess};
+pub use self::windows::wgc::{open_wgc, SelectedWindowClosed, WgcSource, WorkerProcess};
 #[cfg(target_os = "windows")]
 pub use self::windows::{gpu_pref, synthetic_nv12};
 #[cfg(target_os = "linux")]

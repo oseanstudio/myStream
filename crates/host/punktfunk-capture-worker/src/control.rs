@@ -87,8 +87,7 @@ impl Worker {
         }
     }
 
-    /// `OPEN_SOURCE`: replace whatever is captured now. The session on the old capture stops
-    /// first; the host opens a new one on the reply.
+    /// Stop the old capture before opening the newly requested source.
     fn open_source(&mut self, req: &proto::OpenSource) -> proto::SourceReply {
         self.stop_session();
         self.source = None;
@@ -109,7 +108,7 @@ impl Worker {
         });
         let tx = self.tx.clone();
         let on_gone = Box::new(move || {
-            tracing::info!("the captured monitor is gone");
+            tracing::info!("capture source is gone");
             let gone = proto::SourceGone {
                 reason: proto::GONE_MONITOR,
             };

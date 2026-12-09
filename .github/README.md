@@ -15,9 +15,15 @@ Run a matching myStream host. In the host's web console, choose **Host → Strea
 
 The preview accepts regular files exposed by iOS paste providers. Each paste can contain up to 16 files and 64 MiB total. A stream can stage four file pastes before it needs to reconnect.
 
+### View a Windows app window from Mac
+
+Open `myStream.exe` from the Windows preview. The Windows PC appears in myStream on your Mac, and the launcher shows the pairing PIN. Choose an open app and select **Share app** to start capture. The launcher shows the host address for manual pairing if discovery is unavailable.
+
+The preview shares one window in SDR with audio and remote input off. It keeps its pairing separate from the regular host. Select **Stop sharing** to switch apps.
+
 ### Start a Library app from the Windows taskbar
 
-In the Windows Library, open a paired host's title menu and choose **Open in separate window**. Pin the resulting window on the taskbar to reconnect to that title. **Create shortcut** adds the same launch to the Desktop. The session uses the display assigned by the host.
+In the Windows Library, open a paired host's title menu and choose **Open in separate window**. Pin the resulting window on the taskbar to reconnect to that title. **Create shortcut** adds the same launch to the Desktop.
 
 ## Upstream updates
 
