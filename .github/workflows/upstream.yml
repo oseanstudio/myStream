@@ -36,6 +36,7 @@ jobs:
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          python3 -m unittest discover -s .github/sync -p 'test_upstream.py'
           python3 .github/sync/upstream.py
 
   iphone:

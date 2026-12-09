@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 import subprocess
 
-from upstream import CONFIG, PROJECT, command, fetch_release, git, open_pr
+from upstream import CONFIG, PROJECT, command, fetch_core_head, fetch_release, git, open_pr
 
 
 def propose(feature, stable):
@@ -54,6 +54,7 @@ def main():
     if not release_file.exists():
         return
     release = json.loads(release_file.read_text(encoding="utf-8"))
+    fetch_core_head()
     stable = fetch_release(release["version"])
     if stable != release["revision"]:
         raise RuntimeError("release tag no longer names the pinned revision")

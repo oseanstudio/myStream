@@ -1,49 +1,49 @@
 [
   {
     "id": "macos-command-control",
-    "commits": ["dbb35e00f3a147b1fb66207f6a1c458ffb41674e"],
+    "commits": ["45c46dd96c21ae3c3b32231313c6ee860d778ca1"],
     "baseline": "4923b0a35916da5275cde76bc9540828aea34bf8",
     "paths": ["clients/apple/Sources", "l10n/messages/apple"],
     "subject": "(swap|toggle|remap).*(command|cmd).*(control|ctrl)|(swap|toggle|remap).*(control|ctrl).*(command|cmd)"
   },
   {
     "id": "iphone-portrait-zoom",
-    "commits": ["97a8207b8594ff5dc181fd3cff7d2039ec895437"],
+    "commits": ["984fc8d09c7d5f603f3c074dacc2cd5a1d5dd76a"],
     "baseline": "4923b0a35916da5275cde76bc9540828aea34bf8",
     "paths": ["clients/apple/Sources"],
     "subject": "portrait.*(zoom|pinch|follow)|(zoom|pinch|follow).*portrait|cursor.follow.*(zoom|viewport)"
   },
   {
     "id": "iphone-swipe-keyboard",
-    "commits": ["1e482a7fa44760862c4d2d9e39c5db6ceabf2409", "47c11cdd17a273f888cdf8f8085b096756ae7047"],
+    "commits": ["5b603c31d99bd8cde865bb3ba898d7e68ff8cff6", "f37e3688ba69a2d5749907d14e22b5fe3ed9ccb7"],
     "baseline": "4923b0a35916da5275cde76bc9540828aea34bf8",
     "paths": ["clients/apple/Sources"],
     "subject": "(swipe.typ|quickpath|text.cursor|text.focus|focused.*field|tap.*text).*keyboard|keyboard.*(swipe.typ|quickpath|text.cursor|text.focus|focused.*field|tap.*text)"
   },
   {
     "id": "iphone-file-paste",
-    "commits": ["b837cb6b2749ad12489b9882c0e6b2cf543dec64", "1b46cb605b3145424c127ce9fe3d30a79126fcd4"],
+    "commits": ["415ea111130c81e08df94b79a94ecaa42636a31d", "21b4c728221cec0a31ccfc8e60a90667976c955b"],
     "baseline": "4923b0a35916da5275cde76bc9540828aea34bf8",
     "paths": ["clients/apple/Sources", "crates/host/pf-clipboard"],
     "subject": "(iphone|ios).*(file(s|[ -]url)?).*(paste|clipboard)|(paste|clipboard).*(file(s|[ -]url)?).*(iphone|ios)"
   },
   {
     "id": "windows-single-window-capture",
-    "commits": ["505f02e92a356c62aa9ac4d572b51b3ac6def8b7", "0dd9830a986bc239d44e1be0379b0a9d36160c34", "f07aecd9690eb4f649bf0787714fe0896238cc2a", "4bfa82b4a70d3bf87755b138e7e5c97ae35d58ce"],
+    "commits": ["5320b17a7cbae24d72ce5542c534c96f71a0a39b", "2218c8677e379222593c69f44f360b0cdb1ee9b2", "978b5878e508079c52c3be5a14bddcec7f6c840f", "fb53b2c9814813901019ab9239906e94c530066f"],
     "baseline": "4923b0a35916da5275cde76bc9540828aea34bf8",
     "paths": ["crates/host/punktfunk-capture-worker", "crates/host/punktfunk-host/src/windows"],
     "subject": "(single[- ](app|window)|app(lication)?[- ]window|window[- ]only).*(capture|stream)|(capture|stream).*(single[- ](app|window)|app(lication)?[- ]window|window[- ]only)|createforwindow"
   },
   {
     "id": "windows-library-window-capture",
-    "commits": ["5a6270bbf88ed702dc2ccc79b8bf8f2bb545bda6"],
+    "commits": ["f1d236c6a6561a1126bd74abcc9ed0bbe5e8f7b9"],
     "baseline": "4923b0a35916da5275cde76bc9540828aea34bf8",
     "paths": ["crates/host/punktfunk-host/src/window_capture", "crates/host/punktfunk-host/src/native"],
     "subject": "library.*window.*(capture|stream)|(capture|stream).*library.*window"
   },
   {
     "id": "windows-app-taskbar",
-    "commits": ["38575291312702b7f582f930ee08fd19c38cc22c"],
+    "commits": ["5a58303d1af76065337b3e09c8f7805de3d93bcf"],
     "baseline": "4923b0a35916da5275cde76bc9540828aea34bf8",
     "paths": ["clients/windows/src", "crates/client/pf-presenter/src", "crates/client/pf-client-core/src"],
     "subject": "(remote app|library app|app window).*(taskbar|appusermodelid)|(taskbar|appusermodelid).*(remote app|library app|app window)"

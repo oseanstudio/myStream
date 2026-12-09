@@ -168,11 +168,22 @@ def sync_plugins():
         git("commit", "-m", "chore(plugins): update upstream repository pins")
 
 
-def open_conflict_pr(version, upstream):
-    branch = f"automation/punktfunk-{version}"
-    git("push", "origin", f"{upstream}:refs/heads/{branch}")
-    open_pr("main", branch, f"chore(upstream): merge Punktfunk {version}",
-            "Resolve the conflicts with the downstream commits before merging this release.")
+def open_conflict_pr(version, upstream, reason):
+    branch = f"automation/snapshot-punktfunk-{version}"
+    title = f"chore(upstream): review Punktfunk {version}"
+    body = (
+        f"Punktfunk {version} needs a manual snapshot import. {reason}\n\n"
+        f"Source revision: {upstream}\n"
+        f"{PROJECT.removesuffix('.git')}/commit/{upstream}\n"
+    )
+    ref = f"refs/heads/{branch}"
+    if not git("ls-remote", "--refs", "origin", ref):
+        report = CONFIG / f"review-{version}.md"
+        report.write_text(body, encoding="utf-8")
+        git("add", "--", str(report))
+        git("commit", "-m", title)
+        git("push", "origin", f"HEAD:{ref}")
+    open_pr("main", branch, title, body)
 
 
 def open_pr(base, branch, title, body):
@@ -192,29 +203,58 @@ def fetch_release(version):
     return git("rev-parse", "FETCH_HEAD^{commit}")
 
 
-def mirror_core_head():
+def fetch_core_head():
     git("fetch", "--no-tags", PROJECT, "refs/heads/main")
-    incoming = git("rev-parse", "FETCH_HEAD^{commit}")
+    return git("rev-parse", "FETCH_HEAD^{commit}")
+
+
+def mirror_core_head():
+    incoming = fetch_core_head()
     ref = "refs/heads/upstream/punktfunk"
     current = git("ls-remote", "--refs", "origin", ref).split()
-    if not current or current[0] != incoming:
-        git("push", "origin", f"{incoming}:{ref}")
+    parents = []
+    if current:
+        git("fetch", "--no-tags", "origin", ref)
+        tip = git("rev-parse", "FETCH_HEAD^{commit}")
+        if tip != current[0]:
+            raise RuntimeError("Punktfunk snapshot branch advanced during sync; retry")
+        source = git("show", "-s", "--format=%(trailers:key=Upstream-Revision,valueonly)", tip)
+        if not SHA.fullmatch(source):
+            raise RuntimeError("Punktfunk snapshot branch has no source revision")
+        if source == incoming:
+            return
+        if not ancestor(source, incoming):
+            raise RuntimeError("Punktfunk main no longer contains the last snapshot source")
+        parents = ["-p", tip]
+    if git("ls-tree", "-r", "--name-only", incoming, "--", ".github/workflows"):
+        raise RuntimeError("Punktfunk main contains GitHub workflows; review before mirroring")
+    snapshot = git("commit-tree", f"{incoming}^{{tree}}", *parents,
+                   "-m", "chore(upstream): snapshot Punktfunk main",
+                   "-m", f"Source: {PROJECT}\nUpstream-Revision: {incoming}")
+    git("push", "origin", f"{snapshot}:{ref}")
 
 
-def sync_release(version, incoming):
-    if ancestor(incoming, "HEAD"):
-        return False
-    fork_point = git("merge-base", "HEAD", incoming)
-    if git("diff", "--name-only", fork_point, incoming, "--", ".github", ".gitmodules", "plugins"):
-        open_conflict_pr(version, incoming)
-        raise RuntimeError(f"Punktfunk {version} changes downstream automation paths")
-    merge = command("git", "merge", "--no-ff", incoming,
-                    "-m", f"chore(upstream): merge Punktfunk {version}", check=False)
-    if merge.returncode:
-        git("merge", "--abort")
-        open_conflict_pr(version, incoming)
-        raise RuntimeError(f"Punktfunk {version} needs conflict resolution")
-    return True
+def sync_release(version, incoming, baseline):
+    if ancestor(incoming, baseline):
+        return baseline
+    if not ancestor(baseline, incoming):
+        reason = "The release diverges from the last imported Punktfunk revision."
+        open_conflict_pr(version, incoming, reason)
+        raise RuntimeError(reason)
+    if git("diff", "--name-only", baseline, incoming, "--", ".github", ".gitmodules", "plugins"):
+        reason = "The release changes paths managed by myStream."
+        open_conflict_pr(version, incoming, reason)
+        raise RuntimeError(reason)
+    merge = command("git", "merge-tree", "--write-tree", f"--merge-base={baseline}", "HEAD",
+                    incoming, check=False)
+    if merge.returncode == 1:
+        reason = "The release overlaps downstream edits."
+        open_conflict_pr(version, incoming, reason)
+        raise RuntimeError(reason)
+    merge.check_returncode()
+    tree = merge.stdout.splitlines()[0]
+    git("read-tree", "-m", "-u", "HEAD", tree)
+    return incoming
 
 
 def main():
@@ -229,18 +269,21 @@ def main():
         mirror_core_head()
         version = latest_release()
         incoming = fetch_release(version)
-        record = Path(".github/sync/stable-release.json")
-        previous = json.loads(record.read_text(encoding="utf-8")) if record.exists() else {}
-        if previous and previous["version"] == version and previous["revision"] != incoming:
+        record = CONFIG / "stable-release.json"
+        previous = json.loads(record.read_text(encoding="utf-8"))
+        if previous["version"] == version and previous["revision"] != incoming:
             raise RuntimeError(f"upstream changed the published tag {version}")
-        if previous.get("version") != version:
-            if previous and tuple(map(int, version[1:].split("."))) < tuple(map(int, previous["version"][1:].split("."))):
+        if previous["version"] != version:
+            previous_version = tuple(map(int, previous["version"][1:].split(".")))
+            if tuple(map(int, version[1:].split("."))) < previous_version:
                 raise RuntimeError(f"latest upstream release moved backwards to {version}")
-            sync_release(version, incoming)
-            record.write_text(json.dumps(dict(version=version, revision=incoming), indent=2) + "\n",
-                              encoding="utf-8")
+            baseline = sync_release(version, incoming, previous["source_baseline"])
+            stable = dict(version=version, revision=incoming, source_baseline=baseline)
+            record.write_text(json.dumps(stable, indent=2) + "\n", encoding="utf-8")
             git("add", "--", str(record))
-            git("commit", "-m", f"chore(upstream): record Punktfunk {version}")
+            verb = "import" if baseline != previous["source_baseline"] else "record"
+            git("commit", "-m", f"chore(upstream): {verb} Punktfunk {version}",
+                "-m", f"Source: {PROJECT}\nUpstream-Revision: {incoming}")
             core_changed = True
     sync_plugins()
     revision = git("rev-parse", "HEAD")
