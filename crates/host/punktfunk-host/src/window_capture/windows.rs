@@ -20,28 +20,62 @@ pub(super) struct App {
     pub(super) target: WindowTarget,
 }
 
+struct Window {
+    image: String,
+    title: String,
+    target: WindowTarget,
+}
+
 /// Keep one window per executable. The ID survives window and process restarts.
 pub(super) fn catalog() -> Vec<App> {
-    let mut apps: BTreeMap<String, App> = BTreeMap::new();
-    // SAFETY: EnumWindows invokes the callback synchronously while the exclusive borrow lives.
-    unsafe {
-        let _ = EnumWindows(Some(collect), LPARAM(&mut apps as *mut _ as isize));
+    let mut apps = BTreeMap::new();
+    for Window {
+        image,
+        title,
+        target,
+    } in open_windows()
+    {
+        let id = format!(
+            "win-app:{}",
+            hex::encode(Sha256::digest(image.to_lowercase()))
+        );
+        apps.entry(id.clone()).or_insert(App { id, title, target });
     }
     let mut apps: Vec<_> = apps.into_values().collect();
     apps.sort_by_cached_key(|app| app.title.to_lowercase());
     apps
 }
 
+/// A Library title identifies an executable. Refuse it if several windows match.
+pub(super) fn unique_window(image: &str) -> Option<WindowTarget> {
+    one_window(open_windows(), image)
+}
+
+fn one_window(windows: Vec<Window>, image: &str) -> Option<WindowTarget> {
+    let mut matches = windows
+        .into_iter()
+        .filter(|window| window.image.eq_ignore_ascii_case(image));
+    let target = matches.next()?.target;
+    matches.next().is_none().then_some(target)
+}
+
+fn open_windows() -> Vec<Window> {
+    let mut windows = Vec::new();
+    // SAFETY: EnumWindows invokes the callback synchronously while the exclusive borrow lives.
+    let result = unsafe { EnumWindows(Some(collect), LPARAM(&mut windows as *mut _ as isize)) };
+    result.map_or_else(|_| Vec::new(), |()| windows)
+}
+
 unsafe extern "system" fn collect(hwnd: HWND, data: LPARAM) -> BOOL {
-    // SAFETY: The callback runs synchronously with a live, exclusive catalog pointer.
-    let apps = unsafe { &mut *(data.0 as *mut BTreeMap<String, App>) };
-    if let Some(app) = app_of(hwnd) {
-        apps.entry(app.id.clone()).or_insert(app);
+    // SAFETY: The callback runs synchronously with a live, exclusive pointer to the list.
+    let windows = unsafe { &mut *(data.0 as *mut Vec<Window>) };
+    if let Some(window) = describe(hwnd) {
+        windows.push(window);
     }
     true.into()
 }
 
-fn app_of(hwnd: HWND) -> Option<App> {
+fn describe(hwnd: HWND) -> Option<Window> {
     let mut pid = 0;
     let mut title = [0u16; 512];
     let mut cloaked = 0u32;
@@ -68,15 +102,14 @@ fn app_of(hwnd: HWND) -> Option<App> {
     }
     let image = process_image(pid)?;
     let leaf = image.rsplit('\\').next()?;
-    if matches!(
-        leaf,
-        "mystream.exe" | "applicationframehost.exe" | "explorer.exe"
-    ) {
+    if ["mystream.exe", "applicationframehost.exe", "explorer.exe"]
+        .iter()
+        .any(|name| leaf.eq_ignore_ascii_case(name))
+    {
         return None;
     }
-    let id = format!("win-app:{}", hex::encode(Sha256::digest(image.as_bytes())));
-    Some(App {
-        id,
+    Some(Window {
+        image,
         title: String::from_utf16_lossy(&title[..len as usize]),
         target: WindowTarget {
             hwnd: hwnd.0 as usize as u64,
@@ -101,5 +134,32 @@ fn process_image(pid: u32) -> Option<String> {
         let _ = CloseHandle(process);
         result.ok()?;
     }
-    Some(String::from_utf16_lossy(&path[..len as usize]).to_lowercase())
+    String::from_utf16(&path[..len as usize]).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_library_image_matches_exactly_one_open_window() {
+        let app = r"D:\Apps\Paint.exe";
+        let target = WindowTarget {
+            hwnd: 4,
+            pid: 7,
+            _pad: 0,
+        };
+        let window = |image: &str| Window {
+            image: image.into(),
+            title: "Paint".into(),
+            target,
+        };
+        let other = r"C:\Apps\Paint.exe";
+        assert_eq!(one_window(vec![window(other)], app), None);
+        assert_eq!(
+            one_window(vec![window(other), window(app)], &app.to_lowercase()),
+            Some(target)
+        );
+        assert_eq!(one_window(vec![window(app), window(app)], app), None);
+    }
 }
