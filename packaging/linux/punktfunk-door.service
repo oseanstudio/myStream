@@ -1,0 +1,72 @@
+# punktfunk door: the box's host as a system service, reachable without anyone logged in.
+#
+# It advertises, pairs, serves the console's API and places every connect on a seat of the box
+# (punktfunk-seats), the owner's included. It never opens a display or captures: the box's files
+# live in /var/lib/punktfunk, owned by the punktfunk user. Turned on and off with
+# `door-helper on|off <user>` (punktfunk-door-on@.service); not enabled by the package.
+[Unit]
+Description=punktfunk door (the box's host, reachable without logging in)
+After=network-online.target punktfunk-seats.service
+Wants=network-online.target punktfunk-seats.service
+# Off without the owner record, however the unit was enabled: door-helper writes it before the
+# first start and removes it after the last stop. Off while an off holds it, a failed one too.
+ConditionPathExists=/var/lib/punktfunk-seats/owner
+ConditionPathExists=!/var/lib/punktfunk-seats/door-hold
+# The box's only way in keeps trying: a binary that won't load until a rebuild lands is back
+# within RestartSec of it.
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=punktfunk
+# Its own group: `punktfunk` owns the usbip attach nodes, which the door never opens.
+Group=punktfunk-door
+Environment=PUNKTFUNK_CONFIG_DIR=/var/lib/punktfunk
+# The box's library: the seat supervisor's copy of the owner's, which every client reads here.
+Environment=PUNKTFUNK_LIBRARY_DIR=/var/lib/punktfunk-seats/library
+# The ports the owner moved in their host.env: door-helper copies them to the file below before
+# each start, so an update or a later edit reaches the door. `+` runs it as root, to read the
+# owner's file and keep the door's account in `punktfunk-door`. That root line gets the file's
+# environment too, so the file sits where only root writes.
+ExecStartPre=+-/usr/libexec/punktfunk/door-helper ports
+EnvironmentFile=-/var/lib/punktfunk-seats/host.env
+ExecStart=/usr/bin/punktfunk-host serve --door
+Restart=always
+RestartSec=2
+NoNewPrivileges=yes
+PrivateTmp=yes
+# Everything but the door's own folder is read-only. The supervisor's state is read and its
+# socket connected to, never written. The `+` line above runs outside this sandbox, so its
+# write of host.env needs no entry.
+ProtectSystem=strict
+ReadWritePaths=/var/lib/punktfunk
+# It opens no device and reads no home: door-helper copies the owner's files, from a `+` line.
+ProtectHome=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictRealtime=yes
+LockPersonality=yes
+# Its sockets are Unix (the supervisor, D-Bus), IP and netlink (the address watch). No raw or
+# packet socket, no namespace of its own.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictNamespaces=yes
+# A call outside the filter fails with EPERM, as on a kernel without it. The host links no JIT
+# or script runtime and this unit loads no GPU driver, so no memory is writable and executable.
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+SystemCallArchitectures=native
+MemoryDenyWriteExecute=yes
+# An unprivileged user on ports above 1024: no capability to keep.
+CapabilityBoundingSet=
+AmbientCapabilities=
+# It can't set the clock, read the kernel log or create a set-id file. /proc stays whole: the
+# door reads it for another streaming host that would take its ports.
+ProtectClock=yes
+ProtectKernelLogs=yes
+RestrictSUIDSGID=yes
+RemoveIPC=yes
+
+[Install]
+WantedBy=multi-user.target

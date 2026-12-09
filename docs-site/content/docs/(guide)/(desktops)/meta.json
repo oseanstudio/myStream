@@ -1,0 +1,13 @@
+{
+  "title": "Linux desktops",
+  "pages": [
+    "kde",
+    "gnome",
+    "gamescope",
+    "hyprland",
+    "mango",
+    "niri",
+    "sway",
+    "umbriel"
+  ]
+}

@@ -1,0 +1,25 @@
+# Capture a real HID device's report descriptor and decode it into something diffable against the
+# blobs in `crates/host/pf-driver-proto/src/`. A descriptor we ship should be CAPTURED, not
+# constructed — this is the tool that captures them.
+#
+# Deliberately NOT a workspace member (see the root `Cargo.toml` `exclude` list): it pulls `hidapi`,
+# a C library needing libudev on Linux, which we do not want in `cargo build --workspace` or on any
+# CI leg. It is a bring-your-own-hardware measurement tool — build it standalone on the box that has
+# the pad:
+#
+#     cargo run --manifest-path tools/hid-descriptor-dump/Cargo.toml -- --list
+#
+# Its own workspace root, so it builds standalone even without the root `exclude` entry.
+[workspace]
+
+[package]
+name = "hid-descriptor-dump"
+description = "Capture and decode a real HID device's report descriptor, for diffing against the ones we synthesize"
+version = "0.26.0"
+edition = "2024"
+rust-version = "1.96.0"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+hidapi = "2.6"

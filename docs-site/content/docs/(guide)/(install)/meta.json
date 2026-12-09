@@ -1,0 +1,18 @@
+{
+  "title": "Install the host",
+  "pagesIndex": "install",
+  "pages": [
+    "requirements",
+    "ubuntu",
+    "debian",
+    "fedora",
+    "arch",
+    "omarchy",
+    "bazzite",
+    "steamos-host",
+    "nixos",
+    "windows-host",
+    "macos-host",
+    "switching-from-sunshine"
+  ]
+}

@@ -1,0 +1,4 @@
+# This tree is formatted under the 2024 style edition. The repo-root rustfmt.toml pins
+# style_edition = "2021"; without this file, config discovery would walk up to that pin and
+# demand a 2021-style reformat of this tree.
+style_edition = "2024"

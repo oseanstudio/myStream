@@ -1,0 +1,3 @@
+# Formatted under the 2024 style edition, like the driver workspace that also builds this
+# crate; the root pin (2021) would reformat it.
+style_edition = "2024"

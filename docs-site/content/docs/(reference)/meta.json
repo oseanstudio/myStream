@@ -1,0 +1,18 @@
+{
+  "title": "Reference",
+  "description": "Settings, commands, ports and support",
+  "root": true,
+  "pages": [
+    "support-matrix",
+    "configuration",
+    "client-settings",
+    "host-cli",
+    "host-events",
+    "ports",
+    "security",
+    "security-updates",
+    "how-it-works",
+    "roadmap",
+    "[API reference](/api)"
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "title": "Developers",
+  "description": "Build, test, contribute and extend",
+  "root": true,
+  "pages": [
+    "index",
+    "---Understand---",
+    "architecture",
+    "sessions",
+    "code-map",
+    "---Contribute---",
+    "build-from-source",
+    "testing",
+    "contributing",
+    "releasing",
+    "---Build on Punktfunk---",
+    "management-api",
+    "writing-plugins",
+    "embedding",
+    "---Internals---",
+    "multi-seat-contract"
+  ]
+}

@@ -1,0 +1,2298 @@
+//! Connect plans and the orchestrator that runs them
+//! (`design/client-architecture-split.md`).
+//!
+//! A [`ConnectPlan`] is built from a card click, a CLI verb, or a URL. Front-ends
+//! render; they do not decide when to prompt, how long to wait for a sleeping host,
+//! or what counts as a refusal. A session exit reaches them as a [`ConnectOutcome`].
+//!
+//! This module holds what needs the desktop half: the plans, the session spawn and its
+//! stdout contract, and the blocking wake wait. The decisions they run on are
+//! [`crate::connect`], portable and re-exported here, the wake cadence
+//! ([`WAKE_TIMEOUT_SECS`] / [`WAKE_RESEND_SECS`]) among them.
+
+use crate::deeplink::{DeepLink, HostResolution, Route};
+use crate::library::GameOverrides;
+use crate::presets::{PresetsFile, Resolution, StreamPreset};
+use crate::session::{Dial, Probes, SessionParams};
+use crate::settings::GamepadUi;
+use crate::trust::{KnownHost, KnownHosts, Settings};
+use serde::{Deserialize, Serialize};
+use std::process::{Child, Command, Stdio};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex,
+};
+use std::time::Duration;
+
+pub use crate::connect::{
+    exit_route, persist_on_ready, trust_route, wake_asks, wake_parked_line, woken_at, CardKey,
+    Connect, ConnectOutcome, ConnectRequest, DialSpec, ExitRoute, Gate, HostTarget, SessionError,
+    TrustRoute, WakeOutcome, WakeTick, WakeWait, WhoPlays, WAKE_RESEND_SECS, WAKE_TIMEOUT_SECS,
+};
+
+/// One session, every policy question already answered. Front-ends do not re-decide.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ConnectPlan {
+    pub host: HostTarget,
+    pub launch: Option<String>,
+    /// The profile id the session names. From the saved pick; a shell that ran the picker
+    /// or took a link's `as=` sets the answer here.
+    pub profile: Option<String>,
+    pub preset: Option<StreamPreset>,
+    /// One-off override handed to the session: `Some(id)` picks that preset,
+    /// `Some("")` forces the defaults, `None` lets the session resolve the host binding.
+    /// Both paths use the same resolver, so they cannot disagree.
+    pub preset_override: Option<String>,
+    pub settings: Settings,
+    /// What the host set for the launched game, from its cached library. The spec bakes the
+    /// HDR and pad into `settings`; the session fits the mode to the panel.
+    pub overrides: Option<GameOverrides>,
+    /// Magic packet first; wake-and-wait if the dial fails. Off with no MAC, and when
+    /// auto-wake is off — VPN hosts look offline when they aren't.
+    pub wake: bool,
+    /// Handshake budget override. Request-access passes one that outlasts the host's approval
+    /// wait (`trust::REQUEST_ACCESS_TIMEOUT`): the host PARKS until an operator approves.
+    pub connect_timeout_secs: Option<u64>,
+    /// Pin came from an advert, not the store. Persist only after `ready` — that proves
+    /// the host holds this identity.
+    pub tofu: bool,
+    /// Per-host trust decision, not a preset setting. Resolved here so the renderer
+    /// does not look it up again.
+    pub clipboard: bool,
+    /// This shell asks for a profile's password and spawns again with it after a
+    /// `profile-locked` refusal ([`PROMPTS_UNLOCK_ARG`]).
+    pub prompts_unlock: bool,
+}
+
+/// Handshake budget when the plan and `--connect-timeout` both omit one.
+pub const DEFAULT_CONNECT_TIMEOUT_SECS: u64 = 15;
+
+impl ConnectPlan {
+    /// Card-click plan. `one_off_preset`: `Some("")` forces the global defaults on a
+    /// bound host; `None` honors the binding. Loads the catalog, settings and the host's
+    /// cached library; use [`ConnectPlan::resolve`] when the caller already holds them. The
+    /// binding is `host`'s own: its address may also name the other OS of a dual-boot box.
+    pub fn for_host(
+        host: &KnownHost,
+        launch: Option<&str>,
+        one_off_preset: Option<&str>,
+    ) -> ConnectPlan {
+        let mut plan = Self::resolve(
+            host,
+            launch,
+            one_off_preset,
+            &PresetsFile::load(),
+            &Settings::load(),
+        );
+        plan.overrides = plan.cached_overrides();
+        plan
+    }
+
+    /// The launched game's overrides from the pinned host's library as cached for the profile
+    /// this plan plays as.
+    fn cached_overrides(&self) -> Option<GameOverrides> {
+        crate::library_cache::overrides(
+            self.host.pin()?,
+            self.profile.as_deref(),
+            self.launch.as_deref()?,
+        )
+    }
+
+    /// Play as `profile` instead of the saved pick, with the overrides cached for it.
+    pub fn play_as(&mut self, profile: Option<String>) {
+        self.profile = profile;
+        self.overrides = self.cached_overrides();
+    }
+
+    /// Plan for a host the front-end already holds as values, not a stored [`KnownHost`].
+    /// Resolves settings, preset, and clipboard through the same helpers as
+    /// [`ConnectPlan::for_host`]. Hand-building the struct is a trap: [`spawn_session`]
+    /// writes `settings` into `--resolved-spec`, and a spec-mode session reads no stores,
+    /// so `..Settings::default()` silently streams at every default.
+    pub fn for_target(
+        host: HostTarget,
+        launch: Option<String>,
+        one_off_preset: Option<String>,
+    ) -> ConnectPlan {
+        let known = KnownHosts::load();
+        // First connect off an advert: no record. Default = no binding, no clipboard. A
+        // pin names only its own record, never the other OS saved at this address.
+        let fallback = KnownHost::default();
+        let stored = known
+            .resolve(host.asked(), &host.addr, host.port)
+            .unwrap_or(&fallback);
+        let mut plan = ConnectPlan::resolve(
+            stored,
+            launch.as_deref(),
+            one_off_preset.as_deref(),
+            &PresetsFile::load(),
+            &Settings::load(),
+        );
+        // Caller's target wins: its fingerprint may be TOFU (not yet stored), and `wake`
+        // must follow this MAC, not the record's.
+        plan.wake = plan.settings.auto_wake && !host.mac.is_empty();
+        plan.host = host;
+        plan.overrides = plan.cached_overrides();
+        plan
+    }
+
+    /// The plan one dial of a [`Connect`] runs, pinned to its pin:
+    /// [`ConnectPlan::for_target`] with the request's title and one-off preset, and the dial's
+    /// answer for who plays in place of the saved pick. A shell runs the wake around its dial
+    /// and prompts for a locked profile's password itself, so the plan's own wake is off.
+    ///
+    /// `None` for this device's own host ([`crate::trust::local::is_this_device`], by the pin
+    /// dialed): it is played on, never streamed.
+    pub fn for_dial(dial: &DialSpec) -> Option<ConnectPlan> {
+        Self::for_dial_unless(dial, crate::trust::local::is_this_device)
+    }
+
+    /// [`ConnectPlan::for_dial`], with `here` saying whether a pin is this device's own host.
+    fn for_dial_unless(dial: &DialSpec, here: impl Fn(&str) -> bool) -> Option<ConnectPlan> {
+        let (req, host) = (&dial.req, dial.req.host.dialing(&dial.fp_hex));
+        if host.pin().is_some_and(here) {
+            return None;
+        }
+        let mut plan = Self::for_target(host, req.launch.clone(), req.preset.clone());
+        plan.wake = false;
+        plan.tofu = dial.tofu;
+        plan.prompts_unlock = true;
+        if let Some(profile) = &dial.who.profile {
+            plan.play_as(profile.clone());
+        }
+        Some(plan)
+    }
+
+    /// Same plan from stores the caller already holds — no disk, no clock, no
+    /// environment, so no game overrides: the callers that read disk add those. Precedence
+    /// is `trust::resolve_preset`'s, called rather than restated: this path and
+    /// [`crate::settings::effective_settings`] must not be able to disagree about which preset a
+    /// launch gets.
+    pub fn resolve(
+        host: &KnownHost,
+        launch: Option<&str>,
+        one_off_preset: Option<&str>,
+        catalog: &PresetsFile,
+        base: &Settings,
+    ) -> ConnectPlan {
+        let preset = crate::trust::resolve_preset(
+            catalog,
+            host.preset_id.as_deref(),
+            launch.and_then(|game| host.preset_for_game(game)),
+            one_off_preset,
+        );
+        let settings = match &preset {
+            Some(p) => p.overrides.apply(base),
+            None => base.clone(),
+        };
+        ConnectPlan {
+            host: HostTarget::from(host),
+            launch: launch.map(str::to_string),
+            profile: host.profile.as_ref().map(|p| p.id.clone()),
+            preset,
+            preset_override: one_off_preset.map(str::to_string),
+            wake: settings.auto_wake && !host.mac.is_empty(),
+            settings,
+            overrides: None,
+            connect_timeout_secs: None,
+            tofu: false,
+            clipboard: host.clipboard_sync,
+            prompts_unlock: false,
+        }
+    }
+
+    /// Spec for a first-party spawner so the session performs no store reads.
+    pub fn spec(&self, clipboard: bool) -> ResolvedSpec {
+        ResolvedSpec::new(
+            self.settings.clone(),
+            clipboard,
+            self.preset.as_ref().map(|p| p.name.clone()),
+            self.preset.as_ref().map(|p| p.id.clone()),
+            self.overrides.clone(),
+        )
+    }
+
+    /// Session argv for this plan. Assembled once so shells cannot spawn different sessions.
+    pub fn session_args(&self) -> Vec<String> {
+        let mut args = vec![
+            "--connect".into(),
+            punktfunk_core::client::join_host_port(&self.host.addr, self.host.port),
+        ];
+        if let Some(fp) = self.host.pin() {
+            args.push("--fp".into());
+            args.push(fp.to_string());
+        }
+        if let Some(launch) = &self.launch {
+            args.push("--launch".into());
+            args.push(launch.clone());
+        }
+        if let Some(profile) = &self.profile {
+            args.push("--as".into());
+            args.push(profile.clone());
+        }
+        // Only a one-off rides the flag. Without it the session resolves the host binding
+        // through the same helper this plan used.
+        if let Some(preset) = &self.preset_override {
+            args.push("--preset".into());
+            args.push(preset.clone());
+        }
+        if let Some(secs) = self.connect_timeout_secs {
+            args.push("--connect-timeout".into());
+            args.push(secs.to_string());
+        }
+        if self.settings.fullscreen_on_stream || self.settings.fullscreen_always() {
+            args.push("--fullscreen".into());
+        }
+        if self.prompts_unlock {
+            args.push(PROMPTS_UNLOCK_ARG.into());
+        }
+        // No `--window-pos`: Wayland compositors own placement, so the flag is a silent
+        // no-op from GTK/CLI. Windows appends its own. An X11-only special case is drift.
+        args
+    }
+
+    /// Pump parameters for this plan. Device probes stay off it: the plan is
+    /// what a shell serialises, and it must not carry a device handle.
+    ///
+    /// The pin is the parsed form of [`HostTarget::pin`]. An unset
+    /// [`Self::connect_timeout_secs`] is [`DEFAULT_CONNECT_TIMEOUT_SECS`].
+    pub fn session_params(&self, pin: [u8; 32], probes: Probes) -> SessionParams {
+        self.spec(self.clipboard).session_params(
+            Dial {
+                host: self.host.addr.clone(),
+                port: self.host.port,
+                pin,
+                launch: self.launch.clone(),
+                profile: self.profile.clone(),
+                connect_timeout: Duration::from_secs(
+                    self.connect_timeout_secs
+                        .unwrap_or(DEFAULT_CONNECT_TIMEOUT_SECS),
+                ),
+            },
+            probes,
+        )
+    }
+}
+
+/// What a URL turned into. Unknown host = prompt, never connect; unimplemented
+/// route = notice, never a silent no-op.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PlanOutcome {
+    Connect(Box<ConnectPlan>),
+    /// Same plan, but the link named the host by a guessable label, address, or `host=`.
+    /// `x-scheme-handler/punktfunk` lets any page emit that, so the front-end asks first.
+    /// Not [`PlanOutcome::ConfirmUnknown`]: this host is saved and pinned; pairing would
+    /// drop the pin.
+    ConfirmConnect(Box<ConnectPlan>),
+    /// No local record. Front-end shows the confirmation sheet; pairing/TOFU proceeds
+    /// under the user.
+    ConfirmUnknown(Box<UnknownHost>),
+    Unsupported(Route),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnknownHost {
+    pub addr: String,
+    pub port: u16,
+    /// Label the link claimed. Shown as claimed, never trusted.
+    pub name: Option<String>,
+    /// Fingerprint the link expects. Pre-fills the sheet so the first connect is
+    /// verified, not blind TOFU.
+    pub fp: Option<String>,
+    pub launch: Option<String>,
+    pub preset: Option<String>,
+    /// The link's `as=`, as typed. It rides the pairing detour into the connect.
+    pub profile: Option<String>,
+}
+
+/// Why a link cannot become a plan. Each is a notice, never a degraded connect
+/// (`design/client-deep-links.md`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PlanError {
+    AmbiguousHost(String),
+    UnresolvableHost(String),
+    PinConflict {
+        host: String,
+    },
+    UnknownPreset(String),
+    AmbiguousPreset(String),
+    /// A browse link names no saved host: a shelf is only a saved host's.
+    HostNotSaved,
+}
+
+impl PlanError {
+    /// Notice text. Names the reference that failed — "it didn't work" on a
+    /// shortcut is unactionable.
+    pub fn message(&self) -> String {
+        match self {
+            PlanError::AmbiguousHost(r) => pf_l10n::client::link_ambiguous_host(r),
+            PlanError::UnresolvableHost(r) => pf_l10n::client::link_unknown_host(r),
+            PlanError::PinConflict { host } => pf_l10n::client::link_pin_conflict(host),
+            PlanError::UnknownPreset(p) => pf_l10n::client::link_unknown_preset(p),
+            PlanError::AmbiguousPreset(p) => pf_l10n::client::link_ambiguous_preset(p),
+            PlanError::HostNotSaved => pf_l10n::client::link_host_not_saved().into(),
+        }
+    }
+}
+
+/// Plan from a `punktfunk://` link against this device's stores. Shared URL-router
+/// half (`design/client-architecture-split.md`): no pairing, no silent trust, no
+/// dial on a guessable reference — only the stable record id yields
+/// [`PlanOutcome::Connect`]; a name or address yields [`PlanOutcome::ConfirmConnect`].
+///
+/// Preempting a live session stays with the caller: only the front-end knows
+/// whether a session is running, and "focus it" / "end that one first" is UI.
+pub fn plan_from_link(
+    link: &DeepLink,
+    known: &KnownHosts,
+    catalog: &PresetsFile,
+    base: &Settings,
+) -> Result<PlanOutcome, PlanError> {
+    if link.route != Route::Connect {
+        return Ok(PlanOutcome::Unsupported(link.route));
+    }
+    // Preset first: a link that cannot honor its preset must refuse rather than
+    // stream with the wrong settings.
+    if let Some(reference) = &link.preset {
+        match catalog.resolve(reference) {
+            (Some(_), _) => {}
+            (_, Resolution::Ambiguous) => {
+                return Err(PlanError::AmbiguousPreset(reference.clone()))
+            }
+            _ => return Err(PlanError::UnknownPreset(reference.clone())),
+        }
+    }
+    let resolution = crate::deeplink::resolve_host(link, known);
+    let confirm = matches!(resolution, HostResolution::Confirm(_));
+    match resolution {
+        HostResolution::Known(i) | HostResolution::Confirm(i) => {
+            let host = &known.hosts[i];
+            if link.pin_conflict(host) {
+                return Err(PlanError::PinConflict {
+                    host: host.name.clone(),
+                });
+            }
+            let mut plan = ConnectPlan::resolve(
+                host,
+                link.launch.as_deref(),
+                link.preset.as_deref(),
+                catalog,
+                base,
+            );
+            plan.overrides = plan.cached_overrides();
+            // Known but never pinned: the session refuses without a pin. Hand back as
+            // ConfirmUnknown so the front-end runs its trust flow.
+            if plan.host.pin().is_none() {
+                return Ok(PlanOutcome::ConfirmUnknown(Box::new(UnknownHost {
+                    addr: plan.host.addr,
+                    port: plan.host.port,
+                    name: Some(plan.host.name),
+                    fp: link.fp.clone(),
+                    launch: link.launch.clone(),
+                    preset: link.preset.clone(),
+                    profile: link.as_profile.clone(),
+                })));
+            }
+            if plan.host.name.is_empty() {
+                // Address-only record has no label. The link's claimed name is fine for
+                // a window title; it names nothing that is trusted.
+                plan.host.name = link.name.clone().unwrap_or_else(|| plan.host.addr.clone());
+            }
+            // As typed: an id or a name. The front-end resolves a name against the box's list.
+            if let Some(profile) = &link.as_profile {
+                plan.play_as(Some(profile.clone()));
+            }
+            Ok(if confirm {
+                PlanOutcome::ConfirmConnect(Box::new(plan))
+            } else {
+                PlanOutcome::Connect(Box::new(plan))
+            })
+        }
+        HostResolution::Unknown {
+            addr,
+            port,
+            name,
+            fp,
+        } => Ok(PlanOutcome::ConfirmUnknown(Box::new(UnknownHost {
+            addr,
+            port,
+            name,
+            fp,
+            launch: link.launch.clone(),
+            preset: link.preset.clone(),
+            profile: link.as_profile.clone(),
+        }))),
+        HostResolution::Ambiguous => Err(PlanError::AmbiguousHost(link.host_ref.clone())),
+        HostResolution::Unresolvable => Err(PlanError::UnresolvableHost(link.host_ref.clone())),
+    }
+}
+
+/// What a link opens in a shell. A link never pairs and never trusts on its own, and only a
+/// pinned host named by its record id dials without a person's yes. Whether a session already
+/// holds the host stays the shell's to say.
+#[derive(Clone, Debug, PartialEq)]
+pub enum LinkStep {
+    /// Start `req`'s connect with its host read as asleep on `wake`. `confirm` holds the body
+    /// of the prompt a person answers first: the link named the host by something guessable.
+    Connect {
+        req: ConnectRequest,
+        wake: bool,
+        confirm: Option<String>,
+    },
+    /// An unknown or unpinned host: the PIN ceremony under the player's eyes, then `req`.
+    Pair(ConnectRequest),
+    /// This saved host's shelf. A shelf dials nothing, so a guessable name needs no prompt.
+    Browse(HostTarget),
+    Unsupported(Route),
+}
+
+/// The step a shell takes for `link`: [`plan_from_link`] as a request, and the browse route.
+/// A link's `preset=` is a one-off: it shapes this connect and rebinds nothing.
+pub fn link_step(
+    link: &DeepLink,
+    known: &KnownHosts,
+    catalog: &PresetsFile,
+    base: &Settings,
+) -> Result<LinkStep, PlanError> {
+    if link.route == Route::Browse {
+        return match crate::deeplink::resolve_host(link, known) {
+            HostResolution::Known(i) | HostResolution::Confirm(i) => {
+                Ok(LinkStep::Browse(HostTarget::from(&known.hosts[i])))
+            }
+            _ => Err(PlanError::HostNotSaved),
+        };
+    }
+    let connect = |plan: ConnectPlan, confirm: bool| LinkStep::Connect {
+        confirm: confirm.then(|| link_prompt(&plan)),
+        wake: plan.wake,
+        req: ConnectRequest {
+            host: plan.host,
+            launch: plan.launch,
+            preset: plan.preset_override,
+            profile: link.as_profile.clone(),
+            // A pairing on its way, as after a refused fingerprint, continues into the connect.
+            from_link: true,
+            ..ConnectRequest::default()
+        },
+    };
+    Ok(match plan_from_link(link, known, catalog, base)? {
+        PlanOutcome::Connect(plan) => connect(*plan, false),
+        PlanOutcome::ConfirmConnect(plan) => connect(*plan, true),
+        PlanOutcome::ConfirmUnknown(u) => LinkStep::Pair(ConnectRequest {
+            host: HostTarget::claimed(&u),
+            launch: u.launch,
+            preset: u.preset,
+            profile: u.profile,
+            from_link: true,
+            ..ConnectRequest::default()
+        }),
+        PlanOutcome::Unsupported(route) => LinkStep::Unsupported(route),
+    })
+}
+
+/// The body of the prompt for a link that names a pinned host by its label or address. It
+/// names the host and the title, which tells a player's own shortcut from a link a web page
+/// handed them, and what the host set for that title.
+fn link_prompt(plan: &ConnectPlan) -> String {
+    let mut s = pf_l10n::client::link_confirm_asks(&plan.host.name, &plan.host.addr);
+    if let Some(id) = &plan.launch {
+        s.push_str("\n\n");
+        s.push_str(&pf_l10n::client::link_confirm_launch(id));
+    }
+    if let Some(line) = plan.overrides.as_ref().and_then(crate::library::host_line) {
+        s.push_str("\n\n");
+        s.push_str(&line);
+    }
+    s.push_str("\n\n");
+    s.push_str(pf_l10n::client::link_confirm_guessable());
+    s
+}
+
+/// Where a link's or a bare launch's connect goes once its host is settled.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Opens {
+    /// This device's own host is played on, never streamed: its shelf, which plays the
+    /// request's title. A shelf of this device pins no preset.
+    Shelf(ConnectRequest),
+    Connect(ConnectRequest),
+}
+
+/// Whether `req` opens this device's own shelf or dials. Blocks for the loopback look, so a
+/// shell calls it off its UI thread.
+pub fn opens(req: ConnectRequest) -> Opens {
+    opens_where(req, |port, fp| {
+        crate::trust::local::look_once(port, fp);
+        crate::trust::local::is_this_device(fp)
+    })
+}
+
+/// [`opens`], with `here` saying whether a pin at a port is this device's own host. A host
+/// with no pin is never asked.
+fn opens_where(req: ConnectRequest, here: impl FnOnce(u16, &str) -> bool) -> Opens {
+    match req.host.pin().is_some_and(|fp| here(req.host.port, fp)) {
+        true => Opens::Shelf(ConnectRequest {
+            preset: None,
+            ..req
+        }),
+        false => Opens::Connect(req),
+    }
+}
+
+/// How a wake wait ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Woken {
+    /// The host is up: dial this target.
+    At(HostTarget),
+    /// The budget ran out. The caller parks with Try again and Cancel.
+    TimedOut,
+    /// `each` stopped the wait.
+    Stopped,
+}
+
+/// Wake `host` and wait for it on this thread: packets on [`WakeWait`]'s cadence, and each
+/// second a 900 ms probe of every address [`wake_asks`] names, all at once. The wait ends where
+/// the host answered as itself ([`woken_at`]); its advert only names another address to ask.
+/// Ticks are paced to wall-clock seconds, so the probes do not stretch the budget. `each` sees
+/// every tick before its packet goes out and returns `false` to stop.
+pub fn wake_and_wait(host: &HostTarget, mut each: impl FnMut(&WakeTick) -> bool) -> Woken {
+    let last_ip = host.addr.parse().ok();
+    let fp = host.pin_or_empty().to_string();
+    let keeps = host.keeps_addr();
+    let mut adverts = crate::discovery::AdvertWatch::start();
+    let mut advert = None;
+    let started = std::time::Instant::now();
+    let mut wait = WakeWait::new();
+    loop {
+        advert = adverts.poll(host.pin(), &host.addr, host.port).or(advert);
+        let asks = wake_asks(host, keeps, advert.clone());
+        let probes = asks
+            .iter()
+            .map(|(a, p)| (a.clone(), *p, fp.clone()))
+            .collect();
+        let answered = crate::trust::probe_reachable_many(probes, Duration::from_millis(900));
+        let at = woken_at(&asks, &answered);
+        let tick = wait.tick(at.is_some());
+        if !each(&tick) {
+            return Woken::Stopped;
+        }
+        if tick.send_packet {
+            crate::wol::wake(&host.mac, last_ip);
+        }
+        if let Some((addr, port)) = at {
+            let mut at = host.clone();
+            (at.addr, at.port) = (addr, port);
+            return Woken::At(at);
+        }
+        if tick.outcome == Some(WakeOutcome::TimedOut) {
+            return Woken::TimedOut;
+        }
+        let next = Duration::from_secs(wait.seconds());
+        std::thread::sleep(next.saturating_sub(started.elapsed()));
+    }
+}
+
+/// Everything a session needs, resolved by the caller — what `--resolved-spec`
+/// carries (`design/client-architecture-split.md`).
+///
+/// The session is a renderer: given this, it performs no store reads. A hand-run
+/// `punktfunk-session --connect` with no spec still resolves through the same
+/// helper (`effective_settings`), so the two modes cannot drift.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ResolvedSpec {
+    pub settings: Settings,
+    /// Per-host trust decision, resolved by the spawner — not re-looked-up here.
+    pub clipboard: bool,
+    /// Preset name for the stats overlay. `None` = the global defaults.
+    #[serde(default, alias = "profile", skip_serializing_if = "Option::is_none")]
+    pub preset: Option<String>,
+    /// The preset's stable id, which the dial names to the host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset_id: Option<String>,
+    /// What the host set for the launched game. Its HDR and pad are already in `settings`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overrides: Option<GameOverrides>,
+}
+
+impl ResolvedSpec {
+    /// A spec over resolved `settings`. The host's HDR and pad replace the device's here,
+    /// before any probe in the session reads them; an older session that ignores
+    /// `overrides` still streams them.
+    pub fn new(
+        mut settings: Settings,
+        clipboard: bool,
+        preset: Option<String>,
+        preset_id: Option<String>,
+        overrides: Option<GameOverrides>,
+    ) -> ResolvedSpec {
+        if let Some(o) = &overrides {
+            settings.apply_game_overrides(o);
+        }
+        ResolvedSpec {
+            settings,
+            clipboard,
+            preset,
+            preset_id,
+            overrides,
+        }
+    }
+
+    /// Write the spec somewhere the child can read, returning the path. A file, not
+    /// a pipe: the session already takes a path, and a crashed spawner leaves
+    /// something inspectable.
+    ///
+    /// CSPRNG name, `create_new` + 0600. On Linux this is `$XDG_RUNTIME_DIR`
+    /// (per-user 0700), not shared `/tmp` — a predictable `punktfunk-spec-<pid>-<n>`
+    /// name lets another local user pre-create the path as a symlink or swap the
+    /// spec before the child reads it. A collision fails the exclusive create;
+    /// the caller already falls back to letting the child resolve for itself.
+    pub fn write_temp(&self) -> std::io::Result<std::path::PathBuf> {
+        let json = serde_json::to_vec_pretty(self)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+        #[cfg(target_os = "linux")]
+        let dir = std::env::var_os("XDG_RUNTIME_DIR")
+            .filter(|s| !s.is_empty())
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        // Windows %TEMP% and macOS $TMPDIR are already per-user private directories.
+        #[cfg(not(target_os = "linux"))]
+        let dir = std::env::temp_dir();
+        let path = dir.join(format!(
+            "punktfunk-spec-{:032x}.json",
+            u128::from_le_bytes(rand::random::<[u8; 16]>())
+        ));
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+        use std::io::Write as _;
+        opts.open(&path)?.write_all(&json)?;
+        Ok(path)
+    }
+
+    pub fn read(path: &std::path::Path) -> std::io::Result<ResolvedSpec> {
+        let text = std::fs::read_to_string(path)?;
+        serde_json::from_str(&text)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+    }
+
+    /// Pump parameters for a direct connect. Same fill as
+    /// [`ConnectPlan::session_params`]. Host, pin, launch, and timeout come from
+    /// the command line; this spec already holds settings, clipboard, preset and overrides.
+    pub fn session_params(&self, dial: Dial, probes: Probes) -> SessionParams {
+        SessionParams::from_plan(
+            &self.settings,
+            self.clipboard,
+            self.preset.clone(),
+            self.preset_id.clone(),
+            self.overrides.as_ref(),
+            dial,
+            probes,
+        )
+    }
+}
+
+/// One event from the session child's stdout contract (`{"ready":true}`, `stats-json:`,
+/// `{"error":…}`, `{"ended":…}`, then EOF and an exit code). Parsed once so
+/// shells cannot disagree about what "ready" or "trust rejected" means.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SessionEvent {
+    /// First frame presented — the stream is up.
+    Ready,
+    /// `{"awaiting_approval":true}`: the host parked the dial for its operator.
+    AwaitingApproval,
+    /// One `stats-json:` window, once a second.
+    Stats(Box<punktfunk_core::hud::StatsSnapshot>),
+    Error(SessionError),
+    Ended(String),
+    /// Session window logical size under match-window. The SPAWNER persists it:
+    /// a renderer that load-modify-saves settings would be a concurrent writer for a
+    /// value only the parent needs.
+    Window {
+        w: u32,
+        h: u32,
+    },
+    /// EOF: the child is gone. `-1` = killed by a signal.
+    Exited(i32),
+}
+
+/// Parse one stdout line of the session contract. `None` for the text `stats:` line, which
+/// is for a person reading a log, and for stray output.
+pub fn parse_session_line(line: &str) -> Option<SessionEvent> {
+    if let Some(json) = line.strip_prefix("stats-json: ") {
+        return serde_json::from_str(json)
+            .ok()
+            .map(|s| SessionEvent::Stats(Box::new(s)));
+    }
+    let v: serde_json::Value = serde_json::from_str(line).ok()?;
+    if v.get("ready").and_then(|r| r.as_bool()) == Some(true) {
+        return Some(SessionEvent::Ready);
+    }
+    if v.get("awaiting_approval").and_then(|r| r.as_bool()) == Some(true) {
+        return Some(SessionEvent::AwaitingApproval);
+    }
+    if let Some(msg) = v.get("error").and_then(|m| m.as_str()) {
+        return Some(SessionEvent::Error(SessionError {
+            msg: msg.to_string(),
+            trust_rejected: v.get("trust_rejected").and_then(|t| t.as_bool()) == Some(true),
+            refused: v
+                .get("refused")
+                .and_then(|r| r.as_str())
+                .and_then(punktfunk_core::reject::RejectReason::from_token),
+        }));
+    }
+    if let Some(msg) = v.get("ended").and_then(|m| m.as_str()) {
+        return Some(SessionEvent::Ended(msg.to_string()));
+    }
+    if let Some(win) = v.get("window") {
+        let dim = |k: &str| win.get(k).and_then(|n| n.as_u64()).map(|n| n as u32);
+        if let (Some(w), Some(h)) = (dim("w"), dim("h")) {
+            return Some(SessionEvent::Window { w, h });
+        }
+    }
+    None
+}
+
+/// The session's exit codes, beside its stdout lines. 0 is a clean end.
+pub mod exit {
+    pub const CONNECT_FAILED: u8 = 2;
+    /// No pin, the pin no longer matches, or pairing is required.
+    pub const TRUST_REJECTED: u8 = 3;
+    /// The stream window or the console did not start.
+    pub const RENDERER_FAILED: u8 = 4;
+}
+
+/// Session flag: read one profile unlock from stdin before dialing ([`read_unlock`]).
+pub const UNLOCK_STDIN_ARG: &str = "--unlock-stdin";
+/// Session flag: the spawning shell asks for a profile's password, so the dial offers it.
+pub const PROMPTS_UNLOCK_ARG: &str = "--prompts-unlock";
+/// Longest unlock frame on the session's stdin.
+pub const UNLOCK_STDIN_MAX: usize = 4096;
+
+/// Write `unlock` to a session's stdin as `len u32 LE ‖ ProfileUnlock frame`, then close it by
+/// dropping `to`. Every copy made here wipes.
+pub fn write_unlock(
+    mut to: impl std::io::Write,
+    unlock: punktfunk_core::quic::v2::msg::ProfileUnlock,
+) -> std::io::Result<()> {
+    let frame = unlock.encode();
+    drop(unlock);
+    to.write_all(&(frame.len() as u32).to_le_bytes())?;
+    to.write_all(&frame)?;
+    to.flush()
+}
+
+/// The one unlock [`write_unlock`] sent: a length of at most [`UNLOCK_STDIN_MAX`], one whole
+/// `ProfileUnlock` frame inside the wire's bounds, then EOF. Anything else is `InvalidData`,
+/// and no error carries a byte of the frame.
+pub fn read_unlock(
+    mut from: impl std::io::Read,
+) -> std::io::Result<punktfunk_core::quic::v2::msg::ProfileUnlock> {
+    use punktfunk_core::quic::v2::{field, msg, registry};
+    let bad = |what| std::io::Error::new(std::io::ErrorKind::InvalidData, what);
+    let mut len = [0u8; 4];
+    from.read_exact(&mut len)?;
+    let len = u32::from_le_bytes(len) as usize;
+    if len > UNLOCK_STDIN_MAX {
+        return Err(bad("unlock frame over its bound"));
+    }
+    let mut frame = msg::Zeroizing::new(vec![0u8; len]);
+    from.read_exact(&mut frame)?;
+    if from.read(&mut [0u8; 1])? != 0 {
+        return Err(bad("more than one unlock frame"));
+    }
+    match field::split_frame(&frame, registry::max_body) {
+        Ok(Some((ty, body, n))) if n == frame.len() => {
+            msg::decode::<msg::ProfileUnlock>(ty, body).map_err(|_| bad("bad unlock frame"))
+        }
+        _ => Err(bad("bad unlock frame")),
+    }
+}
+
+/// [`read_unlock`] on this process's stdin, past std's buffer, which is never wiped.
+pub fn read_unlock_from_stdin() -> std::io::Result<punktfunk_core::quic::v2::msg::ProfileUnlock> {
+    #[cfg(unix)]
+    let raw = std::os::fd::AsFd::as_fd(&std::io::stdin()).try_clone_to_owned()?;
+    #[cfg(windows)]
+    let raw = std::os::windows::io::AsHandle::as_handle(&std::io::stdin()).try_clone_to_owned()?;
+    read_unlock(std::fs::File::from(raw))
+}
+
+/// One line the session writes on stdout; [`parse_session_line`] reads each back.
+pub enum SessionLine<'a> {
+    Ready,
+    AwaitingApproval,
+    /// `trust_rejected: None` leaves the field out, which readers take as `false`.
+    Error {
+        msg: &'a str,
+        trust_rejected: Option<bool>,
+        refused: Option<punktfunk_core::reject::RejectReason>,
+    },
+    Ended(&'a str),
+    Window {
+        w: u32,
+        h: u32,
+    },
+    /// `stats:` for a person reading a log, then `stats-json:` for a program. The text is
+    /// written as one line.
+    Stats {
+        text: &'a str,
+        snap: &'a punktfunk_core::hud::StatsSnapshot,
+    },
+}
+
+impl SessionLine<'_> {
+    fn render(&self) -> String {
+        use serde_json::json;
+        match self {
+            SessionLine::Ready => json!({ "ready": true }).to_string(),
+            SessionLine::AwaitingApproval => json!({ "awaiting_approval": true }).to_string(),
+            SessionLine::Error {
+                msg,
+                trust_rejected,
+                refused,
+            } => {
+                let mut line = json!({ "error": msg });
+                if let Some(t) = trust_rejected {
+                    line["trust_rejected"] = json!(t);
+                }
+                if let Some(r) = refused {
+                    line["refused"] = json!(r.as_str());
+                }
+                line.to_string()
+            }
+            SessionLine::Ended(msg) => json!({ "ended": msg }).to_string(),
+            // Not `json!`: its map sorts keys, and this line is written `w` first.
+            SessionLine::Window { w, h } => format!(r#"{{"window":{{"w":{w},"h":{h}}}}}"#),
+            // Always exactly two lines: a line break in the text would start a contract line.
+            SessionLine::Stats { text, snap } => format!(
+                "stats: {}\nstats-json: {}",
+                text.replace(['\r', '\n'], " "),
+                serde_json::to_string(snap).unwrap_or_default()
+            ),
+        }
+    }
+}
+
+/// Write one contract line to stdout. Not `println!`: it panics on EPIPE, and the shell
+/// can exit mid-stream. Status nobody is left to read costs nothing to lose.
+pub fn emit(line: SessionLine) {
+    use std::io::Write as _;
+    let mut out = std::io::stdout().lock();
+    let _ = writeln!(out, "{}", line.render());
+    let _ = out.flush();
+}
+
+/// Persist a window size the session reported. The spawner's job, not the
+/// renderer's — and only on a real change, so a session that never resizes
+/// never touches the file.
+pub fn persist_window_size(w: u32, h: u32) {
+    Settings::update(|s| {
+        let changed = (s.last_window_w, s.last_window_h) != (w, h);
+        (s.last_window_w, s.last_window_h) = (w, h);
+        changed
+    });
+}
+
+/// Forget the record `pick` names in the store as it is under the lock, and save. Once
+/// saved, what is keyed on the record goes too: its cached game catalog and action rows,
+/// and a default-host pointer that a later re-pair of another box would otherwise inherit.
+/// `None`: `pick` named nothing, and nothing was written.
+pub fn forget_host(
+    pick: impl FnOnce(&KnownHosts) -> Option<usize>,
+) -> anyhow::Result<Option<KnownHost>> {
+    let gone = KnownHosts::update_if(|known| pick(known).map(|i| known.hosts.remove(i)))?;
+    if let Some(gone) = &gone {
+        drop_keyed(&gone.fp_hex, gone.id.as_deref());
+    }
+    Ok(gone)
+}
+
+/// Unpair the record `pick` names and keep it: it has to be paired again before it
+/// connects. Once saved, what was keyed on its pin goes as on a forget, and so does a
+/// default pointing at it: an unpaired host is no landing. Returns the record as saved;
+/// `None`: `pick` named nothing, and nothing was written.
+pub fn unpair_host(
+    pick: impl FnOnce(&KnownHosts) -> Option<usize>,
+) -> anyhow::Result<Option<KnownHost>> {
+    let unpaired = KnownHosts::update_if(|known| {
+        let i = pick(known)?;
+        let fp = known.hosts[i].unpair();
+        Some((fp, known.hosts[i].clone()))
+    })?;
+    Ok(unpaired.map(|(fp, host)| {
+        drop_keyed(&fp, host.id.as_deref());
+        host
+    }))
+}
+
+/// Drop what is keyed on a pin that left the store: the cached game catalog and action
+/// rows under `fp_hex`, and a default-host pointer at record `id`.
+fn drop_keyed(fp_hex: &str, id: Option<&str>) {
+    crate::library_cache::forget(fp_hex);
+    crate::host_actions::invalidate(fp_hex);
+    Settings::update(|settings| crate::start::clear_default(settings, id));
+}
+
+/// Session binary: installed next to this executable, else `$PATH` (a dev run
+/// out of `target/…` lands on the sibling).
+pub fn session_binary() -> std::path::PathBuf {
+    if let Ok(exe) = std::env::current_exe() {
+        let sibling = exe.with_file_name(SESSION_BIN);
+        if sibling.exists() {
+            return sibling;
+        }
+    }
+    SESSION_BIN.into()
+}
+
+/// The session binary as a command. Inside gamescope it carries gamescope's socket name as
+/// `WAYLAND_DISPLAY` ([`crate::gamescope::foreign`]), which spares the session its restart.
+pub fn session_process() -> Command {
+    let mut cmd = Command::new(session_binary());
+    if let Some(name) = crate::gamescope::foreign() {
+        cmd.env("WAYLAND_DISPLAY", name);
+    }
+    cmd
+}
+
+#[cfg(windows)]
+const SESSION_BIN: &str = "punktfunk-session.exe";
+#[cfg(not(windows))]
+const SESSION_BIN: &str = "punktfunk-session";
+
+/// Records cancellation and kills the spawned session child. Cancellation remains
+/// visible when it arrives before the child is armed or after an event is queued.
+#[derive(Clone, Debug, Default)]
+pub struct CancelHandle {
+    child: Arc<Mutex<Option<Child>>>,
+    cancelled: Arc<AtomicBool>,
+}
+
+impl CancelHandle {
+    pub fn kill(&self) {
+        self.cancelled.store(true, Ordering::SeqCst);
+        if let Some(child) = self.child.lock().unwrap().as_mut() {
+            let _ = child.kill();
+        }
+    }
+
+    /// End the session the way its own window does: SIGTERM, which the session's SDL turns
+    /// into a quit event and so a quit-close of the host. A child still up after `grace` is
+    /// killed. Windows has no SIGTERM, so it kills at once.
+    pub fn terminate(&self, grace: std::time::Duration) {
+        self.cancelled.store(true, Ordering::SeqCst);
+        #[cfg(unix)]
+        {
+            let slot = self.child.lock().unwrap();
+            let Some(child) = slot.as_ref() else { return };
+            // SAFETY: the lock is held, and the reaper takes the child out under it before
+            // `wait`, so this pid is still our unreaped child and names no other process.
+            unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGTERM) };
+            drop(slot);
+            let me = self.clone();
+            let _ = std::thread::Builder::new()
+                .name("pf-session-term".into())
+                .spawn(move || {
+                    std::thread::sleep(grace);
+                    me.kill();
+                });
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = grace;
+            self.kill();
+        }
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::SeqCst)
+    }
+
+    /// Whether a child is spawned and not yet reaped.
+    pub fn is_running(&self) -> bool {
+        self.child.lock().unwrap().is_some()
+    }
+}
+
+/// The session command for `plan`, and the `--resolved-spec` temp it names. Spec mode: the
+/// child reads no stores and cannot disagree about a file either of us might write. A failed
+/// write is not fatal — the child's compat path resolves the same values through the same helper.
+pub fn session_command(plan: &ConnectPlan) -> (Command, Option<std::path::PathBuf>) {
+    let mut cmd = session_process();
+    let mut args = plan.session_args();
+    let spec_path = match plan.spec(plan.clipboard).write_temp() {
+        Ok(path) => {
+            args.push("--resolved-spec".into());
+            args.push(path.to_string_lossy().into_owned());
+            Some(path)
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "couldn't write the resolved spec; the session will resolve for itself");
+            None
+        }
+    };
+    cmd.args(args);
+    (cmd, spec_path)
+}
+
+/// The console command: `--browse` with the stdout contract on, so a shell reads its ready
+/// and its exit as it reads a stream's. `until_no_pads` hands the desk back once the last
+/// controller is gone.
+pub fn browse_command(fullscreen: bool, until_no_pads: bool) -> Command {
+    let mut cmd = session_process();
+    cmd.args(["--browse", "--json-status"]);
+    if fullscreen {
+        cmd.arg("--fullscreen");
+    }
+    if until_no_pads {
+        cmd.arg("--until-no-controller");
+    }
+    cmd
+}
+
+/// Whether Controller-optimized UI opens the console on this poll: on the first controller
+/// and never on a later one, so a console the player quit stays closed until every
+/// controller has gone and one comes back. Always opens it once, at launch.
+pub fn console_opens(ui: GamepadUi, prev: usize, now: usize) -> bool {
+    ui == GamepadUi::WithController && prev == 0 && now > 0
+}
+
+/// Spawns the session for `plan` and supervises it. See [`spawn_child`].
+pub fn spawn_session(
+    plan: &ConnectPlan,
+    cancel: Option<CancelHandle>,
+    on_event: impl FnMut(SessionEvent) + Send + 'static,
+) -> Result<CancelHandle, String> {
+    let (cmd, spec_path) = session_command(plan);
+    let slot = spawn_child(cmd, spec_path, cancel, std::io::stderr(), on_event)?;
+    tracing::info!(
+        host = %plan.host.addr, port = plan.host.port,
+        preset = plan.preset.as_ref().map(|p| p.name.as_str()).unwrap_or("-"),
+        "session binary spawned"
+    );
+    Ok(slot)
+}
+
+/// Spawns a session command and supervises its stdout contract on a reader thread.
+/// Stderr goes to `stderr_sink` and the log ring. `spec_path` is deleted once the child
+/// exits, or at once if it never starts. `cancel` accepts cancellation before or after the
+/// child is armed; `None` creates a fresh handle. [`SessionEvent::Exited`] always arrives.
+pub fn spawn_child(
+    cmd: Command,
+    spec_path: Option<std::path::PathBuf>,
+    cancel: Option<CancelHandle>,
+    stderr_sink: impl std::io::Write + Send + 'static,
+    on_event: impl FnMut(SessionEvent) + Send + 'static,
+) -> Result<CancelHandle, String> {
+    spawn_child_with_unlock(cmd, spec_path, cancel, stderr_sink, None, on_event)
+}
+
+/// [`spawn_child`] for a dial that carries `unlock`: the child gets [`UNLOCK_STDIN_ARG`] and
+/// reads the frame from its stdin, never argv or the environment. The frame is written, stdin
+/// closed and this copy wiped before this returns.
+pub fn spawn_child_with_unlock(
+    mut cmd: Command,
+    spec_path: Option<std::path::PathBuf>,
+    cancel: Option<CancelHandle>,
+    stderr_sink: impl std::io::Write + Send + 'static,
+    unlock: Option<punktfunk_core::quic::v2::msg::ProfileUnlock>,
+    on_event: impl FnMut(SessionEvent) + Send + 'static,
+) -> Result<CancelHandle, String> {
+    if unlock.is_some() {
+        cmd.arg(UNLOCK_STDIN_ARG).stdin(Stdio::piped());
+    } else {
+        cmd.stdin(Stdio::null());
+    }
+    cmd.stdout(Stdio::piped())
+        // Piped through the ring forwarder, not inherited: a GUI-only log export
+        // otherwise holds everything except the stream it was exported about.
+        .stderr(Stdio::piped());
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => {
+            if let Some(path) = &spec_path {
+                let _ = std::fs::remove_file(path);
+            }
+            return Err(format!("couldn't start {}: {e}", SESSION_BIN));
+        }
+    };
+    if let (Some(unlock), Some(stdin)) = (unlock, child.stdin.take()) {
+        // A child that gets a torn frame refuses to dial, so a failed write fails closed.
+        if let Err(e) = write_unlock(stdin, unlock) {
+            tracing::warn!(error = %e, "the profile unlock did not reach the session");
+        }
+    }
+    if let Some(stderr) = child.stderr.take() {
+        crate::logring::forward_child_stderr(stderr, stderr_sink);
+    }
+    let stdout = child.stdout.take().expect("piped stdout");
+    let slot = cancel.unwrap_or_default();
+    *slot.child.lock().unwrap() = Some(child);
+    if slot.is_cancelled() {
+        slot.kill();
+    }
+
+    let reader_slot = slot.clone();
+    let mut on_event = on_event;
+    std::thread::Builder::new()
+        .name("pf-session-io".into())
+        .spawn(move || {
+            use std::io::BufRead as _;
+            for line in std::io::BufReader::new(stdout).lines() {
+                let line = match line {
+                    Ok(line) => line,
+                    // One undecodable line must not end the contract — the child streams on,
+                    // and the shell would simply stop hearing about it.
+                    Err(e) if e.kind() == std::io::ErrorKind::InvalidData => continue,
+                    Err(_) => break,
+                };
+                if let Some(ev) = parse_session_line(&line) {
+                    if let SessionEvent::Window { w, h } = ev {
+                        persist_window_size(w, h);
+                    }
+                    on_event(ev);
+                }
+            }
+            // The child has read the spec by EOF. Leftover temps accumulate.
+            if let Some(path) = &spec_path {
+                let _ = std::fs::remove_file(path);
+            }
+            // Reap. A cancel-killed child lands here too; -1 = died on a signal.
+            let code = reader_slot
+                .child
+                .lock()
+                .unwrap()
+                .take()
+                .and_then(|mut c| c.wait().ok())
+                .and_then(|s| s.code())
+                .unwrap_or(-1);
+            tracing::info!(code, "session binary exited");
+            on_event(SessionEvent::Exited(code));
+        })
+        .map_err(|e| format!("session reader thread: {e}"))?;
+    Ok(slot)
+}
+
+/// Become the session process (`--exec`): gamescope-wrapper needs the streaming
+/// identity — a supervising parent would break focus and lifecycle. Never
+/// returns on success. Windows has no `exec`, so this runs the child to
+/// completion and exits with its code.
+pub fn exec_session(plan: &ConnectPlan) -> std::io::Error {
+    let mut cmd = session_process();
+    cmd.args(plan.session_args());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt as _;
+        cmd.exec()
+    }
+    #[cfg(not(unix))]
+    {
+        match cmd.status() {
+            Ok(s) => std::process::exit(s.code().unwrap_or(1)),
+            Err(e) => e,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::connect::tests::host;
+    use crate::deeplink;
+    use crate::trust::StatsVerbosity;
+    use punktfunk_core::config::{GamepadPref, Mode};
+    use punktfunk_core::quic::HdrMeta;
+
+    /// One unlock crosses the session's stdin whole. Past its bound, torn, followed by more
+    /// bytes, empty or of another type, the frame is refused.
+    #[test]
+    fn one_unlock_crosses_the_session_stdin() {
+        use punktfunk_core::quic::v2::msg::{
+            ProfileUnlock, V2Message, Zeroizing, ENROLL_NONE, UNLOCK_PASSWORD,
+        };
+        let secret = Zeroizing::new(b" tr0ub4dor &3 ".to_vec());
+        let unlock = ProfileUnlock::new(UNLOCK_PASSWORD, secret, true, ENROLL_NONE, vec![]);
+        let mut wire = Vec::new();
+        write_unlock(&mut wire, unlock.unwrap()).unwrap();
+        let back = read_unlock(&wire[..]).unwrap();
+        assert_eq!(back.secret.as_slice(), b" tr0ub4dor &3 ");
+        assert!(back.stay_signed_in);
+
+        let mut more = wire.clone();
+        more.push(0);
+        let mut long = wire.clone();
+        long[..4].copy_from_slice(&(UNLOCK_STDIN_MAX as u32 + 1).to_le_bytes());
+        let other = punktfunk_core::quic::PairResult { ok: true }.encode_v2();
+        let mut wrong = (other.len() as u32).to_le_bytes().to_vec();
+        wrong.extend_from_slice(&other);
+        for bad in [
+            &more[..],
+            &wire[..wire.len() - 1],
+            &long[..],
+            &wrong[..],
+            &[][..],
+        ] {
+            assert!(read_unlock(bad).is_err());
+        }
+    }
+
+    /// This device's own host never builds a plan, whatever the request carried: it is played
+    /// on, never streamed. `tests/dial_plan.rs` builds the plan of another host.
+    #[test]
+    fn a_local_host_never_builds_a_connect_plan() {
+        let here = "c".repeat(64);
+        let req = ConnectRequest {
+            host: HostTarget::typed("Desk".into(), "192.168.1.50".into(), 9777).dialing(&here),
+            launch: Some("steam:570".into()),
+            preset: Some(String::new()),
+            ..ConnectRequest::default()
+        };
+        for tofu in [false, true] {
+            let mut connect = Connect::start(req.clone(), false, false);
+            let dial = connect.dial(&here, tofu, WhoPlays::default());
+            assert!(ConnectPlan::for_dial_unless(&dial, |fp| fp == here).is_none());
+        }
+    }
+
+    /// One-off preset rides the flag; a host binding does not — the session
+    /// resolves it with the same helper, so passing it would be a second source of truth.
+    #[test]
+    fn session_args_are_assembled_in_one_place() {
+        let h = host(
+            "Desk",
+            "192.168.1.50",
+            "11111111-2222-4333-8444-555555555555",
+            &"a".repeat(64),
+        );
+        let mut plan = ConnectPlan {
+            host: HostTarget::from(&h),
+            launch: Some("steam:570".into()),
+            profile: Some("9a3f1c2b7e40".into()),
+            preset: None,
+            preset_override: None,
+            settings: Settings {
+                fullscreen_on_stream: false,
+                ..Default::default()
+            },
+            overrides: None,
+            wake: true,
+            connect_timeout_secs: None,
+            tofu: false,
+            clipboard: false,
+            prompts_unlock: false,
+        };
+        assert_eq!(
+            plan.session_args(),
+            vec![
+                "--connect",
+                "192.168.1.50:9777",
+                "--fp",
+                &"a".repeat(64),
+                "--launch",
+                "steam:570",
+                "--as",
+                "9a3f1c2b7e40"
+            ]
+        );
+
+        plan.preset_override = Some("aaaaaaaaaaaa".into());
+        plan.connect_timeout_secs = Some(185);
+        plan.settings.fullscreen_on_stream = true;
+        plan.prompts_unlock = true;
+        let args = plan.session_args();
+        assert!(args.windows(2).any(|w| w == ["--preset", "aaaaaaaaaaaa"]));
+        assert!(args.windows(2).any(|w| w == ["--connect-timeout", "185"]));
+        assert!(args.contains(&"--fullscreen".to_string()));
+        assert!(args.contains(&PROMPTS_UNLOCK_ARG.to_string()));
+        // Fullscreen Always outranks a preset that turned streams fullscreen off.
+        plan.settings.fullscreen_on_stream = false;
+        plan.settings.set_fullscreen_always(true);
+        assert!(plan.session_args().contains(&"--fullscreen".to_string()));
+
+        // "Connect with ▸ Default settings" on a bound host is an empty override, not
+        // the same as no override — it has to survive as a flag.
+        plan.preset_override = Some(String::new());
+        let args = plan.session_args();
+        let i = args.iter().position(|a| a == "--preset").unwrap();
+        assert_eq!(args[i + 1], "");
+
+        // An IPv6 address keeps its port: the session splits `--connect` on the last colon.
+        plan.host.addr = "fd00::5".into();
+        plan.host.port = 9800;
+        assert_eq!(plan.session_args()[1], "[fd00::5]:9800");
+
+        // A card saved without a pin asks as `Some("")`, never a typed address, and dials no pin.
+        plan.host = HostTarget::from(&host("Typed", "10.0.0.3", "2", ""));
+        assert_eq!(plan.host.asked(), Some(""));
+        assert_eq!(plan.host.pin(), None);
+        assert!(!plan.session_args().contains(&"--fp".to_string()));
+    }
+
+    /// Unknown host is a prompt, a contradicted pin is a refusal, an unhonorable
+    /// preset is a refusal, and an ambiguous reference is never guessed at.
+    #[test]
+    fn link_plans_refuse_rather_than_degrade() {
+        let fp = "a".repeat(64);
+        let known = KnownHosts {
+            hosts: vec![
+                host(
+                    "Desk",
+                    "192.168.1.50",
+                    "11111111-2222-4333-8444-555555555555",
+                    &fp,
+                ),
+                host(
+                    "Couch",
+                    "192.168.1.60",
+                    "22222222-3333-4444-8555-666666666666",
+                    "",
+                ),
+                host(
+                    "Couch",
+                    "192.168.1.61",
+                    "33333333-4444-4555-8666-777777777777",
+                    "",
+                ),
+            ],
+        };
+        // Pure inputs — the test never touches the config directory.
+        let catalog = PresetsFile::default();
+        let base = Settings::default();
+        let plan =
+            |url: &str| plan_from_link(&deeplink::parse(url).unwrap(), &known, &catalog, &base);
+
+        let out = plan("punktfunk://connect/11111111-2222-4333-8444-555555555555").unwrap();
+        match out {
+            PlanOutcome::Connect(p) => {
+                assert_eq!(p.host.addr, "192.168.1.50");
+                assert_eq!(p.preset_override, None);
+                assert!(p.host.pin().is_some());
+            }
+            other => panic!("expected a connect, got {other:?}"),
+        }
+
+        // Same host named by its label: any page can guess that, so the shell must ask.
+        // Not ConfirmUnknown — that would re-run pairing on an already-pinned host.
+        match plan("punktfunk://connect/Desk").unwrap() {
+            PlanOutcome::ConfirmConnect(p) => {
+                assert_eq!(p.host.addr, "192.168.1.50");
+                assert!(p.host.pin().is_some());
+            }
+            other => panic!("expected a confirm-connect, got {other:?}"),
+        }
+        match plan("punktfunk://connect/192.168.1.50?launch=steam:570").unwrap() {
+            PlanOutcome::ConfirmConnect(p) => assert_eq!(p.launch.as_deref(), Some("steam:570")),
+            other => panic!("expected a confirm-connect, got {other:?}"),
+        }
+
+        assert_eq!(
+            plan(&format!("punktfunk://connect/Desk?fp={}", "b".repeat(64))),
+            Err(PlanError::PinConflict {
+                host: "Desk".into()
+            })
+        );
+        assert_eq!(
+            plan("punktfunk://connect/Couch"),
+            Err(PlanError::AmbiguousHost("Couch".into()))
+        );
+        assert_eq!(
+            plan("punktfunk://connect/00000000-0000-4000-8000-000000000000"),
+            Err(PlanError::UnresolvableHost(
+                "00000000-0000-4000-8000-000000000000".into()
+            ))
+        );
+        assert_eq!(
+            plan("punktfunk://connect/Desk?profile=NoSuchProfile"),
+            Err(PlanError::UnknownPreset("NoSuchProfile".into()))
+        );
+        // Unknown address: confirmation sheet, never auto-connect. Carries the claimed
+        // name and expected pin so the first connect is verified, not TOFU.
+        match plan(&format!(
+            "punktfunk://connect/10.0.0.9:7000?name=Studio&fp={fp}"
+        ))
+        .unwrap()
+        {
+            PlanOutcome::ConfirmUnknown(u) => assert_eq!(
+                *u,
+                UnknownHost {
+                    addr: "10.0.0.9".into(),
+                    port: 7000,
+                    name: Some("Studio".into()),
+                    fp: Some(fp.clone()),
+                    launch: None,
+                    preset: None,
+                    profile: None,
+                }
+            ),
+            other => panic!("expected a confirmation, got {other:?}"),
+        }
+        // Saved but never pinned: known ≠ trusted.
+        match plan("punktfunk://connect/192.168.1.60").unwrap() {
+            PlanOutcome::ConfirmUnknown(u) => {
+                assert_eq!(u.addr, "192.168.1.60");
+                assert_eq!(u.name.as_deref(), Some("Couch"));
+            }
+            other => panic!("expected a confirmation, got {other:?}"),
+        }
+        assert!(matches!(
+            plan("punktfunk://wake/Desk").unwrap(),
+            PlanOutcome::Unsupported(Route::Wake)
+        ));
+    }
+
+    /// A link's `as=` survives the PIN detour: the shell resumes the connect from
+    /// `ConfirmUnknown`, and a profile dropped there plays as the wrong person.
+    #[test]
+    fn confirm_unknown_carries_the_links_profile() {
+        let known = KnownHosts {
+            hosts: vec![host(
+                "Couch",
+                "192.168.1.60",
+                "22222222-3333-4444-8555-666666666666",
+                "",
+            )],
+        };
+        let (catalog, base) = (PresetsFile::default(), Settings::default());
+        for url in [
+            "punktfunk://connect/10.0.0.9:7000?as=Kid",
+            "punktfunk://connect/192.168.1.60?as=Kid",
+        ] {
+            let link = deeplink::parse(url).unwrap();
+            match plan_from_link(&link, &known, &catalog, &base).unwrap() {
+                PlanOutcome::ConfirmUnknown(u) => {
+                    assert_eq!(u.profile.as_deref(), Some("Kid"), "{url}")
+                }
+                other => panic!("{url}: expected a confirmation, got {other:?}"),
+            }
+        }
+    }
+
+    /// Where a link leads: a row per outcome of `plan_from_link` and per route, then the own-host
+    /// look a link's or a bare launch's dial begins with. Where the shells take a step apart, a
+    /// row holds each shell's answer: GTK, then WinUI.
+    #[test]
+    fn link_step_table() {
+        use crate::presets::StreamPreset;
+        let (pin, other) = ("a".repeat(64), "b".repeat(64));
+        let desk_id = "11111111-2222-4333-8444-555555555555";
+        let desk = host("Desk", "192.168.1.50", desk_id, &pin);
+        let couch = host(
+            "Couch",
+            "192.168.1.60",
+            "22222222-3333-4444-8555-666666666666",
+            "",
+        );
+        let den = KnownHost {
+            mac: vec![],
+            ..host(
+                "Den",
+                "192.168.1.70",
+                "44444444-5555-4666-8777-888888888888",
+                &other,
+            )
+        };
+        let twin = |addr: &str, id: &str| host("Twin", addr, id, "");
+        let known = KnownHosts {
+            hosts: vec![
+                desk.clone(),
+                couch.clone(),
+                den.clone(),
+                twin("192.168.1.61", "33333333-4444-4555-8666-777777777777"),
+                twin("192.168.1.62", "55555555-6666-4777-8888-999999999999"),
+            ],
+        };
+        let preset = |id: &str, name: &str| StreamPreset {
+            id: id.into(),
+            name: name.into(),
+            ..StreamPreset::new("")
+        };
+        let catalog = PresetsFile {
+            version: 1,
+            presets: vec![
+                preset("aaaaaaaaaaaa", "Night"),
+                preset("bbbbbbbbbbbb", "Dup"),
+                preset("cccccccccccc", "Dup"),
+            ],
+        };
+        let base = Settings {
+            auto_wake: true,
+            ..Settings::default()
+        };
+        let step = |url: &str| link_step(&deeplink::parse(url).unwrap(), &known, &catalog, &base);
+        let to = |h: &KnownHost, launch: Option<&str>| ConnectRequest {
+            host: HostTarget::from(h),
+            launch: launch.map(str::to_string),
+            from_link: true,
+            ..ConnectRequest::default()
+        };
+        let connect = |req, wake, confirm: Option<&str>| -> Result<LinkStep, PlanError> {
+            let confirm = confirm.map(str::to_string);
+            Ok(LinkStep::Connect { req, wake, confirm })
+        };
+        let guess = "It names the host by its label or address, which anything that can open a \
+                     link could guess. Shortcuts made in Punktfunk name the host's id and connect \
+                     without asking.";
+        let asks = format!("A link asks to connect to Desk (192.168.1.50).\n\n{guess}");
+        let asks_title = format!(
+            "A link asks to connect to Desk (192.168.1.50).\n\nIt also asks the host to launch \
+             \u{201c}steam:570\u{201d}.\n\n{guess}"
+        );
+        let paired = |host, profile: Option<&str>| -> Result<LinkStep, PlanError> {
+            Ok(LinkStep::Pair(ConnectRequest {
+                host,
+                profile: profile.map(str::to_string),
+                from_link: true,
+                ..ConnectRequest::default()
+            }))
+        };
+        let titled = ConnectRequest {
+            preset: Some("Night".into()),
+            profile: Some("Kid".into()),
+            ..to(&desk, Some("steam:570"))
+        };
+        let studio = HostTarget::typed("Studio".into(), "10.0.0.9".into(), 7000).dialing(&other);
+        let couch_claimed = HostTarget::typed("Couch".into(), "192.168.1.60".into(), 9777);
+        for (case, url, want) in [
+            (
+                "a record id dials",
+                format!("punktfunk://connect/{desk_id}?launch=steam:570&preset=Night&as=Kid"),
+                connect(titled, true, None),
+            ),
+            (
+                "a host with no MAC dials without a wake",
+                "punktfunk://connect/44444444-5555-4666-8777-888888888888".into(),
+                connect(to(&den, None), false, None),
+            ),
+            (
+                "a label asks first",
+                "punktfunk://connect/Desk?launch=steam:570".into(),
+                connect(to(&desk, Some("steam:570")), true, Some(&asks_title)),
+            ),
+            (
+                "an address asks first",
+                "punktfunk://connect/192.168.1.50".into(),
+                connect(to(&desk, None), true, Some(&asks)),
+            ),
+            (
+                "a saved host with no pin pairs",
+                "punktfunk://connect/192.168.1.60?as=Kid".into(),
+                paired(couch_claimed, Some("Kid")),
+            ),
+            (
+                "an unknown host pairs, expecting the link's pin",
+                format!("punktfunk://connect/10.0.0.9:7000?name=Studio&fp={other}"),
+                paired(studio, None),
+            ),
+            (
+                "a wake link opens nothing",
+                "punktfunk://wake/Desk".into(),
+                Ok(LinkStep::Unsupported(Route::Wake)),
+            ),
+            (
+                "browse by record id",
+                format!("punktfunk://browse/{desk_id}"),
+                Ok(LinkStep::Browse(HostTarget::from(&desk))),
+            ),
+            (
+                "browse by label, with no prompt",
+                "punktfunk://browse/Desk".into(),
+                Ok(LinkStep::Browse(HostTarget::from(&desk))),
+            ),
+            (
+                "browse a saved host with no pin",
+                "punktfunk://browse/Couch".into(),
+                Ok(LinkStep::Browse(HostTarget::from(&couch))),
+            ),
+            (
+                "browse an unsaved host",
+                "punktfunk://browse/10.0.0.9".into(),
+                Err(PlanError::HostNotSaved),
+            ),
+            (
+                "browse an ambiguous label",
+                "punktfunk://browse/Twin".into(),
+                Err(PlanError::HostNotSaved),
+            ),
+            (
+                "a contradicted pin",
+                format!("punktfunk://connect/Desk?fp={other}"),
+                Err(PlanError::PinConflict {
+                    host: "Desk".into(),
+                }),
+            ),
+            (
+                "an ambiguous label",
+                "punktfunk://connect/Twin".into(),
+                Err(PlanError::AmbiguousHost("Twin".into())),
+            ),
+            (
+                "an id no record holds",
+                "punktfunk://connect/00000000-0000-4000-8000-000000000000".into(),
+                Err(PlanError::UnresolvableHost(
+                    "00000000-0000-4000-8000-000000000000".into(),
+                )),
+            ),
+            (
+                "an unknown preset",
+                format!("punktfunk://connect/{desk_id}?preset=Nope"),
+                Err(PlanError::UnknownPreset("Nope".into())),
+            ),
+            (
+                "an ambiguous preset",
+                format!("punktfunk://connect/{desk_id}?preset=Dup"),
+                Err(PlanError::AmbiguousPreset("Dup".into())),
+            ),
+        ] {
+            assert_eq!(step(&url), want, "{case}");
+        }
+
+        // The browse route: both shells open the saved host's shelf, where an unpaired host
+        // says to pair it first.
+        #[derive(Debug, PartialEq)]
+        enum Then {
+            Shelf,
+            Notice(String),
+        }
+        let shell = |s: Result<LinkStep, PlanError>| match s {
+            Ok(LinkStep::Browse(_)) => Then::Shelf,
+            Ok(other) => panic!("not a browse step: {other:?}"),
+            Err(e) => Then::Notice(e.message()),
+        };
+        let shells: [fn(Result<LinkStep, PlanError>) -> Then; 2] = [shell, shell];
+        let not_saved = || Then::Notice(pf_l10n::client::link_host_not_saved().into());
+        for (url, want) in [
+            ("punktfunk://browse/Desk", [Then::Shelf, Then::Shelf]),
+            ("punktfunk://browse/10.0.0.9", [not_saved(), not_saved()]),
+        ] {
+            assert_eq!(shells.map(|s| s(step(url))), want, "{url}: GTK, WinUI");
+        }
+
+        // The prompt names what the host set for the title as the plan resolved it, cached for
+        // who the plan plays as: the saved pick when the link names no `as=`.
+        let mut plan = ConnectPlan::resolve(&desk, Some("steam:570"), None, &catalog, &base);
+        plan.overrides = Some(GameOverrides {
+            lines: Some(1080),
+            ..GameOverrides::default()
+        });
+        assert!(link_prompt(&plan).contains("\u{201d}.\n\nHost: 1080p\n\nIt names"));
+
+        // A dial first asks whether the host is this device's own: then its shelf opens on the
+        // title, with no preset. A host with no pin is not asked.
+        let here = |_: u16, fp: &str| fp == pin;
+        let ask = ConnectRequest {
+            preset: Some("aaaaaaaaaaaa".into()),
+            ..to(&desk, Some("steam:570"))
+        };
+        let shelf = ConnectRequest {
+            preset: None,
+            ..ask.clone()
+        };
+        assert_eq!(opens_where(ask, here), Opens::Shelf(shelf));
+        assert_eq!(
+            opens_where(to(&den, None), here),
+            Opens::Connect(to(&den, None))
+        );
+        let typed = ConnectRequest {
+            host: HostTarget::typed("Desk".into(), "192.168.1.50".into(), 9777),
+            ..ConnectRequest::default()
+        };
+        assert_eq!(
+            opens_where(typed.clone(), |_, _| panic!(
+                "a host with no pin is asked nothing"
+            )),
+            Opens::Connect(typed)
+        );
+    }
+
+    /// Spec round-trips. A field lost here is a setting the stream silently doesn't get.
+    #[test]
+    fn resolved_spec_round_trips() {
+        let spec = ResolvedSpec {
+            settings: Settings {
+                width: 2560,
+                height: 1440,
+                bitrate_kbps: 55000,
+                codec: "av1".into(),
+                present_priority: "smooth".into(),
+                smooth_buffer: 2,
+                vsync: false,
+                allow_vrr: false,
+                ..Default::default()
+            },
+            clipboard: true,
+            preset: Some("Work".into()),
+            preset_id: Some("3f9a0c11e2b4".into()),
+            overrides: Some(GameOverrides {
+                lines: Some(1080),
+                gamepad: Some("dualsense".into()),
+                ..Default::default()
+            }),
+        };
+        let json = serde_json::to_string(&spec).unwrap();
+        assert_eq!(serde_json::from_str::<ResolvedSpec>(&json).unwrap(), spec);
+
+        // No preset, no overrides: the keys are absent, not null.
+        let plain = ResolvedSpec {
+            preset: None,
+            preset_id: None,
+            overrides: None,
+            ..spec.clone()
+        };
+        let json = serde_json::to_string(&plain).unwrap();
+        assert!(!json.contains("preset") && !json.contains("overrides"));
+        assert_eq!(serde_json::from_str::<ResolvedSpec>(&json).unwrap(), plain);
+    }
+
+    /// Plan spec carries the resolved settings, the overlay name, and the host's
+    /// clipboard decision — the renderer must not re-derive them.
+    #[test]
+    fn plan_spec_carries_what_the_session_may_not_re_derive() {
+        let h = KnownHost {
+            name: "Desk".into(),
+            addr: "192.168.1.50".into(),
+            fp_hex: "a".repeat(64),
+            clipboard_sync: true,
+            preset_id: Some("aaaaaaaaaaaa".into()),
+            ..Default::default()
+        };
+        let catalog = PresetsFile {
+            version: 1,
+            presets: vec![crate::presets::StreamPreset {
+                id: "aaaaaaaaaaaa".into(),
+                name: "Game".into(),
+                overrides: crate::presets::SettingsOverlay {
+                    bitrate_kbps: Some(80000),
+                    ..Default::default()
+                },
+                ..crate::presets::StreamPreset::new("")
+            }],
+        };
+        let plan = ConnectPlan::resolve(&h, None, None, &catalog, &Settings::default());
+        let spec = plan.spec(plan.clipboard);
+        assert_eq!(spec.settings.bitrate_kbps, 80000, "the overlay is baked in");
+        assert_eq!(spec.preset.as_deref(), Some("Game"));
+        assert!(spec.clipboard, "the host's decision, resolved once");
+    }
+
+    /// A console that quits says nothing. One that ends badly shows its own line, or where
+    /// the cause is when it had none.
+    #[test]
+    fn a_console_exit_shows_its_line_or_the_log() {
+        use ConnectOutcome as O;
+        let log = "the client log";
+        for (outcome, want) in [
+            (O::Ended(None), None),
+            (O::Cancelled, None),
+            (
+                O::ConnectFailed("no display".into()),
+                Some("no display".into()),
+            ),
+            (
+                O::RendererFailed { code: 4 },
+                Some("The controller interface didn't start. Check the client log.".into()),
+            ),
+            (
+                O::RendererFailed { code: -1 },
+                Some(
+                    "The controller interface was killed — out of memory, or stopped by the system"
+                        .into(),
+                ),
+            ),
+        ] {
+            assert_eq!(outcome.console_banner(Some(log)), want, "{outcome:?}");
+        }
+        let args = |cmd: Command| -> Vec<String> {
+            cmd.get_args().map(|a| a.to_string_lossy().into()).collect()
+        };
+        assert_eq!(
+            args(browse_command(false, false)),
+            ["--browse", "--json-status"]
+        );
+        assert_eq!(
+            args(browse_command(true, true))[2..],
+            ["--fullscreen", "--until-no-controller"]
+        );
+    }
+
+    #[test]
+    fn the_console_opens_on_the_first_controller_only() {
+        assert!(console_opens(GamepadUi::WithController, 0, 1));
+        assert!(!console_opens(GamepadUi::WithController, 1, 2));
+        assert!(!console_opens(GamepadUi::WithController, 2, 1));
+        assert!(!console_opens(GamepadUi::WithController, 1, 0));
+        assert!(!console_opens(GamepadUi::Off, 0, 1));
+        assert!(!console_opens(GamepadUi::Always, 0, 1));
+    }
+
+    #[test]
+    fn session_contract_lines() {
+        assert_eq!(
+            parse_session_line(r#"{"ready":true}"#),
+            Some(SessionEvent::Ready)
+        );
+        assert_eq!(
+            parse_session_line(r#"{"error":"no route","trust_rejected":false}"#),
+            Some(SessionEvent::Error(SessionError {
+                msg: "no route".into(),
+                trust_rejected: false,
+                refused: None,
+            }))
+        );
+        assert_eq!(
+            parse_session_line(r#"{"error":"pin","trust_rejected":true}"#),
+            Some(SessionEvent::Error(SessionError {
+                msg: "pin".into(),
+                trust_rejected: true,
+                refused: None,
+            }))
+        );
+        // A refusal names itself; a token from a newer session is an untyped failure.
+        assert_eq!(
+            parse_session_line(r#"{"error":"gone","refused":"profile-unknown"}"#),
+            Some(SessionEvent::Error(SessionError {
+                msg: "gone".into(),
+                trust_rejected: false,
+                refused: Some(punktfunk_core::reject::RejectReason::ProfileUnknown),
+            }))
+        );
+        assert!(matches!(
+            parse_session_line(r#"{"error":"x","refused":"from-a-newer-session"}"#),
+            Some(SessionEvent::Error(SessionError { refused: None, .. }))
+        ));
+        // A locked profile reaches the shell as a refusal with the host's sentence.
+        let Some(SessionEvent::Error(locked)) =
+            parse_session_line(r#"{"error":"Wrong password.","refused":"profile-locked"}"#)
+        else {
+            panic!("a refusal line");
+        };
+        assert_eq!(
+            ConnectOutcome::from_exit(2, Some(locked), None, false),
+            ConnectOutcome::Refused {
+                msg: "Wrong password.".into(),
+                reason: punktfunk_core::reject::RejectReason::ProfileLocked,
+            }
+        );
+        assert_eq!(
+            parse_session_line(r#"{"ended":"Host ended the session"}"#),
+            Some(SessionEvent::Ended("Host ended the session".into()))
+        );
+        assert_eq!(
+            parse_session_line(r#"{"window":{"w":1600,"h":900}}"#),
+            Some(SessionEvent::Window { w: 1600, h: 900 })
+        );
+        // Half a window line is not an event — persisting half a size is worse than
+        // ignoring it.
+        assert_eq!(parse_session_line(r#"{"window":{"w":1600}}"#), None);
+        assert_eq!(parse_session_line("stats: 1280×800@60 · 60 fps"), None);
+        // The snapshot is an event; the text line is for a person reading a log.
+        match parse_session_line(r#"stats-json: {"width":1280,"received":60}"#) {
+            Some(SessionEvent::Stats(s)) => assert_eq!((s.width, s.received), (1280, 60)),
+            other => panic!("stats line parsed as {other:?}"),
+        }
+        assert_eq!(parse_session_line(""), None);
+        assert_eq!(parse_session_line(r#"{"other":1}"#), None);
+    }
+
+    /// Every line the session writes parses back to the event it meant, byte for byte
+    /// where the wire form is pinned above.
+    #[test]
+    fn emitted_lines_parse_back() {
+        let parse = |l: SessionLine| parse_session_line(&l.render());
+        assert_eq!(SessionLine::Ready.render(), r#"{"ready":true}"#);
+        assert_eq!(parse(SessionLine::Ready), Some(SessionEvent::Ready));
+        assert_eq!(
+            parse(SessionLine::AwaitingApproval),
+            Some(SessionEvent::AwaitingApproval)
+        );
+        let pin = SessionLine::Error {
+            msg: "pin \"x\"\n\tno",
+            trust_rejected: Some(true),
+            refused: None,
+        };
+        assert_eq!(
+            parse(pin),
+            Some(SessionEvent::Error(SessionError {
+                msg: "pin \"x\"\n\tno".into(),
+                trust_rejected: true,
+                refused: None,
+            }))
+        );
+        let bare = SessionLine::Error {
+            msg: "no window",
+            trust_rejected: None,
+            refused: None,
+        };
+        assert_eq!(bare.render(), r#"{"error":"no window"}"#);
+        assert_eq!(
+            parse(bare),
+            Some(SessionEvent::Error(SessionError {
+                msg: "no window".into(),
+                trust_rejected: false,
+                refused: None,
+            }))
+        );
+        let refused = SessionLine::Error {
+            msg: "All seats are taken.",
+            trust_rejected: Some(false),
+            refused: Some(punktfunk_core::reject::RejectReason::NoSeat),
+        };
+        assert_eq!(
+            parse(refused),
+            Some(SessionEvent::Error(SessionError {
+                msg: "All seats are taken.".into(),
+                trust_rejected: false,
+                refused: Some(punktfunk_core::reject::RejectReason::NoSeat),
+            }))
+        );
+        assert_eq!(
+            parse(SessionLine::Ended("Host ended")),
+            Some(SessionEvent::Ended("Host ended".into()))
+        );
+        let win = SessionLine::Window { w: 1600, h: 900 };
+        assert_eq!(win.render(), r#"{"window":{"w":1600,"h":900}}"#);
+        assert_eq!(parse(win), Some(SessionEvent::Window { w: 1600, h: 900 }));
+        let snap = punktfunk_core::hud::StatsSnapshot {
+            width: 1280,
+            received: 60,
+            ..Default::default()
+        };
+        let stats = SessionLine::Stats {
+            text: "1280×800@60",
+            snap: &snap,
+        }
+        .render();
+        let mut lines = stats.lines();
+        assert_eq!(lines.next(), Some("stats: 1280×800@60"));
+        match lines.next().and_then(parse_session_line) {
+            Some(SessionEvent::Stats(s)) => assert_eq!((s.width, s.received), (1280, 60)),
+            other => panic!("stats-json parsed as {other:?}"),
+        }
+        let forged = SessionLine::Stats {
+            text: "a\n{\"ready\":true}\r",
+            snap: &snap,
+        }
+        .render();
+        assert_eq!(forged.lines().count(), 2, "{forged}");
+        assert!(forged
+            .lines()
+            .all(|l| parse_session_line(l) != Some(SessionEvent::Ready)));
+    }
+
+    /// No GPU and no store. Host, launch, clipboard, timeout, bitrate, codec, the ring and
+    /// the window's settings come from the plan. Caps are the wire bits, not whatever the
+    /// helper returns.
+    #[test]
+    fn session_params_carry_the_plan_without_a_gpu() {
+        let h = host(
+            "Desk",
+            "192.168.1.50",
+            "11111111-2222-4333-8444-555555555555",
+            &"ab".repeat(32),
+        );
+        let plan = ConnectPlan {
+            host: HostTarget::from(&h),
+            launch: Some("steam:570".into()),
+            profile: Some("9a3f1c2b7e40".into()),
+            preset: None,
+            preset_override: None,
+            settings: Settings {
+                bitrate_kbps: 42_000,
+                pyrowave_bpp: 1.2,
+                codec: "av1".into(),
+                enable_444: true,
+                overlay_actions: r#"{"v":2,"ring":["stats"]}"#.into(),
+                shortcuts: r#"{"v":1,"bindings":[]}"#.into(),
+                vsync: false,
+                invert_scroll: true,
+                fullscreen_on_stream: true,
+                ..Default::default()
+            },
+            overrides: None,
+            wake: false,
+            connect_timeout_secs: Some(45),
+            tofu: false,
+            clipboard: true,
+            prompts_unlock: false,
+        };
+        let force_software = Arc::new(AtomicBool::new(false));
+        let probes = |hdr_enabled: bool, hevc_444_hardware: bool| Probes {
+            mode: Mode {
+                width: 2560,
+                height: 1440,
+                refresh_hz: 10,
+                refresh_mhz: 0,
+            },
+            identity: ("client".into(), "desk".into()),
+            vulkan: None,
+            force_software: Arc::clone(&force_software),
+            gamepad: GamepadPref::Xbox360,
+            hdr_enabled,
+            display_hdr: Some(HdrMeta::default()),
+            hevc_444_hardware,
+            stats_verbosity: StatsVerbosity::Detailed,
+        };
+        let params = plan.session_params([9; 32], probes(false, false));
+        assert_eq!(params.host, plan.host.addr);
+        assert_eq!(params.port, plan.host.port);
+        assert_eq!(params.launch, plan.launch);
+        assert_eq!(params.clipboard, plan.clipboard);
+        assert_eq!(
+            params.connect_timeout,
+            Duration::from_secs(plan.connect_timeout_secs.unwrap())
+        );
+        assert_eq!(params.bitrate_kbps, plan.settings.bitrate_kbps);
+        assert_ne!(plan.settings.bitrate_kbps, Settings::default().bitrate_kbps);
+        assert_eq!(params.overlay_actions, plan.settings.overlay_actions);
+        assert_eq!(params.shortcuts, plan.settings.shortcuts);
+        assert!(!params.vsync && params.invert_scroll && params.fullscreen);
+        assert_eq!(
+            params.render_scale_max_dim, 8192,
+            "the av1 ceiling, not H.264's"
+        );
+        assert_eq!(params.pyrowave_bpp_x100, 120);
+        assert_eq!(params.preferred_codec, punktfunk_core::quic::CODEC_AV1);
+        assert_ne!(plan.settings.codec, Settings::default().codec);
+        assert_eq!(params.exclude_codecs, 0);
+        assert_eq!(params.want_444, plan.settings.enable_444);
+        assert!(params.vulkan.is_none());
+        assert!(params.display_hdr.is_none());
+        assert_eq!(
+            params.video_caps,
+            punktfunk_core::quic::VIDEO_CAP_MULTI_SLICE
+        );
+        assert_eq!(
+            params.mode,
+            Mode {
+                width: 2560,
+                height: 1440,
+                refresh_hz: 30,
+                refresh_mhz: 0,
+            }
+        );
+        assert_eq!(params.pin, Some([9; 32]));
+        assert_eq!(params.identity, ("client".into(), "desk".into()));
+        assert_eq!(params.gamepad, GamepadPref::Xbox360);
+        assert_eq!(params.stats_verbosity, StatsVerbosity::Detailed);
+        assert!(Arc::ptr_eq(&params.force_software, &force_software));
+        // A setup refusal before any frame reads as a waking host until the window shuts.
+        let setup = Some(punktfunk_core::reject::RejectReason::SetupFailed);
+        assert!(params.auto_wake && params.settle_until.is_none() && params.not_ready(setup, 0));
+        assert!(!params.not_ready(setup, 1), "it streamed");
+        let mut settling = params.clone();
+        settling.settle_until = Some(std::time::Instant::now() + Duration::from_secs(5));
+        assert!(settling.not_ready(setup, 0));
+        settling.settle_until = Some(std::time::Instant::now());
+        assert!(!settling.not_ready(setup, 0), "the window shut");
+        let mut no_wake = plan.clone();
+        no_wake.settings.auto_wake = false;
+        assert!(!no_wake
+            .session_params([9; 32], probes(false, false))
+            .not_ready(setup, 0));
+
+        let hdr = plan.session_params([9; 32], probes(true, false));
+        assert_eq!(
+            hdr.video_caps,
+            punktfunk_core::quic::VIDEO_CAP_MULTI_SLICE
+                | punktfunk_core::quic::VIDEO_CAP_10BIT
+                | punktfunk_core::quic::VIDEO_CAP_HDR
+        );
+        assert!(hdr.display_hdr.is_some());
+
+        let chroma = plan.session_params([9; 32], probes(false, true));
+        assert_eq!(
+            chroma.video_caps,
+            punktfunk_core::quic::VIDEO_CAP_MULTI_SLICE | punktfunk_core::quic::VIDEO_CAP_444
+        );
+        assert!(chroma.want_444);
+        assert!(chroma.display_hdr.is_none());
+
+        let mut declined = plan.clone();
+        declined.settings.hdr_enabled = false;
+        let off = declined.session_params([9; 32], probes(true, false));
+        assert_eq!(off.video_caps, punktfunk_core::quic::VIDEO_CAP_MULTI_SLICE);
+        assert!(
+            off.display_hdr.is_none(),
+            "the volume stays off with HDR off"
+        );
+    }
+
+    /// The host's overrides fit the asked mode to this panel and codec (the shared vectors
+    /// 1, 4, 5 and 8); their HDR and pad are in the spec's settings before a probe reads them.
+    #[test]
+    fn game_overrides_reach_the_hello() {
+        let raw = include_str!("../../../../clients/shared/game-override-vectors.json");
+        let file: serde_json::Value = serde_json::from_str(raw).expect("vectors parse");
+        let mode = |a: &serde_json::Value| {
+            let n = |i: usize| a[i].as_u64().expect("number") as u32;
+            Mode {
+                width: n(0),
+                height: n(1),
+                refresh_hz: n(2),
+                refresh_mhz: 0,
+            }
+        };
+        let probes = |native: Mode, hdr_enabled: bool| Probes {
+            mode: native,
+            identity: ("client".into(), "desk".into()),
+            vulkan: None,
+            force_software: Arc::default(),
+            gamepad: GamepadPref::Auto,
+            hdr_enabled,
+            display_hdr: None,
+            hevc_444_hardware: false,
+            stats_verbosity: StatsVerbosity::Normal,
+        };
+        let h = host(
+            "Desk",
+            "192.168.1.50",
+            "11111111-2222-4333-8444-555555555555",
+            &"ab".repeat(32),
+        );
+        let fit_rows = file["fit"].as_array().expect("fit rows");
+        for row in [0, 3, 4, 7].map(|i| &fit_rows[i]) {
+            let asked = mode(&row["mode"]);
+            let settings = Settings {
+                width: asked.width,
+                height: asked.height,
+                refresh_hz: asked.refresh_hz,
+                ..Default::default()
+            };
+            let mut plan = ConnectPlan::resolve(
+                &h,
+                Some("steam:570"),
+                None,
+                &PresetsFile::default(),
+                &settings,
+            );
+            plan.overrides = Some(GameOverrides {
+                lines: row["lines"].as_u64().map(|v| v as u32),
+                hz: row["hz"].as_u64().map(|v| v as u32),
+                beyond_screen: row["beyond_screen"].as_bool().unwrap_or(false),
+                ..Default::default()
+            });
+            let params = plan.session_params([9; 32], probes(mode(&row["native"]), false));
+            assert_eq!(params.mode, mode(&row["expect"]), "{}", row["why"]);
+            assert!(params.host_overrides);
+        }
+
+        let device = Settings {
+            codec: "av1".into(),
+            hdr_enabled: false,
+            gamepad: "xboxone".into(),
+            ..Default::default()
+        };
+        let mut plan = ConnectPlan::resolve(
+            &h,
+            Some("steam:570"),
+            None,
+            &PresetsFile::default(),
+            &device,
+        );
+        plan.overrides = Some(GameOverrides {
+            hdr: Some(true),
+            gamepad: Some("dualsense".into()),
+            ..Default::default()
+        });
+        let spec = plan.spec(false);
+        assert!(
+            spec.settings.hdr_enabled,
+            "the session's HDR gate reads this"
+        );
+        assert_eq!(
+            spec.settings.gamepad, "dualsense",
+            "the session's pad probe reads this"
+        );
+        assert!(
+            !plan.settings.hdr_enabled,
+            "the plan keeps the device's own"
+        );
+        let params = plan.session_params(
+            [9; 32],
+            probes(mode(&serde_json::json!([1920, 1080, 60])), true),
+        );
+        assert_ne!(params.video_caps & punktfunk_core::quic::VIDEO_CAP_HDR, 0);
+        assert_eq!(
+            params.hud_preset().as_deref(),
+            Some("set by the host for this game")
+        );
+        let named = SessionParams {
+            preset: Some("Work".into()),
+            ..params.clone()
+        };
+        assert_eq!(
+            named.hud_preset().as_deref(),
+            Some("Work \u{b7} set by the host for this game")
+        );
+
+        plan.overrides = None;
+        let params = plan.session_params(
+            [9; 32],
+            probes(mode(&serde_json::json!([1920, 1080, 60])), true),
+        );
+        assert_eq!(
+            params.video_caps & punktfunk_core::quic::VIDEO_CAP_HDR,
+            0,
+            "the device's off"
+        );
+        assert!(params.hud_preset().is_none());
+    }
+
+    /// Above 1x the connect names the chosen size as its view beside the scaled mode; 1x and
+    /// below name none. An override that brings the mode down to the view drops it.
+    #[test]
+    fn the_connect_names_the_view_above_1x() {
+        let h = host(
+            "Desk",
+            "192.168.1.50",
+            "11111111-2222-4333-8444-555555555555",
+            &"ab".repeat(32),
+        );
+        let params = |render_scale: f64, lines: Option<u32>| {
+            let settings = Settings {
+                width: 1366,
+                height: 768,
+                render_scale,
+                ..Default::default()
+            };
+            let mut plan = ConnectPlan::resolve(
+                &h,
+                Some("steam:570"),
+                None,
+                &PresetsFile::default(),
+                &settings,
+            );
+            plan.overrides = lines.map(|l| GameOverrides {
+                lines: Some(l),
+                ..Default::default()
+            });
+            let p = plan.session_params(
+                [9; 32],
+                Probes {
+                    mode: Mode {
+                        width: 1920,
+                        height: 1080,
+                        refresh_hz: 60,
+                        refresh_mhz: 0,
+                    },
+                    identity: ("client".into(), "desk".into()),
+                    vulkan: None,
+                    force_software: Arc::default(),
+                    gamepad: GamepadPref::Auto,
+                    hdr_enabled: false,
+                    display_hdr: None,
+                    hevc_444_hardware: false,
+                    stats_verbosity: StatsVerbosity::Normal,
+                },
+            );
+            ((p.mode.width, p.mode.height), p.view)
+        };
+        let view = Some((1366, 768));
+        assert_eq!(params(1.5, None), ((2048, 1152), view));
+        assert_eq!(params(2.0, None), ((2732, 1536), view));
+        assert_eq!(params(1.0, None), ((1366, 768), None));
+        assert_eq!(params(0.5, None), ((682, 384), None));
+        assert_eq!(params(2.0, Some(1080)), ((1920, 1080), view));
+        assert_eq!(params(2.0, Some(768)), ((1366, 768), None));
+        assert_eq!(params(2.0, Some(720)), ((1280, 720), None));
+    }
+}

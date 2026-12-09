@@ -1,0 +1,383 @@
+//! The trust dialogs in front of a connect: TOFU, the SPAKE2 PIN ceremony, and
+//! delegated (request-access) approval. The trust gate itself is `Connect::gate`;
+//! `AppModel::gate` opens these surfaces for it, each resolving into typed [`AppMsg`]s.
+
+use crate::app::{AppModel, AppMsg};
+use crate::hosts::ConnectRequest;
+use crate::trust;
+use adw::prelude::*;
+use gtk::glib;
+use pf_client_core::orchestrate::{wake_and_wait, wake_parked_line, WhoPlays, Woken};
+use pf_l10n::{client, common, desktop};
+use relm4::prelude::*;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
+/// The waiting dialog plus its Cancel handler. Both halves are needed to dismiss it: a bare
+/// `close()` emits the close response, so the dialog must be disconnected first or the code
+/// path that closes it fires the user's own Cancel.
+pub type WaitingSlot =
+    std::rc::Rc<std::cell::RefCell<Option<(adw::AlertDialog, glib::SignalHandlerId)>>>;
+
+/// Wake-and-wait: the FALLBACK after a failed dial to a non-advertising saved host with a
+/// known MAC (`AppMsg::WakeConnect` dials first — mDNS absence ≠ unreachable). The wait is
+/// [`wake_and_wait`] on a worker thread, and a woken host's connect goes back into the trust
+/// gate ([`AppMsg::Woken`]). The "Waking…" dialog offers Cancel; on a timeout it parks with
+/// Retry, a fresh wake of the same request.
+pub fn wake_and_connect(
+    window: &adw::ApplicationWindow,
+    sender: &ComponentSender<AppModel>,
+    req: ConnectRequest,
+) {
+    let (waiting, cancel) = waking_dialog(window, &req.host.name);
+    let (tx, rx) = async_channel::bounded(1);
+    let host = req.host.clone();
+    std::thread::spawn(move || {
+        let woken = wake_and_wait(&host, |_| !cancel.load(Ordering::SeqCst));
+        let _ = tx.send_blocking(woken);
+    });
+    let (window, sender) = (window.clone(), sender.clone());
+    glib::spawn_future_local(async move {
+        match rx.recv().await {
+            Ok(Woken::At(at)) => {
+                waiting.close();
+                sender.input(AppMsg::Woken {
+                    key: req.card_key(),
+                    at,
+                });
+            }
+            Ok(Woken::TimedOut) => {
+                // Park in the same dialog. Cancel stays its close response.
+                waiting.set_heading(Some(&wake_parked_line(&req.host.name)));
+                waiting.set_body(client::dial_wake_parked_hint());
+                waiting.add_response("retry", common::common_retry());
+                waiting.set_response_appearance("retry", adw::ResponseAppearance::Suggested);
+                waiting.set_default_response(Some("retry"));
+                waiting.connect_response(Some("retry"), move |_, _| {
+                    wake_and_connect(&window, &sender, req.clone())
+                });
+            }
+            Ok(Woken::Stopped) | Err(_) => {
+                waiting.close();
+            }
+        }
+    });
+}
+
+/// The "Waking…" dialog over `window`, and the flag its Cancel trips.
+fn waking_dialog(
+    window: &adw::ApplicationWindow,
+    name: &str,
+) -> (adw::AlertDialog, Arc<AtomicBool>) {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let waiting = adw::AlertDialog::new(
+        Some(&client::dial_waking(name)),
+        Some(&desktop::desktop_dial_wake_sent(name)),
+    );
+    waiting.add_responses(&[("cancel", common::common_cancel())]);
+    waiting.set_close_response("cancel");
+    let stop = cancel.clone();
+    waiting.connect_response(Some("cancel"), move |_, _| {
+        stop.store(true, Ordering::SeqCst)
+    });
+    waiting.present(Some(window));
+    (waiting, cancel)
+}
+
+/// First contact with a discovered host that opted into TOFU: show the advertised
+/// fingerprint and let the user trust it, run the PIN ceremony instead, or walk away.
+/// Trusting starts a session pinned to the advertised fp; it persists once the child
+/// proves the host holds that identity (`AppMsg::SessionReady` with `tofu`).
+pub fn tofu_dialog(
+    window: &adw::ApplicationWindow,
+    sender: &ComponentSender<AppModel>,
+    req: ConnectRequest,
+) {
+    let fp = req.host.pin_or_empty().to_string();
+    let dialog = adw::AlertDialog::new(
+        Some(client::trust_title()),
+        Some(&format!(
+            "{}\n\n{}",
+            client::trust_first_connection(format!("{}:{}", req.host.addr, req.host.port)),
+            client::trust_explain()
+        )),
+    );
+    let fp_label = gtk::Label::new(Some(&trust::grouped(&fp)));
+    fp_label.add_css_class("monospace");
+    fp_label.set_selectable(true);
+    fp_label.set_justify(gtk::Justification::Center);
+    fp_label.set_halign(gtk::Align::Center);
+    dialog.set_extra_child(Some(&fp_label));
+    dialog.add_responses(&[
+        ("cancel", common::common_cancel()),
+        ("pair", client::pair_use_pin()),
+        ("trust", client::trust_accept()),
+    ]);
+    dialog.set_response_appearance("trust", adw::ResponseAppearance::Suggested);
+    dialog.set_default_response(Some("trust"));
+    dialog.set_close_response("cancel");
+    let sender = sender.clone();
+    dialog.connect_response(None, move |_, response| match response {
+        "trust" => sender.input(AppMsg::StartSession {
+            key: req.card_key(),
+            fp_hex: fp.clone(),
+            tofu: true,
+            // A link's `as=`, as a dial of a pinned host names it.
+            dial: WhoPlays {
+                profile: req.profile.clone().map(Some),
+                ..WhoPlays::default()
+            },
+        }),
+        "pair" => sender.input(AppMsg::Pair(req.clone())),
+        _ => {}
+    });
+    dialog.present(Some(window));
+}
+
+/// The SPAKE2 ceremony: the host is armed and displays a 4-digit PIN; proving knowledge
+/// of it pins the host's certificate (and registers ours) with no offline-guessable
+/// transcript. Success saves the request's host as paired, with its MACs. A link's request
+/// goes on into its connect ([`AppMsg::Paired`]).
+pub fn pin_dialog(
+    window: &adw::ApplicationWindow,
+    sender: &ComponentSender<AppModel>,
+    identity: (String, String),
+    req: ConnectRequest,
+) {
+    let entry = gtk::Entry::builder()
+        .input_purpose(gtk::InputPurpose::Digits)
+        .placeholder_text(client::pair_pin_placeholder())
+        .activates_default(true)
+        .build();
+    // The label the HOST stores this client under — prefilled with the hostname.
+    let name_entry = gtk::Entry::builder()
+        .text(glib::host_name().as_str())
+        .activates_default(true)
+        .build();
+    let name_caption = gtk::Label::new(Some(client::pair_device_name()));
+    name_caption.add_css_class("caption");
+    name_caption.add_css_class("dim-label");
+    name_caption.set_halign(gtk::Align::Start);
+    let fields = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    fields.append(&name_caption);
+    fields.append(&name_entry);
+    let pin_caption = gtk::Label::new(Some(client::pair_pin()));
+    pin_caption.add_css_class("caption");
+    pin_caption.add_css_class("dim-label");
+    pin_caption.set_halign(gtk::Align::Start);
+    fields.append(&pin_caption);
+    fields.append(&entry);
+    let dialog = adw::AlertDialog::new(
+        Some(&client::pair_title(&req.host.name)),
+        Some(client::pair_intro_pin_only()),
+    );
+    dialog.set_extra_child(Some(&fields));
+    dialog.add_responses(&[
+        ("cancel", common::common_cancel()),
+        ("pair", client::pair_action()),
+    ]);
+    dialog.set_response_appearance("pair", adw::ResponseAppearance::Suggested);
+    dialog.set_default_response(Some("pair"));
+    dialog.set_close_response("cancel");
+    let sender = sender.clone();
+    dialog.connect_response(Some("pair"), move |_, _| {
+        let pin = entry.text().to_string();
+        let req = req.clone();
+        let identity = identity.clone();
+        let sender = sender.clone();
+        let (tx, rx) = async_channel::bounded::<Result<trust::Paired, String>>(1);
+        let device = name_entry.text().trim().to_string();
+        let name = if device.is_empty() {
+            glib::host_name().to_string()
+        } else {
+            device
+        };
+        let host = req.host.clone();
+        std::thread::spawn(move || {
+            // Cause-specific wording (wrong PIN vs not-armed vs unreachable vs a typed host
+            // rejection) — never blame the PIN for a dead network path.
+            let at = trust::listed_at(&trust::KnownHosts::load(), &host);
+            let result = trust::pair_and_save(&at, &identity, &pin, &name)
+                .map_err(|e| trust::pair_error_message(&e));
+            let _ = tx.send_blocking(result);
+        });
+        glib::spawn_future_local(async move {
+            match rx.recv().await {
+                Ok(Ok(paired)) => {
+                    let link = req.from_link;
+                    sender.input(AppMsg::Toast(match &paired.saved {
+                        Ok(()) if link => desktop::desktop_pair_paired_connecting().into(),
+                        Ok(()) => client::pair_paired(&req.host.name),
+                        Err(e) => client::pair_saved_failed(format!("{e:#}")),
+                    }));
+                    if link {
+                        sender.input(AppMsg::Paired {
+                            key: req.card_key(),
+                            fp_hex: paired.fp_hex,
+                        });
+                    }
+                }
+                Ok(Err(msg)) => sender.input(AppMsg::Toast(msg)),
+                Err(_) => {}
+            }
+        });
+    });
+    dialog.present(Some(window));
+}
+
+/// A fresh host that requires pairing: "Request access" (wait for the operator to click
+/// Approve in the host's console — delegated approval) or the PIN ceremony. `offers` is the
+/// route's `TrustRoute::offers_request`: without it, Request access pairs by PIN.
+pub fn approval_dialog(
+    window: &adw::ApplicationWindow,
+    sender: &ComponentSender<AppModel>,
+    waiting_slot: WaitingSlot,
+    identity: (String, String),
+    req: ConnectRequest,
+    offers: bool,
+) {
+    let dialog = adw::AlertDialog::new(
+        Some(client::pair_required_title()),
+        Some(&format!(
+            "{}\n\n{}",
+            client::pair_required_body(&req.host.name),
+            client::pair_intro()
+        )),
+    );
+    dialog.add_responses(&[
+        ("cancel", common::common_cancel()),
+        ("pin", client::pair_use_pin()),
+        ("request", client::pair_request_access()),
+    ]);
+    dialog.set_response_appearance("request", adw::ResponseAppearance::Suggested);
+    dialog.set_default_response(Some("request"));
+    dialog.set_close_response("cancel");
+    let parent = window.clone();
+    let window = window.clone();
+    let sender = sender.clone();
+    dialog.connect_response(None, move |_, response| match response {
+        "request" => request_access(
+            &window,
+            &sender,
+            waiting_slot.clone(),
+            identity.clone(),
+            req.clone(),
+            offers,
+        ),
+        "pin" => sender.input(AppMsg::Pair(req.clone())),
+        _ => {}
+    });
+    dialog.present(Some(&parent));
+}
+
+/// The "Waiting for approval" dialog over `window`, filed in `waiting_slot`; its Cancel runs
+/// `on_cancel`. `close()` emits the close response, so whoever closes it disconnects the
+/// handler first ([`super::connect::Flight::close_waiting`]).
+pub(super) fn present_waiting(
+    window: &adw::ApplicationWindow,
+    waiting_slot: &WaitingSlot,
+    host_name: &str,
+    identity: &(String, String),
+    on_cancel: impl Fn() + 'static,
+) -> adw::AlertDialog {
+    let body = client::dial_approve_no_pin(host_name);
+    let waiting = present_wait(
+        window,
+        waiting_slot,
+        client::pair_waiting_for_approval(),
+        Some(&body),
+        on_cancel,
+    );
+    // The host's console shows the same code beside this request.
+    if let Some(code) = trust::device_code(identity) {
+        let label = gtk::Label::new(Some(&client::pair_device_code(&code)));
+        label.add_css_class("monospace");
+        label.set_halign(gtk::Align::Center);
+        waiting.set_extra_child(Some(&label));
+    }
+    waiting
+}
+
+/// A wait dialog with `heading`, `body` and Cancel, filed in `waiting_slot` as
+/// [`present_waiting`] files its own.
+pub(super) fn present_wait(
+    window: &adw::ApplicationWindow,
+    waiting_slot: &WaitingSlot,
+    heading: &str,
+    body: Option<&str>,
+    on_cancel: impl Fn() + 'static,
+) -> adw::AlertDialog {
+    let waiting = adw::AlertDialog::new(Some(heading), body);
+    waiting.add_responses(&[("cancel", common::common_cancel())]);
+    waiting.set_close_response("cancel");
+    let handler = waiting.connect_response(Some("cancel"), move |_, _| on_cancel());
+    waiting.present(Some(window));
+    *waiting_slot.borrow_mut() = Some((waiting.clone(), handler));
+    waiting
+}
+
+/// The no-PIN "request access" flow: ask the host, which parks the request until the
+/// operator approves it in the console, under a cancelable "waiting" dialog. Approval
+/// saves the request's host as paired, with its MACs, and never starts a stream.
+///
+/// The pin is the advertised fingerprint (defence against an impostor while we wait), so a
+/// host the route offers no request for (`offers`), a typed one among them, pairs with a PIN.
+fn request_access(
+    window: &adw::ApplicationWindow,
+    sender: &ComponentSender<AppModel>,
+    waiting_slot: WaitingSlot,
+    identity: (String, String),
+    req: ConnectRequest,
+    offers: bool,
+) {
+    if !offers {
+        sender.input(AppMsg::Toast(desktop::desktop_pair_no_advert().into()));
+        sender.input(AppMsg::Pair(req));
+        return;
+    }
+    let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let waiting = {
+        let cancel = cancel.clone();
+        present_waiting(
+            window,
+            &waiting_slot,
+            &req.host.name,
+            &identity,
+            move || {
+                cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+            },
+        )
+    };
+
+    let (tx, rx) = async_channel::bounded(1);
+    let host = req.host.clone();
+    let asked = cancel.clone();
+    std::thread::spawn(move || {
+        let device = trust::device_name();
+        let r = trust::request_access_and_save(&host, &identity, &device, Some(asked));
+        let _ = tx.send_blocking(r);
+    });
+    let sender = sender.clone();
+    glib::spawn_future_local(async move {
+        let Ok(result) = rx.recv().await else {
+            return;
+        };
+        // A later request may own the slot by now; only close this one's dialog.
+        let mine = waiting_slot.borrow_mut().take_if(|(w, _)| *w == waiting);
+        if let Some((w, handler)) = mine {
+            w.disconnect(handler);
+            w.close();
+        }
+        if cancel.load(std::sync::atomic::Ordering::SeqCst) {
+            return;
+        }
+        let msg = match result {
+            Ok(paired) => match paired.saved {
+                Ok(()) => client::pair_paired(&req.host.name),
+                Err(e) => client::pair_saved_failed(format!("{e:#}")),
+            },
+            Err(e) => trust::access_error_message(&e),
+        };
+        sender.input(AppMsg::Toast(msg));
+    });
+}
