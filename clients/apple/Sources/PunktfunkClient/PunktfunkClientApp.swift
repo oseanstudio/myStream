@@ -84,6 +84,7 @@ struct PunktfunkClientApp: App {
             .font(.geist(29, relativeTo: .body))
             #elseif os(macOS)
             .font(.geist(13, relativeTo: .body))
+            .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
             #else
             .font(.geist(17, relativeTo: .body))
             #endif
@@ -91,9 +92,11 @@ struct PunktfunkClientApp: App {
         // The Stream menu: the menu bar on macOS, the app menu on iPad and Vision Pro. tvOS has
         // neither.
         #if os(macOS)
+        .handlesExternalEvents(matching: ["*"])
         .commands {
             StreamCommands()
             MacNavigationCommands()
+            MacUpdateCommands()
         }
         #elseif !os(tvOS)
         .commands { StreamCommands() }
@@ -121,6 +124,15 @@ struct PunktfunkClientApp: App {
             }
         }
         .defaultSize(width: 720, height: 540)
+        WindowGroup(String(localized: L10n.appleStreamSourcesWindow),
+                    id: MacStreamTarget.sceneID, for: MacStreamTarget.self) { $target in
+            if let target {
+                ContentView(remoteStream: target)
+                    .tint(.brand)
+                    .navigationTitle(target.title)
+            }
+        }
+        .defaultSize(width: 960, height: 600)
         Settings {
             // A separate scene: tint and font do not cross scene boundaries, so both are applied
             // again here. Without them the window falls back to the asset accent and system type.
