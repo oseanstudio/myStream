@@ -60,6 +60,7 @@ public struct DiscoveredHost: Identifiable, Sendable, Equatable {
     /// moved its mgmt port (to share a machine with a Sunshine fork, whose web UI owns that
     /// port) shows no library.
     public let mgmtPort: UInt16?
+    public var offersStreamSources: Bool = false
 }
 
 public extension DiscoveredHost {
@@ -476,11 +477,13 @@ public final class HostDiscovery: ObservableObject {
         var macs: [String] = []
         var osChain = ""
         var mgmtPort: UInt16?
+        var offersStreamSources = false
         if case let .bonjour(txt) = result.metadata {
             fp = entry(txt, "fp")
             pq = entry(txt, "pq")
             pair = entry(txt, "pair")
             id = entry(txt, "id")
+            offersStreamSources = entry(txt, "sources") == "1"
             macs = (entry(txt, "mac") ?? "")
                 .split(separator: ",")
                 .map { $0.trimmingCharacters(in: .whitespaces) }
@@ -495,7 +498,7 @@ public final class HostDiscovery: ObservableObject {
             name: name, host: address, port: port,
             fingerprintHex: fp, pqFingerprintHex: pq, requiresPairing: pair == "required",
             allowsTofu: pair == "optional", macAddresses: macs,
-            osChain: osChain, mgmtPort: mgmtPort)
+            osChain: osChain, mgmtPort: mgmtPort, offersStreamSources: offersStreamSources)
     }
 
     private static func key(_ result: NWBrowser.Result) -> String {
