@@ -53,11 +53,8 @@ jobs:
 
       - name: Sign and package the preview
         run: |
-          applications="$RUNNER_TEMP/Punktfunk.xcarchive/Products/Applications"
-          app="$applications/myStream.app"
-          mv "$applications/Punktfunk.app" "$app"
-          /usr/libexec/PlistBuddy -c 'Set :CFBundleName myStream' "$app/Contents/Info.plist"
-          /usr/libexec/PlistBuddy -c 'Set :CFBundleDisplayName myStream' "$app/Contents/Info.plist"
+          app="$RUNNER_TEMP/Punktfunk.xcarchive/Products/Applications/myStream.app"
+          [[ "$(plutil -extract CFBundleDisplayName raw "$app/Contents/Info.plist")" == myStream ]]
           /usr/libexec/PlistBuddy -c "Add :MyStreamSourceRevision string $(git rev-parse --short=12 HEAD)" "$app/Contents/Info.plist"
           /usr/libexec/PlistBuddy -c "Add :MyStreamBuildDate string $(date -u +%Y-%m-%dT%H:%M:%SZ)" "$app/Contents/Info.plist"
           bash scripts/macos/build-dock-launcher.sh "$app"

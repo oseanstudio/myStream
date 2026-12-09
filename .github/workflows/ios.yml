@@ -53,6 +53,8 @@ jobs:
           apps=("$RUNNER_TEMP/myStream.xcarchive/Products/Applications/"*.app)
           [[ ${#apps[@]} -eq 1 ]]
           app=${apps[0]}
+          [[ "$(basename "$app")" == myStream.app ]]
+          [[ "$(plutil -extract CFBundleDisplayName raw "$app/Info.plist")" == myStream ]]
           platform=$(plutil -extract CFBundleSupportedPlatforms.0 raw "$app/Info.plist")
           [[ "$platform" == iPhoneOS ]]
           mkdir -p "$RUNNER_TEMP/sideload/Payload"
