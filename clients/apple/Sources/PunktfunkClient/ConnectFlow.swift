@@ -516,13 +516,25 @@ struct ConnectFlow {
             host.wakeMacs, autoWake: autoWake, probedOnline: store.probedOnline.contains(host.id))
     }
 
-    /// The no-PIN delegated-approval flow: ask the host, which parks the request until the
-    /// operator approves it in the console, under the cancelable "Waiting for approval" prompt.
-    /// Approval pins the host as paired and streams only for a link. The advertised certificate
-    /// is the pin (impostor defence during the long wait); a typed host has none and pairs by
-    /// PIN, so it goes back to the choice, which then offers only that.
+    #if os(macOS)
+    /// Offer host approval for an unpaired target with a discovery fingerprint.
+    /// A previously pinned address uses PIN pairing for any repair.
+    func pairSheetApproval(
+        for host: StoredHost, thenConnect: (@MainActor (StoredHost) -> Void)?
+    ) -> ApprovalRequest? {
+        guard host.pinnedSHA256 == nil,
+              !store.hosts.contains(where: {
+                  $0.address == host.address && $0.port == host.port && $0.pinnedSHA256 != nil
+              }),
+              let fingerprint = advertisedFingerprint(for: host) else { return nil }
+        return ApprovalRequest(host: host, advertisedFingerprint: fingerprint, thenConnect: thenConnect)
+    }
+    #endif
+
+    /// Wait for the host operator on the advertised certificate pin. Save the verified
+    /// identity on approval and resume the action that needed pairing, if one is waiting.
     func requestAccess(_ req: ApprovalRequest) {
-        guard !model.isBusy else { return }
+        guard life.isOpen, !model.isBusy, awaitingApproval == nil else { return }
         guard let pin = req.advertisedFingerprint else {
             approvalChoice = req
             return

@@ -11,7 +11,6 @@ struct ApprovalRequest {
     var token = UUID()
     /// The dial itself raised this wait: the host parked a plain connect. It ends with that dial.
     var viaDial = false
-    /// A link's connect, run with the newly pinned host once pairing lands. Nil for every other
-    /// way in: pairing alone never streams.
+    /// The connect or source picker waiting for the newly pinned host. Nil for pairing alone.
     var thenConnect: (@MainActor (StoredHost) -> Void)?
 }

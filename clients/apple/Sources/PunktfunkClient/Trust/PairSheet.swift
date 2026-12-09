@@ -18,6 +18,7 @@ import SwiftUI
 struct PairSheet: View {
     @Environment(\.dismiss) private var dismiss
     let host: StoredHost
+    var onRequestAccess: (() -> Void)? = nil
     /// Called with the verified host fingerprint and its ML-DSA-87 pin after a successful ceremony.
     let onPaired: (PairedHost) -> Void
 
@@ -96,6 +97,20 @@ struct PairSheet: View {
         #else
         VStack(spacing: 0) {
             Form {
+                if let onRequestAccess {
+                    Section {
+                        Button {
+                            onRequestAccess()
+                            dismiss()
+                        } label: {
+                            Label(L10n.pairRequestAccess, systemImage: "paperplane")
+                        }
+                        .disabled(busy)
+                    } footer: {
+                        Text(L10n.pairNoPinHint)
+                            .foregroundStyle(.secondary)
+                    }
+                }
                 Section {
                     TextField(
                         String(localized: L10n.pairPin), text: $pin,

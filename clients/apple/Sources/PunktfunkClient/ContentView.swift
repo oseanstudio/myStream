@@ -15,6 +15,7 @@ struct ContentView: View {
     @Environment(\.openWindow) private var openStreamWindow
     @Environment(\.dismiss) private var dismissStreamWindow
     @State private var streamPicker: StoredHost?
+    @State private var pairSheetApproval: ApprovalRequest?
     @State private var streamPreset: PresetSelection = .inherit
     @State private var remoteStreamStarted = false
 
@@ -642,9 +643,16 @@ struct ContentView: View {
         #endif
         // On the outer Group so the sheet survives the trust-prompt → home transition
         // (the trust card's "Pair with PIN…" disconnects first).
-        #if !os(tvOS)
-        // The touch UI's pairing sheet. The console pairs on its own screen, so the sheet hides
-        // while the console owns the screen (see `touchPairingTarget`).
+        #if os(macOS)
+        .sheet(item: touchPairingTarget, onDismiss: sendPairSheetApproval) { host in
+            let approval = flow.pairSheetApproval(for: host, thenConnect: pairThen)
+            PairSheet(host: host, onRequestAccess: approval.map { request in
+                { pairSheetApproval = request }
+            }) { paired in
+                handlePaired(host, paired)
+            }
+        }
+        #elseif !os(tvOS)
         .sheet(item: touchPairingTarget) { host in
             PairSheet(host: host) { paired in handlePaired(host, paired) }
         }
@@ -1225,6 +1233,13 @@ struct ContentView: View {
     // MARK: - Connect
 
     #if os(macOS)
+    /// Present the approval wait after the pairing sheet has closed.
+    private func sendPairSheetApproval() {
+        guard let request = pairSheetApproval else { return }
+        pairSheetApproval = nil
+        flow.requestAccess(request)
+    }
+
     private func chooseMacStream(_ host: StoredHost, _ preset: PresetSelection) {
         let advertised = discovery.hosts.contains { host.matches($0) && $0.offersStreamSources }
         guard advertised || host.port == 48100 else {
