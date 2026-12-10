@@ -20,7 +20,7 @@
 // Every `unsafe` block in this module carries a `// SAFETY:` proof (the workspace denies
 // `clippy::undocumented_unsafe_blocks`).
 
-use crate::pyrowave_ffi::{packetize_to, pw_check, Packets};
+use crate::pyrowave_ffi::{forward_log, packetize_to, pw_check, Packets};
 use crate::pyrowave_wire::{self, AuLayout, AuStream, FrameBudget};
 use crate::{EncodedFrame, Encoder, EncoderCaps};
 use anyhow::{bail, Context, Result};
@@ -168,6 +168,8 @@ impl PyroWaveEncoder {
         // Vendor/device-id of the selected render adapter, not LUID: Session 0
         // Vulkan ICDs report `deviceLUIDValid = false`, so a LUID match finds nothing.
         let (vid, pid) = (vendor_id, device_id);
+        // A failed device open names its step in the log, ahead of the bare result code below.
+        forward_log();
         // SAFETY: `create_device_by_compat` builds pyrowave's instance/device from
         // vendor/device-id (null uuids/luid = unconstrained); out-param is a live
         // local. Later calls take that non-null device; failure destroys it first.
@@ -681,6 +683,7 @@ mod tests {
         DXGI_FORMAT, DXGI_FORMAT_R16G16_UNORM, DXGI_FORMAT_R16_UNORM, DXGI_FORMAT_R8G8_UNORM,
         DXGI_FORMAT_R8_UNORM, DXGI_SAMPLE_DESC,
     };
+    use windows::Win32::Graphics::Dxgi::IDXGIDevice;
 
     /// Shareable plane texture (`bpp` bytes/texel) filled with `bytes` via staging.
     /// Same SHARED|SHARED_NTHANDLE + RENDER_TARGET flags as the capturer out-ring.
@@ -742,6 +745,7 @@ mod tests {
 
     /// Zero-copy smoke: solid Y≠Cb≠Cr in separate shareable planes → encode →
     /// decode. Distinct fills so a plane swap cannot hide. Returns plane means.
+    /// PyroWave opens on the D3D11 device's GPU by its PCI ids, as the host does.
     ///
     /// # Safety
     /// Real D3D11 + Vulkan 1.3 GPU; all COM/FFI handles are locally owned.
@@ -762,6 +766,17 @@ mod tests {
         .expect("D3D11CreateDevice");
         let device = device.unwrap();
         let context = context.unwrap();
+        let adapter = device
+            .cast::<IDXGIDevice>()
+            .expect("IDXGIDevice")
+            .GetAdapter()
+            .expect("GetAdapter")
+            .GetDesc()
+            .expect("adapter GetDesc");
+        eprintln!(
+            "{w}x{h} on GPU {:04x}:{:04x}",
+            adapter.VendorId, adapter.DeviceId
+        );
 
         // 16-bit fills are v8 * 257 (0xVV,0xVV LE); UNORM equals v8/255 exactly,
         // so 8-bit decode means stay 100/180/60 in every mode.
@@ -827,8 +842,8 @@ mod tests {
             },
             if hdr { 10 } else { 8 },
             hdr,
-            0,
-            0,
+            adapter.VendorId,
+            adapter.DeviceId,
         )
         .expect("PyroWaveEncoder::open");
         let frame = CapturedFrame {
@@ -902,5 +917,52 @@ mod tests {
                  Cr {crm:.1}) drifted from the filled 100/180/60 — plane mapping/format wrong"
             );
         }
+    }
+
+    /// The lines a `tracing` subscriber on this thread writes.
+    #[derive(Clone, Default)]
+    struct Captured(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Captured {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// A GPU id no machine has: the open fails, and the log names the GPUs Vulkan lists.
+    #[test]
+    #[ignore = "needs a Vulkan loader (run on the Windows host, not the build box)"]
+    fn a_gpu_that_does_not_open_logs_the_gpus_vulkan_lists() {
+        let captured = Captured::default();
+        let writer = captured.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(move || writer.clone())
+            .with_ansi(false)
+            .finish();
+        let opened = tracing::subscriber::with_default(subscriber, || {
+            PyroWaveEncoder::open(
+                1280,
+                720,
+                60,
+                20_000_000,
+                crate::ChromaFormat::Yuv420,
+                8,
+                false,
+                0xffff,
+                0xffff,
+            )
+        });
+        let log = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+        eprintln!("{log}");
+        assert!(opened.is_err());
+        assert!(
+            log.contains("no Vulkan GPU matching ffff:ffff opened. The loader lists:"),
+            "the failed open logged no GPU list"
+        );
     }
 }

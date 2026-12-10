@@ -406,6 +406,7 @@ fn seed_row(k: Option<&trust::KnownHost>, addr: &str, port: u16) -> HostRow {
             .unwrap_or(library::DEFAULT_MGMT_PORT),
         clipboard_sync: k.is_some_and(|h| h.clipboard_sync),
         keep_addr: k.is_some_and(|h| h.keep_addr),
+        addrs: k.map(|h| h.addr_rows()).unwrap_or_default(),
         last_used: k.and_then(|h| h.last_used),
         os: k.map(|h| h.os.clone()).unwrap_or_default(),
         profile: k.and_then(|h| h.profile.clone()),
@@ -461,6 +462,7 @@ impl Service {
                     swept: Arc::default(),
                     probe_inflight: Arc::new(AtomicBool::new(false)),
                     last_probe: None,
+                    resweep: Arc::default(),
                     wake_cancel: None,
                     woken: WokenSlot::default(),
                     pair_gen: Arc::new(AtomicU64::new(0)),
@@ -504,6 +506,8 @@ struct ServiceState {
     /// When the last sweep ran; `None` runs one on the next tick. Never an instant in the
     /// past: Windows' clock starts at boot, and subtracting past it panics.
     last_probe: Option<Instant>,
+    /// Set by a worker that changed the saved hosts: the loop reads them again and sweeps.
+    resweep: Arc<AtomicBool>,
     /// Cancels the active wake thread (it owns the model's wake status).
     wake_cancel: Option<Arc<AtomicBool>>,
     woken: WokenSlot,
@@ -650,6 +654,11 @@ impl ServiceState {
             }
             if fresh {
                 self.stores.forget();
+                dirty = true;
+            }
+            if self.resweep.swap(false, Ordering::SeqCst) {
+                self.stores.forget();
+                self.last_probe = None;
                 dirty = true;
             }
 
@@ -840,6 +849,15 @@ impl ServiceState {
                 addr,
                 port,
             } => self.update_host(CardKey::parse(&key), name, addr, port),
+            ConsoleCmd::AddHostAddress { key, addr, port } => {
+                self.edit_addresses(&key, |h| h.give_addr(&addr, port))
+            }
+            ConsoleCmd::RemoveHostAddress { key, addr, port } => {
+                self.edit_addresses(&key, |h| h.remove_addr(&addr, port))
+            }
+            ConsoleCmd::UseHostAddress { key, addr, port } => {
+                self.edit_addresses(&key, |h| h.move_to(&addr, port))
+            }
             ConsoleCmd::ForgetHost { key } => self.forget_host(CardKey::parse(&key)),
             ConsoleCmd::UnpairHost { key } => self.unpair_host(CardKey::parse(&key)),
             ConsoleCmd::Wake {
@@ -1430,13 +1448,27 @@ impl ServiceState {
             .ok();
     }
 
-    /// A manual entry has no pin: it edits the placeholder at its address or files one
-    /// ([`trust::add_host`]). A record pinned there is another identity and keeps its name.
+    /// A manual entry has no pin. A worker asks who answers at its address
+    /// ([`trust::add_typed`]): a saved host's address joins that host's card, said in a notice.
+    /// Anything else edits the placeholder at the address or files one. Then the loop sweeps.
     fn save_host(&mut self, name: String, addr: String, port: u16) {
-        if let Err(e) = trust::add_host(&trust::HostEdit::typed(name, addr, port)) {
-            self.save_failed(&e);
-        }
-        self.last_probe = None; // probe it now
+        let (console, bus) = (self.console.clone(), self.bus.clone());
+        let resweep = self.resweep.clone();
+        let thread = std::thread::Builder::new().name("punktfunk-addhost".into());
+        let _ = thread.spawn(move || {
+            match trust::add_typed(&trust::HostEdit::typed(name, addr, port)) {
+                Ok(trust::TypedAdd::Joined { name, .. }) => {
+                    console.set_notice(pf_l10n::client::hosts_address_joined(name));
+                }
+                Ok(trust::TypedAdd::Saved(_)) => {}
+                Err(e) => {
+                    tracing::warn!(error = %format!("{e:#}"), "saving known hosts");
+                    console.set_notice(pf_l10n::client::error_save_failed(format!("{e:#}")));
+                }
+            }
+            resweep.store(true, Ordering::SeqCst);
+            bus.nudge();
+        });
     }
 
     /// Edited in place, never removed and re-added: the pin, the learned MACs, the pinned
@@ -1449,6 +1481,19 @@ impl ServiceState {
         });
         if found {
             self.last_probe = None; // the address moved
+        }
+    }
+
+    /// One edit of a saved host's Addresses list, by `f`, which says whether it changed the
+    /// record. A change probes the hosts again: the host may answer at another address now.
+    fn edit_addresses(&mut self, key: &str, f: impl FnOnce(&mut trust::KnownHost) -> bool) {
+        let mut changed = false;
+        self.edit_host(&CardKey::parse(key), "address edit", |h| {
+            changed = f(h);
+            changed
+        });
+        if changed {
+            self.last_probe = None;
         }
     }
 
@@ -1712,6 +1757,7 @@ fn build_rows(
                 auto_wake_off: !auto_wake,
                 clipboard_sync: h.clipboard_sync,
                 keep_addr: h.keep_addr,
+                addrs: h.addr_rows(),
                 last_used: h.last_used,
                 // Whatever this host last told us it lets this device do to it. Empty
                 // until the first refresh answers, and empty forever for a host that has
