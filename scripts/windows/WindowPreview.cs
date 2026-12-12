@@ -160,8 +160,9 @@ internal sealed class PreviewForm : Form
     private readonly NotifyIcon tray;
     private readonly ToolStripMenuItem approvePairing;
     private HashSet<uint> pendingPairings = new HashSet<uint>();
-    private bool checkingPairings;
-    private DateTime nextPairingCheck;
+    private Process pairingWatch;
+    private bool watchingPairings;
+    private DateTime nextPairingWatch;
     private readonly Button renew = new Button();
     private readonly Button update = new Button();
     private readonly TextBox pin = new TextBox();
@@ -588,26 +589,59 @@ internal sealed class PreviewForm : Form
         return rows.Cast<object>().Select(PairingRequest.Parse).Where(row => row != null).ToArray();
     }
 
-    private async Task CheckPairingRequests(Process expected)
+    private async Task WatchPairingRequests(Process expected)
     {
-        checkingPairings = true;
-        nextPairingCheck = DateTime.UtcNow.AddSeconds(3);
+        watchingPairings = true;
+        nextPairingWatch = DateTime.UtcNow.AddSeconds(3);
+        var start = HostCommand("ctl watch --kinds pairing.pending");
+        start.RedirectStandardOutput = true;
         try
         {
-            var rows = await Task.Run(() => ReadHostData("ctl pending --json")) as IList;
-            if (rows == null || quitting || IsDisposed || expected != host || expected.HasExited)
-                return;
-
-            var current = new HashSet<uint>(LocalPairingRequests(rows).Select(request => request.Id));
-            bool hasNewRequest = !current.IsSubsetOf(pendingPairings);
-            pendingPairings = current;
-            if (hasNewRequest)
-                tray.ShowBalloonTip(10000, "myStream", Message("pending_notice"), ToolTipIcon.Info);
+            using (var watcher = Process.Start(start))
+            {
+                pairingWatch = watcher;
+                try
+                {
+                    var json = new JavaScriptSerializer();
+                    string line;
+                    while ((line = await watcher.StandardOutput.ReadLineAsync()) != null
+                        && !quitting && !IsDisposed && expected == host)
+                    {
+                        var frame = json.Deserialize<Dictionary<string, object>>(line);
+                        object kind;
+                        if (frame != null && frame.TryGetValue("kind", out kind)
+                            && (Equals(kind, "pairing.pending") || Equals(kind, "live") || Equals(kind, "ctl.resync")))
+                            await CheckPairingRequests(expected);
+                    }
+                }
+                finally
+                {
+                    EndProcess(watcher);
+                    pairingWatch = null;
+                }
+            }
         }
+        catch (System.ComponentModel.Win32Exception) { }
+        catch (IOException) { }
+        catch (ArgumentException) { }
+        catch (InvalidOperationException) { }
         finally
         {
-            checkingPairings = false;
+            watchingPairings = false;
         }
+    }
+
+    private async Task CheckPairingRequests(Process expected)
+    {
+        var rows = await Task.Run(() => ReadHostData("ctl pending --json")) as IList;
+        if (rows == null || quitting || IsDisposed || expected != host || expected.HasExited)
+            return;
+
+        var current = new HashSet<uint>(LocalPairingRequests(rows).Select(request => request.Id));
+        bool hasNewRequest = !current.IsSubsetOf(pendingPairings);
+        pendingPairings = current;
+        if (hasNewRequest)
+            tray.ShowBalloonTip(10000, "myStream", Message("pending_notice"), ToolTipIcon.Info);
     }
 
     private void ShowPairingResult(string message)
@@ -678,9 +712,8 @@ internal sealed class PreviewForm : Form
             pin.Clear();
             status.Text = Message("expired");
         }
-        if (host != null && !checkingPairings && approvePairing.Enabled
-            && DateTime.UtcNow >= nextPairingCheck)
-            await CheckPairingRequests(host);
+        if (host != null && !watchingPairings && DateTime.UtcNow >= nextPairingWatch)
+            await WatchPairingRequests(host);
     }
 
     private void SetIdle(string reason)
@@ -692,6 +725,7 @@ internal sealed class PreviewForm : Form
 
     private void StopHost()
     {
+        if (pairingWatch != null) EndProcess(pairingWatch);
         if (host != null)
         {
             EndProcess(host);
