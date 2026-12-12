@@ -579,7 +579,7 @@ public final class StreamLayerView: NSView {
     // Captured, the view is first responder and sends keys from NSEvent, the only key source on
     // macOS: keyCode → Windows VK through InputCapture.sendKey. Every key is consumed while
     // captured, mapped or not, so none beeps. InputCapture's monitor takes ⌘⎋ and ⌘ chords
-    // first (`forwardsCommandChord`); modifiers arrive through flagsChanged.
+    // first (`forwardsSystemChord`); modifiers arrive through flagsChanged.
     public override var acceptsFirstResponder: Bool { true }
     // A click after the app was inactive (Cmd-Tab away and back) must reach mouseDown so the
     // user can re-capture — the deliberate design is that becoming active does NOT auto-grab;

@@ -205,7 +205,7 @@ public enum DefaultsKey {
     /// In-stream shortcuts: one JSON blob parsed by `Shortcuts.parse`. Empty = this platform's
     /// defaults, which read `guideGesture`. Cross-client `shortcuts`, presetable as the whole blob.
     public static let shortcuts = "punktfunk.shortcuts"
-    /// Location-based modifier mapping (a `ModifierLayout` raw value, default `.mac`): which
+    /// Location-based modifier mapping (a `ModifierLayout` raw value): which
     /// Windows VK each PHYSICAL modifier key forwards to the host. Only what is FORWARDED changes;
     /// the client's own shortcuts (⌘⎋ and the rest) stay on the physical key. Read per key event,
     /// from the session's settings, at the wire boundary (`InputCapture`).
@@ -213,7 +213,7 @@ public enum DefaultsKey {
     /// Send system chords to the host while input is captured — the cross-client
     /// `inhibit_shortcuts`, ON by default. On the SDL clients it is SDL's keyboard grab (Alt+Tab,
     /// the Windows key); macOS has no such grab from a plain app, so `InputCapture`'s keyDown
-    /// monitor implements it by taking every ⌘ chord off AppKit before a menu key equivalent can
+    /// monitor takes Command chords and Option-Tab off AppKit before a key equivalent can
     /// fire and forwarding it instead — which is what makes ⌘Q reach the host's compositor rather
     /// than quitting the client. Off keeps the chords local (the second-screen/work preset).
     /// ⌘⎋ and any chord bound to a shortcut (by default the ⌃⌥⇧ letters) stay with the client
@@ -403,7 +403,11 @@ public enum SettingDefault {
     public static let smoothBuffer = 0
     public static let vsync = false
     public static let allowVRR = true
+    #if os(macOS)
+    public static let modifierLayout = ModifierLayout.macShortcuts.rawValue
+    #else
     public static let modifierLayout = ModifierLayout.mac.rawValue
+    #endif
     public static let speakerUID = ""
     public static let micUID = ""
     public static let micChannel = 0

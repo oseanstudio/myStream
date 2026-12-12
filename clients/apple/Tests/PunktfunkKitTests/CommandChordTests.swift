@@ -2,6 +2,7 @@
 import AppKit
 import XCTest
 
+import PunktfunkShared
 @testable import PunktfunkKit
 
 /// Pins the macOS ⌘-chord passthrough — the rule deciding which keyDowns `InputCapture`'s local
@@ -24,10 +25,10 @@ final class CommandChordTests: XCTestCase {
     /// Captured with the setting on — the shipping default.
     private func forwards(
         _ keyCode: UInt16, _ flags: NSEvent.ModifierFlags,
-        forwarding: Bool = true, inhibit: Bool = true
+        forwarding: Bool = true, inhibit: Bool = true, layout: ModifierLayout = .mac
     ) -> Bool {
-        InputCapture.forwardsCommandChord(
-            keyCode: keyCode, flags: flags, forwarding: forwarding,
+        InputCapture.forwardsSystemChord(
+            keyCode: keyCode, flags: flags, layout: layout, forwarding: forwarding,
             inhibitShortcuts: inhibit)
     }
 
@@ -57,7 +58,16 @@ final class CommandChordTests: XCTestCase {
         XCTAssertTrue(forwards(f, .command))
     }
 
-    func testNothingWithoutCommandIsClaimedHere() {
+    func testOptionTabGoesToTheHostWhenOptionMapsToAlt() {
+        XCTAssertTrue(forwards(48, .option, layout: .macShortcuts))
+        XCTAssertTrue(forwards(48, [.option, .shift], layout: .macShortcuts))
+        XCTAssertFalse(forwards(48, .option, layout: .windows))
+        XCTAssertFalse(forwards(48, .option, forwarding: false))
+        XCTAssertFalse(forwards(48, .option, inhibit: false))
+        XCTAssertFalse(forwards(48, []))
+    }
+
+    func testOtherKeysWithoutCommandAreLeftForTheResponder() {
         // The ⌃⌥⇧ family and bare keys reach the monitor's earlier blocks / the responder chain.
         XCTAssertFalse(forwards(q, [.control, .option, .shift]))
         XCTAssertFalse(forwards(q, []))

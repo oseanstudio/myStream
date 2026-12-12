@@ -84,7 +84,7 @@ public final class InputCapture {
     /// keyUp from the responder chain while Command is held, so the monitor sends these releases
     /// itself (`takeRelease`). Whatever is still here when the last ⌘ comes up is released then
     /// (`flushCommandChord`), so a chord key never outlives its ⌘ on the host.
-    private var commandChordVKs: Set<UInt32> = []
+    private var forwardedChordVKs: Set<UInt32> = []
     /// The Caps Lock state the host was last sent, `nil` before the first. See `capsLockTap`.
     private var capsLockOn: Bool?
 
@@ -346,7 +346,7 @@ public final class InputCapture {
                 }
                 guard let vk = Self.takeRelease(
                     event, forwarding: self.forwarding, pressedVKs: self.pressedVKs,
-                    chordVKs: &self.commandChordVKs)
+                    chordVKs: &self.forwardedChordVKs)
                 else { return event }
                 self.sendKey(vk, down: false)
                 return nil // The monitor owns this release; the responder must not send it again
@@ -369,15 +369,12 @@ public final class InputCapture {
                event.isARepeat ? self.firedVKs.contains(vk) : self.shortcutTakes(vk, down: true) {
                 return nil
             }
-            // With `inhibit_shortcuts` on, every OTHER ⌘ chord is the HOST's while captured, or
-            // the menu takes ⌘Q first. It is sent from here, since returning nil also skips
-            // StreamLayerView's keyDown; a chord with no host VK is swallowed. The ⌘ itself
-            // already went out as a flagsChanged.
-            if Self.forwardsCommandChord(
-                keyCode: event.keyCode, flags: flags, forwarding: self.forwarding,
-                inhibitShortcuts: self.connection.settings.inhibitShortcuts
+            // Forward the host's shortcuts before AppKit handles focus or menu equivalents.
+            if Self.forwardsSystemChord(
+                keyCode: event.keyCode, flags: flags, layout: self.modifierLayout,
+                forwarding: self.forwarding, inhibitShortcuts: self.connection.settings.inhibitShortcuts
             ) {
-                if let vk = Self.keyCodeToVK[event.keyCode] { self.sendCommandChordKey(vk) }
+                if let vk = Self.keyCodeToVK[event.keyCode] { self.sendSystemChordKey(vk) }
                 return nil
             }
             // Captured with `inhibit_shortcuts` off, ⌃⌘F is the client's. The captured view swallows
@@ -454,7 +451,7 @@ public final class InputCapture {
         // modifiers still held. A lost device forgets them (`forgetShortcutKeys`).
         suppressedVK = nil
         #if os(macOS)
-        commandChordVKs.removeAll() // their releases are in `pressedVKs`, flushed just below
+        forwardedChordVKs.removeAll() // their releases are in `pressedVKs`, flushed just below
         #endif
         for vk in pressedVKs {
             emitKey(vk, down: false)
@@ -528,13 +525,16 @@ public final class InputCapture {
     }
     #endif
 
+    private var modifierLayout: ModifierLayout {
+        ModifierLayout(rawValue: connection.settings.modifierLayout) ?? .mac
+    }
+
     /// The single wire boundary for a key event. Every `.key` send funnels through here so the
     /// active location-based modifier layout is applied in exactly one place while all internal
     /// press/release bookkeeping (`pressedVKs`, `cmdKeysDown`, `resolveModifier`'s `isDown`) stays on
     /// the physical VK. The layout is the session's. Non-modifier VKs pass through untouched.
     private func emitKey(_ vk: UInt32, down: Bool) {
-        let layout = ModifierLayout(rawValue: connection.settings.modifierLayout) ?? .mac
-        connection.send(.key(Self.applyModifierLayout(vk, layout), down: down))
+        connection.send(.key(Self.applyModifierLayout(vk, modifierLayout), down: down))
         if !down, !Self.modifierKeyVKs.contains(vk) { onKeyLifted?() }
     }
 
@@ -721,28 +721,22 @@ public final class InputCapture {
         event.modifierFlags.intersection(chordFlagMask)
     }
 
-    /// Does this keyDown get taken off AppKit and forwarded to the host instead? Only while input
-    /// is actually captured, only with the cross-client `inhibit_shortcuts` on — and never ⌘⎋,
-    /// the way out of capture. ⌃⌘F goes to the host too; ⌘⎋, then the menu, leaves fullscreen.
-    ///
-    /// The mouse model is NOT a condition, and re-adding it is the trap: `inhibit_shortcuts`
-    /// applies in both models here exactly as it does on the SDL clients, whose keyboard grab
-    /// reads `inhibit` and never `desktop` (`pf-presenter`'s `apply_capture`). A remote desktop
-    /// needs the host's ⌘ chords too, and under the desktop model the unlocked pointer clicking
-    /// another window is the always-available way back.
-    nonisolated static func forwardsCommandChord(
-        keyCode: UInt16, flags: NSEvent.ModifierFlags,
+    /// Capture Command chords and Option-Tab when the layout sends Option as Alt.
+    /// Command-Escape always releases capture.
+    nonisolated static func forwardsSystemChord(
+        keyCode: UInt16, flags: NSEvent.ModifierFlags, layout: ModifierLayout,
         forwarding: Bool, inhibitShortcuts: Bool
     ) -> Bool {
         guard forwarding, inhibitShortcuts else { return false }
-        guard flags.contains(.command) else { return false }
-        return !(keyCode == 53 && flags == .command) // ⌘⎋
+        if flags.contains(.command) {
+            return !(keyCode == 53 && flags == .command) // Command-Escape
+        }
+        return keyCode == 48 && layout != .windows && (flags == .option || flags == [.option, .shift])
     }
 
-    /// Forward one key of a ⌘ chord the monitor just took off AppKit, remembering it so its
-    /// release can be synthesized (see `commandChordVKs`).
-    private func sendCommandChordKey(_ vk: UInt32) {
-        commandChordVKs.insert(vk)
+    /// Remember the chord's key to forward its release through the same monitor.
+    private func sendSystemChordKey(_ vk: UInt32) {
+        forwardedChordVKs.insert(vk)
         sendKey(vk, down: true)
     }
 
@@ -766,15 +760,15 @@ public final class InputCapture {
         // Same cause, different victim: a one-shot latch whose key-up never arrived goes on to eat
         // the NEXT press of that key (⌃⌘F's F, ⌘⎋'s Esc). Once ⌘ is up, a pending latch is stale.
         suppressedVK = nil
-        guard !commandChordVKs.isEmpty else { return }
-        for vk in commandChordVKs where pressedVKs.contains(vk) {
+        guard !forwardedChordVKs.isEmpty else { return }
+        for vk in forwardedChordVKs where pressedVKs.contains(vk) {
             pressedVKs.remove(vk)
             emitKey(vk, down: false)
             if inputDebug {
                 inputLog.debug("key \(vk, privacy: .public) up SYNTHESIZED (⌘ chord release)")
             }
         }
-        commandChordVKs.removeAll()
+        forwardedChordVKs.removeAll()
     }
 
     // MARK: - System shortcuts
