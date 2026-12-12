@@ -85,7 +85,8 @@ internal static class WindowPreview
         using (var reader = new StreamReader(resource))
         {
             var catalog = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(reader.ReadToEnd());
-            return catalog.Where(entry => entry.Key.StartsWith("tools_window_preview_", StringComparison.Ordinal))
+            return catalog.Where(entry => entry.Key.StartsWith("tools_window_preview_", StringComparison.Ordinal)
+                || entry.Key == "tray_approve_pairing" || entry.Key == "tray_mac_pending_approve")
                           .ToDictionary(entry => entry.Key, entry => (string)entry.Value);
         }
     }
