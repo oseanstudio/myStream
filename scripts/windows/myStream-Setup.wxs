@@ -17,11 +17,14 @@
           <Directory Id="INSTALLFOLDER" Name="myStream">
             <Component Id="MyStreamFiles" Guid="{797CCD45-ABBB-4AFB-999C-7B948A6C31F5}">
               <File Id="Launcher" Source="$(var.Launcher)" Name="myStream.exe" />
+              <File Id="SystemHostSetup" Source="$(var.SystemHostSetup)" Name="Punktfunk-System-Host-Setup.exe" />
               <File Id="MitLicense" Source="$(var.Root)\LICENSE-MIT" />
               <File Id="ApacheLicense" Source="$(var.Root)\LICENSE-APACHE" />
               <File Id="ThirdPartyNotices" Source="$(var.Root)\THIRD-PARTY-NOTICES.txt" />
               <Shortcut Id="OpenMyStream" Directory="ProgramMenuFolder" Name="myStream"
                         Target="[#Launcher]" WorkingDirectory="INSTALLFOLDER" Icon="AppIcon" />
+              <Shortcut Id="InstallSystemHost" Directory="ProgramMenuFolder" Name="myStream System Host Setup"
+                        Target="[#SystemHostSetup]" WorkingDirectory="INSTALLFOLDER" Icon="AppIcon" />
               <RegistryValue Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\Run" Name="myStream"
                              Type="string" Value="&quot;[#Launcher]&quot; --start-in-tray" />
               <RemoveFolder Id="RemoveAppFolder" On="uninstall" />
@@ -39,13 +42,13 @@
       <ComponentRef Id="MyStreamFiles" />
     </Feature>
 
-    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Open Windows system host download" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Install the system host for remote sign-in" />
     <Property Id="WIXUI_EXITDIALOGOPTIONALTEXT" Value="Install the signed system host to connect before Windows sign-in. Open myStream from Start after setup." />
-    <Property Id="WixShellExecTarget" Value="https://git.unom.io/unom/punktfunk/releases/download/v0.49.0/punktfunk-host-setup-0.49.0.exe" />
-    <CustomAction Id="OpenSystemHostDownload" BinaryKey="WixCA" DllEntry="WixShellExec" Impersonate="yes" Return="ignore" />
+    <Property Id="WixShellExecTarget" Value="[#SystemHostSetup]" />
+    <CustomAction Id="RunSystemHostSetup" BinaryKey="WixCA" DllEntry="WixShellExec" Impersonate="yes" Return="ignore" />
     <UI>
       <UIRef Id="WixUI_Minimal" />
-      <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="OpenSystemHostDownload">
+      <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="RunSystemHostSetup">
         WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT Installed
       </Publish>
     </UI>

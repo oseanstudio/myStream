@@ -27,7 +27,7 @@ Install **myStream-Setup.msi** on Windows. Startup Apps lists **myStream**, whic
 
 ### Connect to Windows before sign-in
 
-Use the setup's **Open Windows system host download** option to install the signed Punktfunk host. Its Windows service starts before sign-in. myStream uses that host when installed and pairs through its tray or web console. Approve input access for the device that will sign in. Previously approved devices keep the permissions stored by their host.
+Choose **Install the system host for remote sign-in** at the end of Windows setup, or open **myStream System Host Setup** from Start. Confirm the administrator prompt in the signed Punktfunk installer. Its Windows service starts before sign-in. myStream uses that host when installed and pairs through its tray or web console. Approve input access for the device that will sign in. Previously approved devices keep the permissions stored by their host.
 
 ### Approve a pairing request
 
