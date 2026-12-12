@@ -55,7 +55,7 @@ enum PreviewReleaseFeed {
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         let items = try decoder.decode([Release].self, from: data)
         let newest = items.sorted { ($0.publishedAt ?? .distantPast) > ($1.publishedAt ?? .distantPast) }
-        let pattern = "^" + channel.tagPrefix + "[0-9a-f]{12}$"
+        let pattern = "^(" + channel.tagPrefix + "|hosts-)[0-9a-f]{12}$"
         for release in newest where !release.draft && (release.publishedAt ?? .distantPast) > builtAt {
             guard release.tagName.range(of: pattern, options: .regularExpression) != nil
             else { continue }
@@ -66,7 +66,7 @@ enum PreviewReleaseFeed {
                     && $0.digest?.range(of: #"^sha256:[0-9a-f]{64}$"#, options: .regularExpression) != nil
             }), let digest = asset.digest,
                 let page = URL(string: releases + "tag/" + release.tagName) else { continue }
-            if release.tagName == channel.tagPrefix + revision { return nil }
+            if release.tagName.hasSuffix("-" + revision) { return nil }
             return Update(downloadURL: asset.browserDownloadUrl, releaseURL: page, digest: digest, size: asset.size)
         }
         return nil

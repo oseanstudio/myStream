@@ -43,18 +43,13 @@ jobs:
     needs: prepare
     if: needs.prepare.outputs.core_changed == 'true'
     uses: ./.github/workflows/ios.yml
-    permissions:
-      contents: write
     with:
       revision: ${{ needs.prepare.outputs.revision }}
-      upstream_version: ${{ needs.prepare.outputs.version }}
 
   mac:
     needs: prepare
     if: needs.prepare.outputs.core_changed == 'true'
     uses: ./.github/workflows/macos.yml
-    permissions:
-      contents: write
     with:
       revision: ${{ needs.prepare.outputs.revision }}
 
@@ -62,8 +57,6 @@ jobs:
     needs: prepare
     if: needs.prepare.outputs.core_changed == 'true'
     uses: ./.github/workflows/hosts.yml
-    permissions:
-      contents: write
     with:
       revision: ${{ needs.prepare.outputs.revision }}
 
@@ -86,6 +79,15 @@ jobs:
         run: |
           git push origin HEAD:refs/heads/main
           git push origin --delete "automation/sync-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+
+  publish:
+    needs: [prepare, promote]
+    if: needs.prepare.outputs.core_changed == 'true' && needs.promote.result == 'success'
+    uses: ./.github/workflows/publish.yml
+    permissions:
+      contents: write
+    with:
+      revision: ${{ needs.prepare.outputs.revision }}
 
   replacements:
     needs: [prepare, promote]

@@ -1,0 +1,39 @@
+name: Release myStream preview
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['plugins/**', '.gitmodules', '.github/README.md']
+  workflow_dispatch:
+
+concurrency:
+  group: mystream-release-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  mac:
+    uses: ./.github/workflows/macos.yml
+    with:
+      revision: ${{ github.sha }}
+
+  iphone:
+    uses: ./.github/workflows/ios.yml
+    with:
+      revision: ${{ github.sha }}
+
+  hosts:
+    uses: ./.github/workflows/hosts.yml
+    with:
+      revision: ${{ github.sha }}
+
+  publish:
+    needs: [mac, iphone, hosts]
+    if: github.repository == 'oseanstudio/myStream' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/publish.yml
+    permissions:
+      contents: write
+    with:
+      revision: ${{ github.sha }}

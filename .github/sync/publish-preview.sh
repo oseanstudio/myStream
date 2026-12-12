@@ -6,13 +6,14 @@ shift
 [[ "$REVISION" =~ ^[0-9a-f]{40}$ ]]
 [[ "$(git rev-parse HEAD)" == "$REVISION" ]]
 
+git fetch --depth=1 --no-tags origin refs/heads/main
+if [[ "$(git rev-parse FETCH_HEAD)" != "$REVISION" ]]; then
+    echo "::notice::A newer revision is on main. This build remains available as workflow artifacts."
+    exit 0
+fi
+
 ref="refs/tags/$tag"
 if [[ -z "$(git ls-remote --refs origin "$ref")" ]]; then
-    git fetch --depth=1 --no-tags origin refs/heads/main
-    if ! git diff --quiet HEAD FETCH_HEAD -- .github/workflows; then
-        echo "::notice::GitHub requires matching workflow definitions to tag this build. The built files are available as workflow artifacts."
-        exit 0
-    fi
     git push origin "HEAD:$ref"
 fi
 [[ "$(git ls-remote --refs origin "$ref")" == "$REVISION"$'\t'"$ref" ]]
