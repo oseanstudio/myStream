@@ -3,7 +3,7 @@
 	"console_error_connect_failed_detail": "Não foi possível conectar: {reason}",
 	"console_error_host_closed": "O host encerrou a conexão.",
 	"console_exit_confirm": "Sair",
-	"console_exit_message": "Sair do Punktfunk?",
+	"console_exit_message": "Sair do myStream?",
 	"console_exit_title": "Sair",
 	"console_hosts_added": "Host adicionado: {address}",
 	"console_hosts_saved": "Host salvo: {host}",
@@ -243,7 +243,7 @@
 			"n=other": "{count} outros dispositivos"
 		}
 	}],
-	"console_pad_none_detail": "O Punktfunk só encaminha o que o sistema vê como controle ou joystick; um controle em um adaptador ou hub pode aparecer como o adaptador ou nem aparecer.",
+	"console_pad_none_detail": "O myStream só encaminha o que o sistema vê como controle ou joystick; um controle em um adaptador ou hub pode aparecer como o adaptador ou nem aparecer.",
 	"console_pad_grants_detail": "Um DualSense ou Steam Controller 2 com fio precisa de acesso USB para ser capturado, e um Steam Controller 2 por Bluetooth precisa de acesso Bluetooth para sequer ser visto.",
 	"console_pad_grants_detail_open": "{button} lista as permissões e um teste de resposta tátil.",
 	"console_pad_test_controller": "Testar controle",
@@ -331,7 +331,7 @@
 	"console_webos_decoder_blocked": "Esta TV impede o app de usar o decodificador de vídeo. A solução está no README do app.",
 	"console_overlay_present_frames": "exibição: {frames} quadros, {missed} perdidos",
 	"console_overlay_holding_keyframe": "aguardando um quadro-chave",
-	"console_switch_applet_mode": "Aberto pelo Álbum, o Punktfunk tem pouca memória e pode fechar — segure {button} ao iniciar um jogo para abrir com a memória completa.",
+	"console_switch_applet_mode": "Aberto pelo Álbum, o myStream tem pouca memória e pode fechar — segure {button} ao iniciar um jogo para abrir com a memória completa.",
 	"console_pad_fallback_name": "Controle",
 	"console_pad_player": "Jogador {number}"
 }

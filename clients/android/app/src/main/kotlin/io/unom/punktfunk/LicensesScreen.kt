@@ -92,7 +92,7 @@ private fun LicensesBody(
     ) {
         if (version != null) {
             Text(
-                "Punktfunk $version",
+                "myStream $version",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

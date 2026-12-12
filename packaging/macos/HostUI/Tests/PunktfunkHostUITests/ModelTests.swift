@@ -71,8 +71,8 @@ private func decode<T: Decodable>(_ type: T.Type, _ json: String) throws -> T {
     }
 
     @Test func headlinesFollowTheTray() {
-        #expect(HostState.running(Preview.summary()).headline == "Punktfunk host 0.48.0 — idle")
-        #expect(HostState.running(Preview.summary(streaming: true)).headline == "Punktfunk host 0.48.0 — streaming 2560×1440@120")
+        #expect(HostState.running(Preview.summary()).headline == "myStream host 0.48.0 — idle")
+        #expect(HostState.running(Preview.summary(streaming: true)).headline == "myStream host 0.48.0 — streaming 2560×1440@120")
         #expect(HostState.running(Preview.summary(kept: 2)).line == "Idle · 2 displays kept")
         #expect(HostState.unavailable.line == "Status unavailable")
     }
@@ -262,6 +262,6 @@ private func decode<T: Decodable>(_ type: T.Type, _ json: String) throws -> T {
         #expect(bundle.localizations.contains("de"))
         let table = try #require(bundle.path(forResource: "Localizable", ofType: "strings", inDirectory: nil, forLocalization: "de"))
         let strings = try #require(NSDictionary(contentsOfFile: table) as? [String: String])
-        #expect(strings["tray_mac_quit"] == "Punktfunk Host beenden")
+        #expect(strings["tray_mac_quit"] == "myStream Host beenden")
     }
 }

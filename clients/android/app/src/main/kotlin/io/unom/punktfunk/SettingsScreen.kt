@@ -1571,7 +1571,7 @@ private fun AboutSettings(
     }
     SettingsGroup {
         Column {
-            Text("Punktfunk", style = MaterialTheme.typography.titleLarge)
+            Text("myStream", style = MaterialTheme.typography.titleLarge)
             if (version.isNotEmpty()) {
                 Text(
                     stringResource(R.string.about_version_line, version),

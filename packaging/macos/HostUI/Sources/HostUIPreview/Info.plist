@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleName</key>
-	<string>Punktfunk Host</string>
+	<string>myStream Host</string>
 	<key>CFBundleAllowMixedLocalizations</key>
 	<true/>
 </dict>

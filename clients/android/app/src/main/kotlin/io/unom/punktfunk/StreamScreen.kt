@@ -622,7 +622,7 @@ fun StreamScreen(
             onPage = { companionPick = it; CompanionMemory.keep(context, it) },
             header = PanelHeader(
                 title = listOfNotNull(hostRecord?.name, streamedGame?.title ?: session.launchHold?.game?.title)
-                    .joinToString(" · ").ifEmpty { "Punktfunk" },
+                    .joinToString(" · ").ifEmpty { "myStream" },
                 // The size that arrives: a host that scales sends less than its mode.
                 detail = requestedMode.takeIf { it.size >= 3 && it[0] > 0 }
                     ?.let { m ->

@@ -223,7 +223,7 @@ impl SimpleComponent for AppModel {
     fn init_root() -> Self::Root {
         // The minimum size is what the narrow breakpoint is checked against.
         adw::ApplicationWindow::builder()
-            .title("Punktfunk")
+            .title("myStream")
             .default_width(1200)
             .default_height(780)
             .width_request(360)
@@ -383,7 +383,7 @@ impl SimpleComponent for AppModel {
         });
         nav.add(
             &adw::NavigationPage::builder()
-                .title("Punktfunk")
+                .title("myStream")
                 .tag("main")
                 .child(&views)
                 .build(),

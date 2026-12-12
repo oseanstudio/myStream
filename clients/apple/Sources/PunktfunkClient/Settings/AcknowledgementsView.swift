@@ -34,7 +34,7 @@ struct AcknowledgementsView: View {
                         #if os(tvOS)
                         TVScreenTitle(String(localized: L10n.aboutLicensesTitle))
                         #endif
-                        Text("Punktfunk")
+                        Text("myStream")
                             .font(.geist(Self.titleFont, .bold, relativeTo: .title2))
                         if let version {
                             Text(L10n.aboutVersionLine(version: version))

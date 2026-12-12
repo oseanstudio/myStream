@@ -3,7 +3,7 @@
 import SwiftUI
 
 /// The app's name as the bundle calls it.
-let appName = (Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String) ?? "Punktfunk"
+let appName = (Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String) ?? "myStream"
 
 struct PanelView: View {
     @Bindable var store: HostStore

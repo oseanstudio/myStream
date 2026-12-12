@@ -37,7 +37,7 @@ internal fun putLinkOnClipboard(context: Context, url: String): Boolean {
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         ?: return false
     return runCatching {
-        clipboard.setPrimaryClip(ClipData.newPlainText("Punktfunk link", url))
+        clipboard.setPrimaryClip(ClipData.newPlainText("myStream link", url))
     }.isSuccess
 }
 
@@ -132,7 +132,7 @@ internal fun launcherFileName(title: String): String {
         .replace(Regex("\\s+"), " ")
         .trim()
         .trimEnd('.')
-    return "${base.ifEmpty { "Punktfunk" }}.punktfunk"
+    return "${base.ifEmpty { "myStream" }}.punktfunk"
 }
 
 /** A launcher file is the link alone on one line: the format [linkFromLauncherFile] reads. */

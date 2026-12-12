@@ -219,7 +219,7 @@ mod tests {
         let msg = deeplink::parse("punktfunk://pair").unwrap_err().message();
         assert_eq!(
             msg,
-            "Pairing can't be done from a link \u{2014} pair the host in Punktfunk first."
+            "Pairing can't be done from a link \u{2014} pair the host in myStream first."
         );
         for s in [
             Screen::Home,
@@ -235,7 +235,7 @@ mod tests {
         let msg = deeplink::parse("https://example.com")
             .unwrap_err()
             .message();
-        assert_eq!(msg, "That isn't a Punktfunk link.");
+        assert_eq!(msg, "That isn't a myStream link.");
         assert_eq!(
             gate_link("https://example.com", &Screen::Home, false),
             LinkGate::Refuse(msg)

@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=Punktfunk Host service
+Name=myStream Host service
 Name[de]=Punktfunk-Host-Dienst
 Comment=Punktfunk streaming host — KWin virtual-output / input authorization
 Comment[de]=Punktfunk-Streaming-Host — Freigabe für virtuelle Ausgabe und Eingabe in KWin
