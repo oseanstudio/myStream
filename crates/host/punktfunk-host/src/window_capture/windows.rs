@@ -1,3 +1,5 @@
+mod icon;
+
 use pf_driver_proto::worker::WindowTarget;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -35,15 +37,26 @@ pub(super) fn catalog() -> Vec<App> {
         target,
     } in open_windows()
     {
-        let id = format!(
-            "win-app:{}",
-            hex::encode(Sha256::digest(image.to_lowercase()))
-        );
+        let id = app_id(&image);
         apps.entry(id.clone()).or_insert(App { id, title, target });
     }
     let mut apps: Vec<_> = apps.into_values().collect();
     apps.sort_by_cached_key(|app| app.title.to_lowercase());
     apps
+}
+
+fn app_id(image: &str) -> String {
+    format!(
+        "win-app:{}",
+        hex::encode(Sha256::digest(image.to_lowercase()))
+    )
+}
+
+pub(super) fn app_icon(id: &str) -> Option<Vec<u8>> {
+    let app = open_windows()
+        .into_iter()
+        .find(|app| app_id(&app.image) == id)?;
+    icon::png(std::path::Path::new(&app.image))
 }
 
 /// A Library title identifies an executable. Refuse it if several windows match.

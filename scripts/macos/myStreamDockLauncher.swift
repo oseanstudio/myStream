@@ -2,7 +2,17 @@ import AppKit
 
 @MainActor
 final class Launcher: NSObject, NSApplicationDelegate {
+    private var openingStream = false
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if let url = Bundle.main.url(forResource: "WindowsApp", withExtension: "icns"),
+           let icon = NSImage(contentsOf: url) {
+            NSApp.applicationIconImage = icon
+        }
+        openStream()
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
         openStream()
     }
 
@@ -12,6 +22,7 @@ final class Launcher: NSObject, NSApplicationDelegate {
     }
 
     private func openStream() {
+        guard !openingStream else { return }
         guard let text = Bundle.main.object(forInfoDictionaryKey: "StreamURL") as? String,
               let url = URL(string: text), url.scheme == "punktfunk",
               let app = myStream()
@@ -19,7 +30,10 @@ final class Launcher: NSObject, NSApplicationDelegate {
             NSApplication.shared.terminate(nil)
             return
         }
-        NSWorkspace.shared.open([url], withApplicationAt: app, configuration: .init(), completionHandler: nil)
+        openingStream = true
+        NSWorkspace.shared.open([url], withApplicationAt: app, configuration: .init()) { [weak self] _, _ in
+            Task { @MainActor in self?.openingStream = false }
+        }
     }
 
     private func myStream() -> URL? {

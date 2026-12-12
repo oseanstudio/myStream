@@ -4711,6 +4711,7 @@ dependencies = [
  "pf-vdisplay",
  "pf-win-display",
  "pf-zerocopy",
+ "png",
  "punktfunk-core",
  "punktfunk-ffi",
  "quinn",

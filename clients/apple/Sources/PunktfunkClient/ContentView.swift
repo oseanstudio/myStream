@@ -1287,7 +1287,9 @@ struct ContentView: View {
         let target = MacStreamTarget(hostID: host.id, sourceID: source.id, title: source.title)
         Task { @MainActor in
             do {
-                try await MacStreamDock.open(target)
+                let management = try? MgmtTarget.make(host: host).get()
+                let icon = if let management { try? await source.icon(to: management) } else { nil as Data? }
+                try await MacStreamDock.open(target, icon: icon)
             } catch {
                 deepLinkNotice = String(localized: L10n.appleStreamSourcesDockFailed)
                 openStreamWindow(id: MacStreamTarget.sceneID, value: target)

@@ -124,7 +124,8 @@ pub fn paired_may_access(method: &str, path: &str) -> bool {
                 | "/api/v1/library/page"
                 // When the library changes; the handler sends a device nothing else.
                 | "/api/v1/library/changes"
-        ) || path.starts_with("/api/v1/library/art/"))
+        ) || path.starts_with("/api/v1/library/art/")
+            || path_matches("/api/v1/stream-sources/{}/icon", path))
 }
 
 #[cfg(test)]

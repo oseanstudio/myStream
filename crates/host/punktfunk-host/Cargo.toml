@@ -242,6 +242,7 @@ zbus = { version = "5", default-features = false, features = ["tokio"] }
 pf-portal = { path = "../pf-portal" }
 
 [target.'cfg(target_os = "windows")'.dependencies]
+png = "0.18"
 windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_Security",
@@ -271,6 +272,7 @@ windows = { version = "0.62", features = [
     "Win32_Graphics_Direct3D11",
     "Win32_Graphics_Direct3D_Fxc",
     "Win32_Graphics_Gdi",
+    "Win32_Graphics_Imaging",
     "Win32_Graphics_Dwm",
     # Session-local user launches (interactive.rs) and the service's active-console host selection.
     "Win32_System_RemoteDesktop",

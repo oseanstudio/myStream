@@ -12,6 +12,14 @@ public struct StreamSource: Decodable, Identifiable, Sendable {
             }
     }
 
+    /// Icons belong to the same paired host and source as the selected window.
+    public func icon(to target: MgmtTarget) async throws -> Data? {
+        guard Self.isApp(id) else { return nil }
+        let response = try await LibraryClient.send("/api/v1/stream-sources/\(id)/icon", to: target)
+        guard response.status == 200, response.body.count <= 128 * 1024 else { return nil }
+        return response.body
+    }
+
     /// A missing route belongs to a host that connects through the regular desktop flow.
     public static func list(_ target: MgmtTarget) async throws -> [StreamSource]? {
         let response = try await LibraryClient.send("/api/v1/stream-sources", to: target)

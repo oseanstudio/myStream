@@ -1,6 +1,7 @@
 #if os(macOS)
 import AppKit
 import CryptoKit
+import ImageIO
 import PunktfunkKit
 import SwiftUI
 
@@ -86,12 +87,12 @@ struct MacStreamPicker: View {
 
 enum MacStreamDock {
     /// The bundle path derives from the paired host and app ID so a pinned icon survives renames.
-    static func open(_ target: MacStreamTarget) async throws {
-        let bundle = try makeLauncher(target)
+    static func open(_ target: MacStreamTarget, icon: Data?) async throws {
+        let bundle = try makeLauncher(target, icon: icon)
         _ = try await NSWorkspace.shared.openApplication(at: bundle, configuration: .init())
     }
 
-    private static func makeLauncher(_ target: MacStreamTarget) throws -> URL {
+    private static func makeLauncher(_ target: MacStreamTarget, icon: Data?) throws -> URL {
         let files = FileManager.default
         let root = try files.url(
             for: .applicationSupportDirectory, in: .userDomainMask,
@@ -102,7 +103,10 @@ enum MacStreamDock {
         let folder = root.appendingPathComponent(digest, isDirectory: true)
         if let existing = try? files.contentsOfDirectory(
             at: folder, includingPropertiesForKeys: nil, options: .skipsHiddenFiles
-        ).first(where: { $0.pathExtension == "app" }) { return existing }
+        ).first(where: { $0.pathExtension == "app" }) {
+            if let icon { try? updateIcon(icon, at: existing) }
+            return existing
+        }
         let title = String(String.UnicodeScalarView(target.title.unicodeScalars.prefix(DeepLinkLimits.name)))
         let forbidden = CharacterSet(charactersIn: "/:").union(.controlCharacters)
         let safeName = title.components(separatedBy: forbidden).joined(separator: " ")
@@ -114,7 +118,7 @@ enum MacStreamDock {
         let executable = contents.appendingPathComponent("MacOS", isDirectory: true)
         var link = DeepLink.connect(host: target.hostID, launchID: target.sourceID)
         link.name = label
-        let plist: [String: Any] = [
+        var plist: [String: Any] = [
             "CFBundleIdentifier": "io.unom.punktfunk.stream.\(digest)",
             "CFBundleExecutable": "myStreamDockLauncher",
             "CFBundleName": label,
@@ -129,14 +133,53 @@ enum MacStreamDock {
         let helper = Bundle.main.bundleURL
             .appendingPathComponent("Contents/Helpers/myStreamDockLauncher")
         try files.copyItem(at: helper, to: executable.appendingPathComponent("myStreamDockLauncher"))
-        let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
-        try data.write(to: contents.appendingPathComponent("Info.plist"))
+        if let icon, (try? writeIcon(icon, to: contents)) == true {
+            plist["CFBundleIconFile"] = "WindowsApp.icns"
+        }
+        try writeInfo(plist, at: contents.appendingPathComponent("Info.plist"))
         do {
             try files.moveItem(at: temporary, to: bundle)
         } catch where files.fileExists(atPath: bundle.path) {
             // Another window has already placed the same launcher.
         }
         return bundle
+    }
+
+    private static func updateIcon(_ icon: Data, at bundle: URL) throws {
+        let contents = bundle.appendingPathComponent("Contents", isDirectory: true)
+        let info = contents.appendingPathComponent("Info.plist")
+        let data = try Data(contentsOf: info)
+        guard var plist = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              try writeIcon(icon, to: contents) else { return }
+        if plist["CFBundleIconFile"] as? String != "WindowsApp.icns" {
+            plist["CFBundleIconFile"] = "WindowsApp.icns"
+            try writeInfo(plist, at: info)
+        }
+    }
+
+    private static func writeInfo(_ plist: [String: Any], at url: URL) throws {
+        let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+        try data.write(to: url, options: .atomic)
+    }
+
+    /// Decode only the small square PNG the Windows icon route serves.
+    private static func writeIcon(_ data: Data, to contents: URL) throws -> Bool {
+        guard data.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]),
+              let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any],
+              properties[kCGImagePropertyPixelWidth as String] as? Int == 128,
+              properties[kCGImagePropertyPixelHeight as String] as? Int == 128,
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return false }
+        let icon = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(icon, "com.apple.icns" as CFString, 1, nil)
+        else { return false }
+        CGImageDestinationAddImage(destination, image, nil)
+        guard CGImageDestinationFinalize(destination) else { return false }
+
+        let resources = contents.appendingPathComponent("Resources", isDirectory: true)
+        try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)
+        try (icon as Data).write(to: resources.appendingPathComponent("WindowsApp.icns"), options: .atomic)
+        return true
     }
 }
 #endif

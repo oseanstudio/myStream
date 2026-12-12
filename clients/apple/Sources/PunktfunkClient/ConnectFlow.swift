@@ -403,6 +403,12 @@ struct ConnectFlow {
             // whole session, so nothing downstream can apply a preset to half of it.
             var effective = EffectiveSettings.resolve(
                 host: host, selection: preset, launch: launchID, catalog: presets.catalog)
+            #if os(macOS)
+            if launchID.map(StreamSource.isApp) == true {
+                effective.fullscreenWhileStreaming = false
+                effective.screens = SettingDefault.screens
+            }
+            #endif
             if let hdr = overrides?.hdr { effective.hdrEnabled = hdr }
             if let pad = overrides?.gamepad.flatMap(PunktfunkConnection.GamepadType.init(name:)) {
                 effective.gamepadType = Int(pad.rawValue)

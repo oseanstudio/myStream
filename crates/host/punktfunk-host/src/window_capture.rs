@@ -75,6 +75,31 @@ pub(crate) async fn list(
     StatusCode::SERVICE_UNAVAILABLE.into_response()
 }
 
+/// Serve the selected app icon on the paired source-selection lane.
+pub(crate) async fn icon(
+    axum::Extension(lane): axum::Extension<crate::mgmt::auth::AuthLane>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+) -> axum::response::Response {
+    use axum::{
+        http::{header, StatusCode},
+        response::IntoResponse,
+    };
+    if !remote() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    if !matches!(lane, crate::mgmt::auth::AuthLane::Cert) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    if !preview_source(&id) || id.len() != 72 {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    #[cfg(windows)]
+    if let Ok(Some(png)) = tokio::task::spawn_blocking(move || windows::app_icon(&id)).await {
+        return ([(header::CONTENT_TYPE, "image/png")], png).into_response();
+    }
+    StatusCode::NOT_FOUND.into_response()
+}
+
 #[cfg(windows)]
 mod windows;
 

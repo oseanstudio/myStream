@@ -418,6 +418,10 @@ fn app(
             "/api/v1/stream-sources",
             axum::routing::get(crate::window_capture::list),
         )
+        .route(
+            "/api/v1/stream-sources/{id}/icon",
+            axum::routing::get(crate::window_capture::icon),
+        )
         .route_layer(middleware::from_fn_with_state(
             shared.clone(),
             own_account::gate,
