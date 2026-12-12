@@ -170,8 +170,8 @@ enum MacStreamDock {
               properties[kCGImagePropertyPixelWidth as String] as? Int == 128,
               properties[kCGImagePropertyPixelHeight as String] as? Int == 128,
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return false }
-        let icon = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(icon, "com.apple.icns" as CFString, 1, nil)
+        guard let icon = CFDataCreateMutable(nil, 0),
+              let destination = CGImageDestinationCreateWithData(icon, "com.apple.icns" as CFString, 1, nil)
         else { return false }
         CGImageDestinationAddImage(destination, image, nil)
         guard CGImageDestinationFinalize(destination) else { return false }
