@@ -280,7 +280,7 @@ internal sealed class PreviewForm : Form
         BeginInvoke((Action)(async delegate {
             timer.Start();
             if (!startInTray) OpenClient();
-            if (!systemHost) await StartHost(armPin: !startInTray);
+            await StartHost(armPin: !startInTray && !systemHost);
         }));
     }
 
