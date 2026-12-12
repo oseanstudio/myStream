@@ -58,6 +58,11 @@ pub(super) struct BuildRequest {
     pub(super) wire_seq_base: u32,
     /// The session's screen this build shows, `0` the first ([`super::screens`]).
     pub(super) screen: u8,
+    /// Whose screen the display is acquired for: the session's
+    /// [`client_fp`](crate::vdisplay::SessionParams::client_fp).
+    pub(super) who: Option<[u8; 32]>,
+    /// The glass the client shows this screen on ([`crate::vdisplay::SessionParams::glass`]).
+    pub(super) glass: crate::vdisplay::Glass,
 }
 
 /// The session a Welcome-time [`prepare_display`] builds for, as the handshake settled it.
@@ -116,10 +121,8 @@ pub(super) fn plan_for(
     )
     .mirroring(tenure.mirrors());
     // After resolve: a self-painting gamescope node would otherwise get a second XFixes pointer.
-    plan.gamescope_cursor = crate::session_plan::gamescope_cursor_for(
-        compositor == pf_vdisplay::Compositor::Gamescope,
-        route,
-    );
+    plan.gamescope_cursor =
+        crate::session_plan::gamescope_cursor_for(compositor.pointer().has_own_seat(), route);
     plan.sdr10_native = crate::session_plan::sdr10_native_for(&plan, compositor, route);
     plan.studio_asked = terms.studio_asked;
     plan.pyrowave_bpp = terms.pyrowave_bpp;
@@ -153,10 +156,10 @@ pub(in crate::native) fn prepare_display(
     let (_, metadata_composite) = super::cursor::composite_plan(
         &plan,
         terms.cursor_forward,
-        compositor == pf_vdisplay::Compositor::Gamescope,
+        !compositor.pointer().carries_metadata(),
     );
     let mut vd = crate::vdisplay::open_for(compositor, client_identity, terms.wanted.clone())?;
-    crate::vdisplay::SessionParams {
+    let params = crate::vdisplay::SessionParams {
         screen: terms.wanted.clone(),
         topology: terms.topology,
         client_fp: client_identity,
@@ -172,8 +175,8 @@ pub(in crate::native) fn prepare_display(
         launch: None,
         route: None,
         isolation: None,
-    }
-    .apply(&mut *vd);
+    };
+    params.apply(&mut *vd);
     let mode = terms.intent.mode();
     let _idd_setup_guard = crate::windows::idd::setup_guard(
         plan.capture,
@@ -191,6 +194,8 @@ pub(in crate::native) fn prepare_display(
         plan,
         wire_seq_base: 0,
         screen: 0,
+        who: params.client_fp,
+        glass: params.glass(),
         terms,
     };
     let pipeline = build_pipeline_with_retry(&mut vd, &req, quit, stop, None, 1..=8, Some(trace))?;
@@ -274,8 +279,15 @@ pub(super) fn build_pipeline_with_retry(
         crate::session_plan::CaptureBackend::IddPush
     ) {
         Some(
-            vd.create(display_mode_for(req.intent.mode(), vd.kind()))
-                .context("acquire virtual output for the session (retry-hold lease)")?,
+            crate::vdisplay::registry::acquire(
+                vd,
+                display_mode_for(req.intent.mode(), vd.kind()),
+                req.who,
+                req.glass,
+                quit.clone(),
+                None,
+            )
+            .context("acquire virtual output for the session (retry-hold lease)")?,
         )
     } else {
         None
@@ -412,15 +424,16 @@ pub(super) fn is_permanent_build_error(chain: &str) -> bool {
 /// Session mode with refresh × the display multiple ([`HostConfig::vdisplay_hz_mult_for`]) for
 /// a display of `kind`. Wire rate is still [`stream_mhz`]. DWM composes on the display's own
 /// fixed tick, which the automatic multiple is for; KWin's unpaced cast records each commit, so
-/// it gets none. gamescope's own display paints on the game's commit, so a multiple would only
-/// raise its frame limit: none there, set or not. A mirror of a gamescope head takes one.
+/// it gets none. A display of its own that is the game's one output (gamescope) paints on the
+/// game's commit, so a multiple would only raise its frame limit: none there, set or not. A
+/// mirror of that head takes one.
 ///
 /// [`HostConfig::vdisplay_hz_mult_for`]: pf_host_config::HostConfig::vdisplay_hz_mult_for
 pub(super) fn display_mode_for(
     session: punktfunk_core::Mode,
     kind: pf_vdisplay::DisplayKind,
 ) -> punktfunk_core::Mode {
-    let mult = if kind == pf_vdisplay::DisplayKind::Own(pf_vdisplay::Compositor::Gamescope) {
+    let mult = if matches!(kind, pf_vdisplay::DisplayKind::Own(c) if c.output().is_the_game()) {
         1
     } else {
         pf_host_config::config().vdisplay_hz_mult_for(session.refresh_hz, cfg!(windows))
@@ -481,11 +494,6 @@ pub(in crate::native) fn whole_hz(mhz: u32) -> u32 {
 /// One frame at `mhz`.
 pub(in crate::native) fn frame_interval(mhz: u32) -> std::time::Duration {
     std::time::Duration::from_nanos(punktfunk_core::config::millihz_period_ns(mhz))
-}
-
-/// The virtual display is gamescope's own: it paints on the game's commit.
-pub(super) fn is_gamescope(vd: &dyn crate::vdisplay::VirtualDisplay) -> bool {
-    vd.kind() == pf_vdisplay::DisplayKind::Own(pf_vdisplay::Compositor::Gamescope)
 }
 
 /// Log a display that runs below the rate the session asked. A mirrored head
@@ -652,8 +660,15 @@ pub(super) fn build_pipeline(
     let display_mode = display_mode_for(req.intent.mode(), vd.kind());
     #[cfg(target_os = "linux")]
     crate::capture::prewarm_fused_convert(&req.terms.encoder);
-    let vout = crate::vdisplay::registry::acquire(vd, display_mode, quit.clone(), supersedes)
-        .context("create virtual output")?;
+    let vout = crate::vdisplay::registry::acquire(
+        vd,
+        display_mode,
+        req.who,
+        req.glass,
+        quit.clone(),
+        supersedes,
+    )
+    .context("create virtual output")?;
     if let Some(t) = trace {
         t.mark("display_acquired");
     }
@@ -681,6 +696,18 @@ pub(super) fn reattach_pipeline(
     )
 }
 
+/// The producer a `kind` display is captured as. A mirrored KWin head is still KWin's stream:
+/// its id 0 hides the pointer. A mirrored gamescope head is captured as Other.
+#[cfg(target_os = "linux")]
+fn producer_of(kind: pf_vdisplay::DisplayKind) -> pf_capture::Producer {
+    match pf_capture::Producer::of(kind.compositor()) {
+        pf_capture::Producer::Gamescope if matches!(kind, pf_vdisplay::DisplayKind::Mirror(_)) => {
+            pf_capture::Producer::Other
+        }
+        producer => producer,
+    }
+}
+
 /// Capture + encoder on an acquired output. Consumes `vout`: the capturer owns its keepalive.
 fn attach_pipeline(
     vd: &mut Box<dyn crate::vdisplay::VirtualDisplay>,
@@ -700,6 +727,8 @@ fn attach_pipeline(
         plan,
         wire_seq_base,
         screen,
+        who: _,
+        glass: _,
     } = *req;
     let (encoder, pyrowave_max_kbps, client_hdr) =
         (&terms.encoder, terms.pyrowave_max_kbps, terms.client_hdr());
@@ -727,9 +756,10 @@ fn attach_pipeline(
             "session rate with a fraction"
         );
     }
-    // A mirrored KWin head is still KWin's stream: its id 0 hides the pointer.
-    let cursor_id0_hides = vd.kind().compositor() == pf_vdisplay::Compositor::Kwin;
-    let producer_is_gamescope = is_gamescope(vd.as_ref());
+    #[cfg(target_os = "linux")]
+    let producer = producer_of(vd.kind());
+    #[cfg(not(target_os = "linux"))]
+    let _ = vd;
     let mut capturer = crate::capture::capture_virtual_output(
         vout,
         crate::capture::VirtualCaptureRequest {
@@ -737,8 +767,8 @@ fn attach_pipeline(
             codec: Some(plan.codec),
             encoder: encoder.clone(),
             capture: plan.capture,
-            kwin: cursor_id0_hides,
-            gamescope: producer_is_gamescope,
+            #[cfg(target_os = "linux")]
+            producer,
             stream_hz: built.hz(),
             screen,
             gamescope_cursor: plan.gamescope_cursor,

@@ -330,7 +330,7 @@ impl ScreenSet {
     /// Run exactly the screens `list` names past the first, as [`Self::plan`] says, each at the
     /// view its own [`screen_intent`] keeps. A stopped loop retires: [`Self::poll`] reaps it once
     /// its thread ends. A kept loop takes the list's record, and places its display again when
-    /// the client moved it against the first. On gamescope, which has one output, every start
+    /// the client moved it against the first. On the game's one output (gamescope) every start
     /// waits in `pending` instead; [`Self::rebase`] onto a desktop starts them.
     fn apply(&mut self, list: Vec<Screen>) {
         let Some(base) = self.base.clone() else {
@@ -380,7 +380,7 @@ impl ScreenSet {
             h.ask = now;
         }
         self.pending = plan.wait;
-        if base.compositor == crate::vdisplay::Compositor::Gamescope {
+        if base.compositor.output().is_the_game() {
             self.pending.extend(plan.start);
         } else {
             for w in plan.start {
@@ -697,6 +697,8 @@ fn run_screen(base: ScreenBase, mut run: ScreenRun) {
                 plan,
                 wire_seq_base: au_seq,
                 screen: run.index,
+                who: params.client_fp,
+                glass: params.glass(),
             };
             build_pipeline_with_retry(&mut vd, &req, &quit, &run.stop, None, 1..=4, None)
         };

@@ -66,22 +66,19 @@ mod linux {
                 "METADATA (out-of-band)"
             }
         );
+        let mode = pf_vdisplay::Mode {
+            width: W,
+            height: H,
+            refresh_hz: 60,
+            refresh_mhz: 0,
+        };
         let vout = vd
-            .create(pf_vdisplay::Mode {
-                width: W,
-                height: H,
-                refresh_hz: 60,
-                refresh_mhz: 0,
-            })
+            .create(&pf_vdisplay::Screen::without_client(vd.kind(), mode))
             .context("create the virtual output")?;
         println!("cursor-probe: node_id = {}", vout.node_id);
 
         // Encode-backend facts don't matter to the metadata question; all-off = CPU-friendly.
-        let producer = match compositor {
-            pf_vdisplay::Compositor::Kwin => pf_capture::Producer::Kwin,
-            pf_vdisplay::Compositor::Gamescope => pf_capture::Producer::Gamescope,
-            _ => pf_capture::Producer::Other,
-        };
+        let producer = pf_capture::Producer::of(compositor);
         let mut cap = pf_capture::open_virtual_output(
             vout.remote_fd,
             vout.node_id,

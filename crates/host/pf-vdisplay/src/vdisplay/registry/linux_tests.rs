@@ -47,7 +47,15 @@ fn in_child(test: &str, env: &[(&str, &str)], body: fn()) {
 
 fn acquire(fake: &FakeDisplay, mode: Mode, quit_now: bool) -> VirtualOutput {
     let quit = Arc::new(AtomicBool::new(quit_now));
-    registry::acquire(&mut fake.boxed(), mode, quit, None).expect("acquire")
+    registry::acquire(
+        &mut fake.boxed(),
+        mode,
+        None,
+        crate::Glass::default(),
+        quit,
+        None,
+    )
+    .expect("acquire")
 }
 
 /// Backend and lifecycle of every pooled display, in pool order.
@@ -214,7 +222,15 @@ fn a_failed_first_cast_pairs_created_with_released() {
         });
         log_events(&fake);
         let quit = Arc::new(AtomicBool::new(false));
-        assert!(registry::acquire(&mut fake.boxed(), MODE, quit, None).is_err());
+        assert!(registry::acquire(
+            &mut fake.boxed(),
+            MODE,
+            None,
+            crate::Glass::default(),
+            quit,
+            None
+        )
+        .is_err());
         let notes: Vec<Call> = fake
             .take_calls()
             .into_iter()
@@ -666,9 +682,16 @@ fn a_create_that_fails_mid_group_leaves_the_group_as_it_was() {
 
         fake.script(|s| s.fail_create = Some("the compositor refused the output"));
         let quit = Arc::new(AtomicBool::new(false));
-        let err = registry::acquire(&mut fake.boxed(), MODE, quit, None)
-            .err()
-            .expect("the create fails");
+        let err = registry::acquire(
+            &mut fake.boxed(),
+            MODE,
+            None,
+            crate::Glass::default(),
+            quit,
+            None,
+        )
+        .err()
+        .expect("the create fails");
         assert_eq!(err.to_string(), "the compositor refused the output");
         let mut want = created(false, MODE);
         want.pop();
@@ -713,6 +736,49 @@ fn a_kept_display_is_reused_without_a_create() {
         assert_ne!(again.pool_gen, first_gen, "a reuse re-stamps the lease");
         assert_eq!(pool(), [("kwin", lifecycle::State::Active { refs: 1 })]);
     });
+}
+
+/// Each backend call an acquire makes hands on the client's glass: the create, a kept
+/// display's rejoin, and a kept display's move to a new mode.
+#[test]
+fn an_acquire_hands_the_backend_the_clients_glass() {
+    in_child(
+        "an_acquire_hands_the_backend_the_clients_glass",
+        KEPT,
+        || {
+            let fake = FakeDisplay::new("kwin");
+            fake.script(|s| {
+                s.can_resize = true;
+                s.resizes = true;
+            });
+            let on = |mm| crate::Glass {
+                picture: Some(mm),
+                monitor: Some((598, 336)),
+            };
+            let quit = || Arc::new(AtomicBool::new(false));
+            let handed = |mode, glass| {
+                let out = registry::acquire(&mut fake.boxed(), mode, None, glass, quit(), None);
+                drop(out.expect("acquire"));
+                let last = fake.take_calls().into_iter().find(|c| {
+                    matches!(
+                        c,
+                        Call::Create(_) | Call::RejoinKept(_) | Call::ResizeKept(..)
+                    )
+                });
+                (last, fake.glass())
+            };
+            let made = handed(MODE, on((286, 179)));
+            assert_eq!(made, (Some(Call::Create(MODE)), Some(on((286, 179)))));
+            let rejoined = handed(MODE, on((143, 90)));
+            assert_eq!(
+                rejoined,
+                (Some(Call::RejoinKept(None)), Some(on((143, 90))))
+            );
+            let resized = handed(SMALL, on((344, 215)));
+            let want = Some(Call::ResizeKept(None, SMALL));
+            assert_eq!(resized, (want, Some(on((344, 215)))));
+        },
+    );
 }
 
 /// A kept display whose compositor is gone is torn down, restore first, and the
@@ -1238,7 +1304,15 @@ fn a_mode_switch_successor_takes_the_group_from_the_display_it_replaces() {
 
         fake.script(|s| s.restore = false);
         let quit = Arc::new(AtomicBool::new(false));
-        let new = registry::acquire(&mut fake.boxed(), SMALL, quit, Some(old_gen)).expect("create");
+        let new = registry::acquire(
+            &mut fake.boxed(),
+            SMALL,
+            None,
+            crate::Glass::default(),
+            quit,
+            Some(old_gen),
+        )
+        .expect("create");
         assert_eq!(fake.take_calls(), created(true, SMALL));
         // The old lease drop looks like a disconnect, so the display lingers.
         drop(old);
@@ -1276,8 +1350,15 @@ fn a_lone_joiners_mode_switch_leaves_one_display_of_its_own() {
 
             joiner.script(|s| s.join_live = false);
             let quit = Arc::new(AtomicBool::new(false));
-            let own = registry::acquire(&mut joiner.boxed(), QHD, quit, Some(generation))
-                .expect("its own display");
+            let own = registry::acquire(
+                &mut joiner.boxed(),
+                QHD,
+                None,
+                crate::Glass::default(),
+                quit,
+                Some(generation),
+            )
+            .expect("its own display");
             drop(joined);
             registry::retire(generation);
             assert_eq!(modes(), [QHD]);
@@ -1442,6 +1523,131 @@ fn serve_screen(fake: &FakeDisplay, k: u8, shared: bool) {
     });
 }
 
+/// The line a compositor that does not place logs for a layout it can't apply.
+const NOT_APPLIED: &str = "display layout not applied";
+
+/// A compositor whose row does not place keeps its own layout. Its display opens as it would
+/// without the console's pin, and the log says once that the pin did not apply.
+#[test]
+fn a_saved_layout_a_compositor_will_not_place_is_said_once() {
+    let name = "a_saved_layout_a_compositor_will_not_place_is_said_once";
+    in_child(name, &[], || {
+        std::fs::write(
+            pf_paths::config_dir().join("display-settings.json"),
+            br#"{"layout":{"mode":"manual","positions":{"1":{"x":1920,"y":0}}}}"#,
+        )
+        .unwrap();
+        let fake = FakeDisplay::new("mango");
+        fake.script(|s| s.identity_slot = Some(1));
+        let (first, said) = crate::fake::logged(|| acquire(&fake, MODE, false));
+        assert_eq!(said.matches(NOT_APPLIED).count(), 1, "{said}");
+        assert!(said.contains("INFO"), "{said}");
+        assert!(said.contains(r#"backend="mango""#), "{said}");
+        assert!(said.contains(r#"asked="a saved layout""#), "{said}");
+        assert!(said.contains("places its own outputs"), "{said}");
+        assert_eq!(fake.take_calls(), created(true, MODE));
+        assert_eq!(modes(), [MODE]);
+
+        fake.script(|s| s.identity_slot = Some(2));
+        let (_second, said) = crate::fake::logged(|| acquire(&fake, MODE, false));
+        assert!(said.is_empty(), "once per backend: {said}");
+        assert_eq!(
+            modes(),
+            [MODE, MODE],
+            "the second display was made, not reused"
+        );
+        drop(first);
+    });
+}
+
+/// With no pin and one screen, a compositor that does not place has nothing to say. A client's
+/// second screen is the arrangement it would have been asked for.
+#[test]
+fn a_client_arrangement_a_compositor_will_not_place_is_said_once() {
+    let name = "a_client_arrangement_a_compositor_will_not_place_is_said_once";
+    in_child(name, &[], || {
+        note_two(0, 1080);
+        let fake = FakeDisplay::new("mango");
+        serve_screen(&fake, 0, true);
+        let (_first, said) = crate::fake::logged(|| acquire(&fake, MODE, false));
+        assert!(
+            !said.contains(NOT_APPLIED),
+            "one display, nothing to arrange: {said}"
+        );
+
+        serve_screen(&fake, 1, true);
+        let (_second, said) = crate::fake::logged(|| acquire(&fake, MODE, false));
+        assert_eq!(said.matches(NOT_APPLIED).count(), 1, "{said}");
+        assert!(
+            said.contains(r#"asked="a client's screen arrangement""#),
+            "{said}"
+        );
+        assert!(!fake
+            .calls()
+            .iter()
+            .any(|c| matches!(c, Call::PlaceHeads(_))));
+        assert_eq!(modes(), [MODE, MODE]);
+
+        let (_third, said) = crate::fake::logged(|| acquire(&fake, MODE, false));
+        assert!(!said.contains(NOT_APPLIED), "once per backend: {said}");
+    });
+}
+
+/// An `exclusive` create on a compositor that lights its darkened heads again on a config
+/// reload, with nothing watching for one, is said once per backend. A compositor the host
+/// watches, or any other topology, says nothing, and no display differs.
+#[test]
+fn a_reload_that_relights_a_darkened_desk_is_said_once() {
+    let name = "a_reload_that_relights_a_darkened_desk_is_said_once";
+    in_child(name, &[], || {
+        let serving = |backend: &'static str, topology| {
+            let fake = FakeDisplay::new(backend);
+            fake.script(|s| s.topology = Some(topology));
+            fake
+        };
+        use crate::policy::Topology::{Exclusive, Extend};
+        let extend = serving("mango", Extend);
+        let (_lit, said) = crate::fake::logged(|| acquire(&extend, MODE, false));
+        assert!(said.is_empty(), "extend darkens nothing: {said}");
+
+        let mango = serving("mango", Exclusive);
+        mango.script(|s| s.identity_slot = Some(1));
+        let (_first, said) = crate::fake::logged(|| acquire(&mango, QHD, false));
+        assert_eq!(
+            said.matches("not kept across a config reload").count(),
+            1,
+            "{said}"
+        );
+        assert!(said.contains("INFO"), "{said}");
+        assert!(said.contains(r#"backend="mango""#), "{said}");
+        assert!(said.contains("nothing watches for one"), "{said}");
+        assert_eq!(mango.take_calls(), created(false, QHD));
+
+        mango.script(|s| s.identity_slot = Some(2));
+        let (_second, said) = crate::fake::logged(|| acquire(&mango, UHD, false));
+        assert!(!said.contains(NOT_APPLIED), "once per backend: {said}");
+        assert_eq!(modes(), [MODE, QHD, UHD]);
+
+        let umbriel = serving("umbriel", Exclusive);
+        let (_third, said) = crate::fake::logged(|| acquire(&umbriel, MODE, false));
+        assert_eq!(
+            said.matches("not kept across a config reload").count(),
+            1,
+            "{said}"
+        );
+        assert!(said.contains(r#"backend="umbriel""#), "{said}");
+
+        for backend in ["hyprland", "kwin"] {
+            let watched = serving(backend, Exclusive);
+            let (_held, said) = crate::fake::logged(|| acquire(&watched, MODE, false));
+            assert!(
+                said.is_empty(),
+                "{backend} is watched or has no reload: {said}"
+            );
+        }
+    });
+}
+
 /// Under a shared identity no display has a slot: the client's screens are still told apart
 /// and arranged.
 #[test]
@@ -1594,5 +1800,166 @@ fn the_record_waits_for_every_screen_to_show() {
         let mut heads = Vec::new();
         fake.script(|s| heads = s.heads.iter().map(|h| (h.x, h.y)).collect());
         assert_eq!(heads, [(0, 0), (0, 1080)]);
+    });
+}
+
+/// A desktop compositor restart drains a display a joiner shares. When the joiner's session
+/// rebuilds first, it finds nothing to join and makes a display of its own, and the owner's
+/// session then makes another: two displays where there was one. An accident: the join the
+/// operator chose holds only while the owner's display stands.
+#[test]
+fn a_compositor_restart_under_a_joined_display() {
+    in_child("a_compositor_restart_under_a_joined_display", &[], || {
+        let owner = FakeDisplay::new("kwin");
+        owner.script(|s| s.output_name = Some("Virtual-1"));
+        let owned = acquire(&owner, MODE, false);
+        let joiner = FakeDisplay::new("kwin");
+        joiner.script(|s| s.join_live = true);
+        let joined = acquire(&joiner, MODE, false);
+        assert_eq!(joined.pool_gen, owned.pool_gen);
+
+        crate::session::bump_session_epoch();
+        registry::invalidate_backend("kwin");
+        assert!(pool().is_empty());
+        drop((owned, joined));
+        joiner.take_calls();
+        let _joiner = acquire(&joiner, MODE, false);
+        assert!(joiner.take_calls().contains(&Call::Create(MODE)));
+        let _owner = acquire(&owner, MODE, false);
+        let active = ("kwin", lifecycle::State::Active { refs: 1 });
+        assert_eq!(pool(), [active, active]);
+    });
+}
+
+/// A mode switch between a config reload and the reaper's tick. The new display's own pass
+/// restores, since the reload is pending: the display that stays goes back to its recorded place,
+/// and the new one takes the place the reload left the replaced one at, read live. Both land on
+/// the origin. An accident: a restore means the replaced display's recorded place.
+#[test]
+fn a_mode_switch_during_a_pending_reload() {
+    in_child("a_mode_switch_during_a_pending_reload", KEPT, || {
+        let (fake, [_stays, leaves]) = sway_two_in_a_row();
+        let leaving = leaves.pool_gen.expect("pooled");
+        swapped_by_a_reload(&fake);
+        registry::reloaded("wlroots");
+        fake.script(|s| {
+            s.output_name = Some("HEADLESS-c");
+            let c = head("HEADLESS-c", 3840, 0);
+            s.heads.push(crate::monitors::PhysicalMonitor {
+                width: SMALL.width,
+                height: SMALL.height,
+                ..c
+            });
+        });
+        let quit = Arc::new(AtomicBool::new(false));
+        let _new = registry::acquire(
+            &mut fake.boxed(),
+            SMALL,
+            None,
+            crate::Glass::default(),
+            quit,
+            Some(leaving),
+        )
+        .expect("create");
+        drop(leaves);
+        registry::retire(leaving);
+        assert_eq!(places(), [(0, 0), (0, 0)]);
+    });
+}
+
+/// A config reload lights a monitor `topology: exclusive` switched off, while the group holds
+/// only kept displays. The reaper's pass switches it off again, with nobody streaming. Wanted: a
+/// group with an exclusive member keeps the monitors off until it empties, kept members included.
+#[test]
+fn a_reload_with_only_kept_displays() {
+    in_child("a_reload_with_only_kept_displays", KEPT, || {
+        let fake = FakeDisplay::new("wlroots");
+        fake.serve_by_name();
+        fake.script(|s| {
+            s.placing = crate::Placing::Registry;
+            s.output_name = Some("HEADLESS-a");
+            s.heads.push(head("HEADLESS-a", 0, 0));
+            let monitor = head("DP-1", 1920, 0);
+            s.heads.push(crate::monitors::PhysicalMonitor {
+                managed: false,
+                ..monitor
+            });
+            s.undo = Some(Undo::EnableHeads {
+                heads: vec![Head {
+                    name: "DP-1".into(),
+                    mode: None,
+                    at: None,
+                    asleep: false,
+                }],
+            });
+        });
+        drop(acquire(&fake, MODE, false));
+        assert!(matches!(
+            pool().as_slice(),
+            [("wlroots", lifecycle::State::Lingering { .. })]
+        ));
+        fake.take_calls();
+        registry::reloaded("wlroots");
+        arrange::recheck();
+        let off = |c: &Call| matches!(c, Call::DisableHead(_));
+        let calls: Vec<Call> = fake.take_calls().into_iter().filter(off).collect();
+        assert_eq!(calls, [Call::DisableHead("DP-1".into())]);
+    });
+}
+
+/// A switch to Game Mode drains the desktop's displays. Only a live display keeps its device's
+/// identity slot out of the least-recently-used pick, so with every slot taken, a device that
+/// connects meanwhile takes the slot of the device in Game Mode, and that device comes back on
+/// another slot: the desktop's saved setup for its display no longer applies. An accident, met
+/// only with all fifteen slots taken.
+#[test]
+fn a_device_back_from_game_mode_and_its_slot() {
+    in_child("a_device_back_from_game_mode_and_its_slot", &[], || {
+        let first = owned_by(1);
+        assert_eq!(first.last_identity_slot(), Some(1));
+        let shown = acquire(&first, MODE, false);
+        for n in 2..=15 {
+            owned_by(n);
+        }
+        crate::session::bump_session_epoch();
+        registry::invalidate_backend("kwin");
+        drop(shown);
+
+        let other = owned_by(16);
+        assert_eq!(other.last_identity_slot(), Some(1));
+        let _other = acquire(&other, MODE, false);
+        let back = owned_by(1);
+        assert_eq!(back.last_identity_slot(), Some(2));
+    });
+}
+
+/// A kept display a resize moved to another mode is reported at the rate the session asked for.
+/// The rate its create reported is dropped and `resize_kept` answers no rate, so a gamescope
+/// that runs whole hertz, asked for 59.94, is reported at 59.94. An accident: the capture is
+/// told a rate the compositor does not run.
+#[test]
+fn a_resized_kept_display_and_its_rate() {
+    in_child("a_resized_kept_display_and_its_rate", KEPT, || {
+        let fake = spawning("gamescope");
+        fake.script(|s| {
+            s.can_resize = true;
+            s.resizes = true;
+            s.refresh_mhz = Some(60_000);
+        });
+        let fractional = Mode {
+            refresh_mhz: 59_940,
+            ..SMALL
+        };
+        assert!(registry::park(&mut fake.boxed(), MODE).expect("park"));
+        let out = acquire(&fake, MODE, false);
+        assert_eq!(
+            out.refresh_mhz,
+            Some(60_000),
+            "the rate its create reported"
+        );
+        drop(out);
+        let out = acquire(&fake, fractional, false);
+        assert!(fake.calls().contains(&Call::ResizeKept(None, fractional)));
+        assert_eq!(out.refresh_mhz, Some(59_940));
     });
 }

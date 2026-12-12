@@ -656,7 +656,8 @@ pub fn mirror_test(args: &[String]) -> Result<()> {
         refresh_hz: 60,
         refresh_mhz: 0,
     };
-    let vout = vd.create(mode).context("open the mirror display")?;
+    let screen = crate::vdisplay::Screen::without_client(vd.kind(), mode);
+    let vout = vd.create(&screen).context("open the mirror display")?;
     println!(
         "mirror-test: node_id={} preferred={:?} ownership={:?}",
         vout.node_id, vout.preferred_mode, vout.ownership
@@ -676,8 +677,7 @@ pub fn mirror_test(args: &[String]) -> Result<()> {
             codec: None,
             encoder: crate::encode::resolve(),
             capture: crate::session_plan::CaptureBackend::resolve(true),
-            kwin: compositor == crate::vdisplay::Compositor::Kwin,
-            gamescope: compositor == crate::vdisplay::Compositor::Gamescope,
+            producer: pf_capture::Producer::of(compositor),
             stream_hz: mode.refresh_hz,
             screen: 0,
             gamescope_cursor: false,

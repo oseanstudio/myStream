@@ -235,7 +235,13 @@ async fn display_settings_surface() {
     assert!(enforced.contains(&"topology"));
     assert!(enforced.contains(&"mode_conflict"));
     assert!(enforced.contains(&"identity"));
-    assert_eq!(enforced.contains(&"layout"), cfg!(not(target_os = "macos")));
+    // A layout acts where a backend places: always on Windows, never on macOS, and on Linux
+    // where an available compositor's row does.
+    #[cfg(target_os = "linux")]
+    let lays_out = crate::mgmt::display::any_places(&crate::vdisplay::available());
+    #[cfg(not(target_os = "linux"))]
+    let lays_out = cfg!(not(target_os = "macos"));
+    assert_eq!(enforced.contains(&"layout"), lays_out);
     // The console renders this list verbatim and hides anything absent from it
     // (design/web-console-overhaul.md D1), so a name here is a control an operator can
     // click. A build that cannot act on a field must not advertise it.
@@ -432,13 +438,9 @@ fn a_host_wide_put_keeps_every_key_it_omits() {
         keep_alive: KeepAlive::Duration { seconds: 30 },
         ..DisplayPolicy::default()
     };
-    stored.clients.insert(
-        "aa11".into(),
-        ClientOverlay {
-            keep_alive: Some(KeepAlive::Forever),
-            ..ClientOverlay::default()
-        },
-    );
+    let mut kept = ClientOverlay::default();
+    kept.keep_alive = Some(KeepAlive::Forever);
+    stored.clients.insert("aa11".into(), kept);
     let stored = stored.sanitized();
 
     assert_eq!(
@@ -615,11 +617,9 @@ async fn a_device_writes_only_its_own_pick() {
 
     let (screen, topology) =
         pick(json!({"screen": {"monitor": "HDMI-A-1"}, "topology": "primary"}));
-    let mut row = ClientOverlay {
-        keep_alive: Some(KeepAlive::Forever),
-        topology: Some(Topology::Exclusive),
-        ..ClientOverlay::default()
-    };
+    let mut row = ClientOverlay::default();
+    row.keep_alive = Some(KeepAlive::Forever);
+    row.topology = Some(Topology::Exclusive);
     row.set_device_pick(screen, topology);
     assert_eq!(
         row.keep_alive,
@@ -629,6 +629,22 @@ async fn a_device_writes_only_its_own_pick() {
     assert_eq!(row.topology, None, "a monitor drops the topology");
     assert_eq!(row.set_by, Some(SetBy::Device));
     assert_eq!(row.capture_monitor.as_deref(), Some("HDMI-A-1"));
+}
+
+/// The console's layout is offered on Linux only where an available compositor's row places:
+/// mango and gamescope place their own outputs, so alone or together they leave it out.
+#[test]
+fn the_layout_is_offered_only_where_a_backend_places() {
+    use crate::mgmt::display::any_places;
+    use crate::vdisplay::Compositor::{Gamescope, Hyprland, Kwin, Mango, Mutter, Umbriel};
+    assert!(!any_places(&[]), "no compositor");
+    assert!(!any_places(&[Mango]), "mango alone");
+    assert!(!any_places(&[Gamescope]), "gamescope alone");
+    assert!(!any_places(&[Mango, Gamescope]), "mango with gamescope");
+    assert!(any_places(&[Kwin, Gamescope]), "KWin with gamescope");
+    for places in [Kwin, Mutter, Hyprland, Umbriel] {
+        assert!(any_places(&[Mango, places]), "{places:?} with mango");
+    }
 }
 
 /// `role` is absent off the desk, offers `main` only where the desktop has a main screen, and

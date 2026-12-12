@@ -261,10 +261,6 @@ impl VirtualDisplay for UmbrielDisplay {
         Some(crate::backend::IdleWatch::Wayland)
     }
 
-    fn placing(&self) -> crate::Placing {
-        crate::Placing::Registry
-    }
-
     fn place_heads(&mut self, moves: &[(String, i32, i32)]) -> Result<()> {
         crate::output_mgmt::place(moves)
     }
@@ -317,7 +313,8 @@ impl VirtualDisplay for UmbrielDisplay {
         Ok(None)
     }
 
-    fn create(&mut self, mode: Mode) -> Result<VirtualOutput> {
+    fn create(&mut self, screen: &crate::Screen) -> Result<VirtualOutput> {
+        let mode = screen.mode();
         probe()?;
         reclaim_leftovers_once();
         self.last_slot = crate::identity::resolve_slot(
