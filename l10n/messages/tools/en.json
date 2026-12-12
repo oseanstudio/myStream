@@ -29,6 +29,7 @@
 	"tools_window_preview_expired": "The PIN expired. Get a new PIN to pair.",
 	"tools_window_preview_pair_failed": "Couldn't get a PIN. Try again.",
 	"tools_window_preview_pending_cancel": "Cancel",
+	"tools_window_preview_pending_notice": "A device requested access. Review the request from the myStream tray.",
 	"tools_window_preview_pending_match": "Select the request with the device code shown on the other device.",
 	"tools_window_preview_pending_empty": "No devices are waiting for approval. Send a request from the other device first.",
 	"tools_window_preview_pending_pin_only": "The waiting devices need a pairing PIN. Only local network requests can be approved here.",

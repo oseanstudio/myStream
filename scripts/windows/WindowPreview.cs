@@ -158,6 +158,10 @@ internal sealed class PreviewForm : Form
     private readonly EventWaitHandle showUpdate;
     private readonly bool systemHost = SystemHostInstalled();
     private readonly NotifyIcon tray;
+    private readonly ToolStripMenuItem approvePairing;
+    private HashSet<uint> pendingPairings = new HashSet<uint>();
+    private bool checkingPairings;
+    private DateTime nextPairingCheck;
     private readonly Button renew = new Button();
     private readonly Button update = new Button();
     private readonly TextBox pin = new TextBox();
@@ -230,7 +234,8 @@ internal sealed class PreviewForm : Form
         menu.Items.Add(Message("menu_open"), null, delegate { OpenClient(); });
         if (!systemHost)
         {
-            menu.Items.Add(messages["tray_approve_pairing"], null, ApprovePairing);
+            approvePairing = new ToolStripMenuItem(messages["tray_approve_pairing"], null, ApprovePairing);
+            menu.Items.Add(approvePairing);
             menu.Items.Add(Message("pin"), null, async delegate {
                 ShowControls();
                 if (host != null && !arming && pin.TextLength == 0) await ArmPin(host);
@@ -245,6 +250,8 @@ internal sealed class PreviewForm : Form
         menu.Items.Add(Message("menu_quit"), null, delegate { Quit(); });
         tray = new NotifyIcon { Icon = Icon, Text = "myStream", ContextMenuStrip = menu, Visible = true };
         tray.DoubleClick += delegate { OpenClient(); };
+        if (approvePairing != null)
+            tray.BalloonTipClicked += delegate { ApprovePairing(approvePairing, EventArgs.Empty); };
         FormClosing += delegate(object sender, FormClosingEventArgs args) {
             if (!quitting && args.CloseReason == CloseReason.UserClosing)
             {
@@ -533,6 +540,7 @@ internal sealed class PreviewForm : Form
     {
         var item = (ToolStripItem)sender;
         Process expected = host;
+        if (!item.Enabled || quitting) return;
         item.Enabled = false;
         try
         {
@@ -550,7 +558,7 @@ internal sealed class PreviewForm : Form
                 return;
             }
 
-            var requests = rows.Cast<object>().Select(PairingRequest.Parse).Where(row => row != null).ToArray();
+            var requests = LocalPairingRequests(rows);
             if (requests.Length == 0)
             {
                 ShowPairingResult(rows.Count == 0 ? "pending_empty" : "pending_pin_only");
@@ -572,6 +580,33 @@ internal sealed class PreviewForm : Form
         finally
         {
             if (!IsDisposed) item.Enabled = true;
+        }
+    }
+
+    private static PairingRequest[] LocalPairingRequests(IList rows)
+    {
+        return rows.Cast<object>().Select(PairingRequest.Parse).Where(row => row != null).ToArray();
+    }
+
+    private async Task CheckPairingRequests(Process expected)
+    {
+        checkingPairings = true;
+        nextPairingCheck = DateTime.UtcNow.AddSeconds(3);
+        try
+        {
+            var rows = await Task.Run(() => ReadHostData("ctl pending --json")) as IList;
+            if (rows == null || quitting || IsDisposed || expected != host || expected.HasExited)
+                return;
+
+            var current = new HashSet<uint>(LocalPairingRequests(rows).Select(request => request.Id));
+            bool hasNewRequest = !current.IsSubsetOf(pendingPairings);
+            pendingPairings = current;
+            if (hasNewRequest)
+                tray.ShowBalloonTip(10000, "myStream", Message("pending_notice"), ToolTipIcon.Info);
+        }
+        finally
+        {
+            checkingPairings = false;
         }
     }
 
@@ -643,6 +678,9 @@ internal sealed class PreviewForm : Form
             pin.Clear();
             status.Text = Message("expired");
         }
+        if (host != null && !checkingPairings && approvePairing.Enabled
+            && DateTime.UtcNow >= nextPairingCheck)
+            await CheckPairingRequests(host);
     }
 
     private void SetIdle(string reason)
@@ -662,6 +700,7 @@ internal sealed class PreviewForm : Form
             host = null;
         }
         arming = false;
+        pendingPairings.Clear();
     }
 
     private static void EndProcess(Process process)

@@ -19,6 +19,8 @@ internal sealed class PairingRequest
         this.code = code;
     }
 
+    internal uint Id { get { return id; } }
+
     internal string ApprovalCommand
     {
         get { return "ctl approve " + id.ToString(CultureInfo.InvariantCulture) + " --preset view --json"; }
