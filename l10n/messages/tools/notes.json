@@ -1,4 +1,5 @@
 {
+	"tools_window_preview_app_host_name": "Name of the separate window sharing host. {host} is the Windows computer name.",
 	"setup_cancelled": "Last line of setup after the person backs out of the settings screen.",
 	"setup_floor_continue": "Question after a version-floor warning; the person answers y or n.",
 	"setup_punt_not_linux": "Setup refuses to run on another OS. {url}: the Windows host docs page.",

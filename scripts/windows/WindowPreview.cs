@@ -159,6 +159,8 @@ internal sealed class PreviewForm : Form
     private readonly bool systemHost = SystemHostInstalled();
     private readonly NotifyIcon tray;
     private readonly ToolStripMenuItem approvePairing;
+    private readonly ToolStripMenuItem appSharing;
+    private readonly ToolStripMenuItem pairPin;
     private HashSet<uint> pendingPairings = new HashSet<uint>();
     private Process pairingWatch;
     private bool watchingPairings;
@@ -192,7 +194,7 @@ internal sealed class PreviewForm : Form
         ShowInTaskbar = false;
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         MaximizeBox = false;
-        renew.Enabled = !systemHost;
+        renew.Enabled = false;
         AutoScaleMode = AutoScaleMode.Font;
 
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(20), ColumnCount = 2, RowCount = 5 };
@@ -204,27 +206,21 @@ internal sealed class PreviewForm : Form
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
 
-        if (systemHost)
-        {
-            AddLabel(layout, Message("system_host"), 0);
-        }
-        else
-        {
-            AddLabel(layout, Message("pin"), 0);
-            pin.ReadOnly = true;
-            pin.AccessibleName = Message("pin");
-            pin.Font = new Font(Font.FontFamily, 19);
-            pin.Dock = DockStyle.Fill;
-            layout.Controls.Add(pin, 0, 1);
-            AddButton(layout, renew, Message("new_pin"), 1, RenewPin);
+        AddLabel(layout, Message("pin"), 0);
+        pin.ReadOnly = true;
+        pin.AccessibleName = Message("pin");
+        pin.Font = new Font(Font.FontFamily, 19);
+        pin.Dock = DockStyle.Fill;
+        layout.Controls.Add(pin, 0, 1);
+        AddButton(layout, renew, Message("new_pin"), 1, RenewPin);
 
-            var address = new Label { AutoSize = true, Text = Message("address") + "  " + HostAddress() };
-            layout.Controls.Add(address, 0, 2);
-            layout.SetColumnSpan(address, 2);
-            status.Dock = DockStyle.Fill;
-            layout.Controls.Add(status, 0, 3);
-            layout.SetColumnSpan(status, 2);
-        }
+        var address = new Label { AutoSize = true, Text = Message("address") + "  " + HostAddress() };
+        layout.Controls.Add(address, 0, 2);
+        layout.SetColumnSpan(address, 2);
+        status.Dock = DockStyle.Fill;
+        layout.Controls.Add(status, 0, 3);
+        layout.SetColumnSpan(status, 2);
+        status.Text = Message(systemHost ? "system_host" : "apps_stopped");
         updateStatus.Dock = DockStyle.Fill;
         updateStatus.TextAlign = ContentAlignment.MiddleLeft;
         layout.Controls.Add(updateStatus, 0, 4);
@@ -233,26 +229,27 @@ internal sealed class PreviewForm : Form
 
         var menu = new ContextMenuStrip();
         menu.Items.Add(Message("menu_open"), null, delegate { OpenClient(); });
-        if (!systemHost)
-        {
-            approvePairing = new ToolStripMenuItem(messages["tray_approve_pairing"], null, ApprovePairing);
-            menu.Items.Add(approvePairing);
-            menu.Items.Add(Message("pin"), null, async delegate {
-                ShowControls();
-                if (host != null && !arming && pin.TextLength == 0) await ArmPin(host);
-            });
-        }
+        appSharing = new ToolStripMenuItem(Message("menu_share_apps"), null, ToggleAppSharing);
+        menu.Items.Add(appSharing);
+        approvePairing = new ToolStripMenuItem(messages["tray_approve_pairing"], null, ApprovePairing) {
+            Enabled = false
+        };
+        menu.Items.Add(approvePairing);
+        pairPin = new ToolStripMenuItem(Message("pin"), null, async delegate {
+            ShowControls();
+            if (host != null && !arming && pin.TextLength == 0) await ArmPin(host);
+        }) { Enabled = false };
+        menu.Items.Add(pairPin);
         menu.Items.Add(Message("update_check"), null, async delegate {
             ShowControls();
             await RunUpdate(false);
         });
-        if (!systemHost) menu.Items.Add(Message("menu_allow_lan"), null, AllowLan);
+        menu.Items.Add(Message("menu_allow_lan"), null, AllowLan);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(Message("menu_quit"), null, delegate { Quit(); });
         tray = new NotifyIcon { Icon = Icon, Text = "myStream", ContextMenuStrip = menu, Visible = true };
         tray.DoubleClick += delegate { OpenClient(); };
-        if (approvePairing != null)
-            tray.BalloonTipClicked += delegate { ApprovePairing(approvePairing, EventArgs.Empty); };
+        tray.BalloonTipClicked += delegate { ApprovePairing(approvePairing, EventArgs.Empty); };
         FormClosing += delegate(object sender, FormClosingEventArgs args) {
             if (!quitting && args.CloseReason == CloseReason.UserClosing)
             {
@@ -336,10 +333,25 @@ internal sealed class PreviewForm : Form
         return (lan == null ? Environment.MachineName : lan.ToString()) + ":" + NativePort;
     }
 
+    private async void ToggleAppSharing(object sender, EventArgs args)
+    {
+        if (host != null)
+        {
+            StopHost();
+            SetIdle(systemHost ? "system_host" : "apps_stopped");
+            return;
+        }
+        ShowControls();
+        await StartHost(armPin: true);
+    }
+
     private async Task StartHost(bool armPin)
     {
         var start = HostCommand("serve --native-port " + NativePort + " --mgmt-bind 127.0.0.1:" + ManagementPort);
         start.EnvironmentVariables["PUNKTFUNK_SINGLE_WINDOW"] = "remote";
+        if (systemHost)
+            start.EnvironmentVariables["PUNKTFUNK_HOST_NAME"] =
+                Message("app_host_name").Replace("{host}", Environment.MachineName);
         try
         {
             host = Process.Start(start);
@@ -349,6 +361,11 @@ internal sealed class PreviewForm : Form
             SetIdle("start_failed");
             return;
         }
+        appSharing.Text = Message("menu_stop_apps");
+        approvePairing.Enabled = true;
+        pairPin.Enabled = true;
+        renew.Enabled = true;
+        status.Text = Message("apps_ready");
         if (armPin) await ArmPin(host);
     }
 
@@ -580,7 +597,7 @@ internal sealed class PreviewForm : Form
         }
         finally
         {
-            if (!IsDisposed) item.Enabled = true;
+            if (!IsDisposed) item.Enabled = host != null;
         }
     }
 
@@ -735,6 +752,9 @@ internal sealed class PreviewForm : Form
         }
         arming = false;
         pendingPairings.Clear();
+        appSharing.Text = Message("menu_share_apps");
+        approvePairing.Enabled = false;
+        pairPin.Enabled = false;
     }
 
     private static void EndProcess(Process process)

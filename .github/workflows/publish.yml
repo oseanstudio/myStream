@@ -33,8 +33,8 @@ jobs:
           for asset in "${assets[@]}"; do test -s "$asset"; done
           notes="$RUNNER_TEMP/preview-notes.md"
           cat > "$notes" <<'EOF'
-          - **Windows** - Install with `myStream-Setup.msi`. The system host for remote sign-in is selected by default and asks for administrator approval.
-          - **macOS** - Unzip `myStream-macOS.zip` and move myStream to Applications. The archive supports Intel and Apple silicon.
+          - **Windows** - Install with `myStream-Setup.msi`. The system host for remote sign-in is selected by default and asks for administrator approval. To share one app, open the myStream tray menu and choose **Share Windows apps**.
+          - **macOS** - Move myStream to Applications. Choose a Windows computer’s **(Apps)** entry to open an app in its own window and Dock entry.
           - **iPhone and iPad** - Sideload `myStream-iOS.ipa` with your Apple account.
           - **Linux** - Download the x64 client and host archives.
           - **macOS host** - Download the Apple silicon host archive.
