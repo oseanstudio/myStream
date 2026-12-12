@@ -305,7 +305,7 @@
 	"devices_last_seen": "Última conexión {when}",
 	"devices_platform_web": "Navegador",
 	"devices_key_algorithm": "Clave {algorithm}",
-	"devices_key_p256_hint": "Una app actualizada cambia la clave al conectar. Si sigue en P-256 con un anfitri?n 1.0, vuelve a emparejar.",
+	"devices_key_p256_hint": "Una app actualizada cambia la clave al conectar. Si sigue en P-256 con un anfitrión 1.0, vuelve a emparejar.",
 	"devices_col_display": "Pantalla",
 	"pairing_native_empty": "Aún no hay dispositivos emparejados.",
 	"pairing_native_unpair_confirm": "¿Desemparejar este dispositivo?",

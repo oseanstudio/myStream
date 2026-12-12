@@ -305,7 +305,7 @@
 	"devices_last_seen": "Ultima connessione {when}",
 	"devices_platform_web": "Browser",
 	"devices_key_algorithm": "Chiave {algorithm}",
-	"devices_key_p256_hint": "Un?app aggiornata cambia la chiave alla connessione. Se ? ancora P-256 con un host 1.0, associalo di nuovo.",
+	"devices_key_p256_hint": "Un’app aggiornata cambia la chiave alla connessione. Se è ancora P-256 con un host 1.0, associalo di nuovo.",
 	"devices_col_display": "Schermo",
 	"pairing_native_empty": "Nessun dispositivo associato.",
 	"pairing_native_unpair_confirm": "Dissociare questo dispositivo?",

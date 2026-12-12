@@ -305,7 +305,7 @@
 	"devices_last_seen": "Dernière connexion {when}",
 	"devices_platform_web": "Navigateur",
 	"devices_key_algorithm": "Clé {algorithm}",
-	"devices_key_p256_hint": "Une app ? jour met la cl? ? niveau ? la connexion. Si elle est encore en P-256 avec un h?te 1.0, associe de nouveau.",
+	"devices_key_p256_hint": "Une app à jour met la clé à niveau à la connexion. Si elle est encore en P-256 avec un hôte 1.0, associe de nouveau.",
 	"devices_col_display": "Écran",
 	"pairing_native_empty": "Aucun appareil associé pour l’instant.",
 	"pairing_native_unpair_confirm": "Dissocier cet appareil ?",
