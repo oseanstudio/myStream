@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="myStream" Language="1033" Version="$(var.Version)"
+           Manufacturer="Osean Studio" UpgradeCode="{A7AEACD9-D5E9-4422-ADEC-9D1DB8AE8559}">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" InstallPrivileges="limited" />
+    <MajorUpgrade DowngradeErrorMessage="A newer myStream setup is already installed." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="low" />
+
+    <Icon Id="AppIcon" SourceFile="$(var.Root)\packaging\windows\branding\punktfunk.ico" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon" />
+    <Property Id="ARPURLINFOABOUT" Value="https://mystream.app" />
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.LicenseRtf)" />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="ProgramsFolder" Name="Programs">
+          <Directory Id="INSTALLFOLDER" Name="myStream">
+            <Component Id="MyStreamFiles" Guid="{797CCD45-ABBB-4AFB-999C-7B948A6C31F5}">
+              <File Id="Launcher" Source="$(var.Launcher)" Name="myStream.exe" />
+              <File Id="MitLicense" Source="$(var.Root)\LICENSE-MIT" />
+              <File Id="ApacheLicense" Source="$(var.Root)\LICENSE-APACHE" />
+              <File Id="ThirdPartyNotices" Source="$(var.Root)\THIRD-PARTY-NOTICES.txt" />
+              <RemoveFolder Id="RemoveAppFolder" On="uninstall" />
+              <RegistryValue Root="HKCU" Key="Software\Osean Studio\myStream" Name="Installed"
+                             Type="integer" Value="1" KeyPath="yes" />
+            </Component>
+          </Directory>
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Component Id="MyStreamStartMenu" Guid="{F7C400B5-CC50-4E2C-B2C0-654D54D599A6}">
+          <Shortcut Id="OpenMyStream" Name="myStream" Target="[#Launcher]" WorkingDirectory="INSTALLFOLDER"
+                    Icon="AppIcon" />
+          <RegistryValue Root="HKCU" Key="Software\Osean Studio\myStream" Name="StartMenu"
+                         Type="integer" Value="1" KeyPath="yes" />
+        </Component>
+      </Directory>
+    </Directory>
+
+    <DirectoryRef Id="INSTALLFOLDER">
+      <Component Id="MyStreamStartup" Guid="{BB44AC45-03C2-4371-AF87-B79EF719B2B5}">
+        <RegistryValue Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\Run" Name="myStream"
+                       Type="string" Value="&quot;[#Launcher]&quot; --start-in-tray" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <Feature Id="MyStream" Title="myStream" Level="1">
+      <ComponentRef Id="MyStreamFiles" />
+      <ComponentRef Id="MyStreamStartMenu" />
+      <ComponentRef Id="MyStreamStartup" />
+    </Feature>
+
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Open Windows system host download" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALTEXT" Value="Install the signed system host to connect before Windows sign-in. Open myStream from Start after setup." />
+    <Property Id="WixShellExecTarget" Value="https://git.unom.io/unom/punktfunk/releases/download/v0.49.0/punktfunk-host-setup-0.49.0.exe" />
+    <CustomAction Id="OpenSystemHostDownload" BinaryKey="WixCA" DllEntry="WixShellExec" Impersonate="yes" Return="ignore" />
+    <UI>
+      <UIRef Id="WixUI_Minimal" />
+      <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="OpenSystemHostDownload">
+        WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT Installed
+      </Publish>
+    </UI>
+  </Product>
+</Wix>

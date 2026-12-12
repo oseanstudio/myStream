@@ -4,6 +4,7 @@
 	"tools_window_preview_start": "Share app",
 	"tools_window_preview_stop": "Stop sharing",
 	"tools_window_preview_pin": "Pairing PIN",
+	"tools_window_preview_system_host": "The installed Punktfunk service handles hosting.",
 	"tools_window_preview_new_pin": "New PIN",
 	"tools_window_preview_menu_open": "Open myStream",
 	"tools_window_preview_menu_quit": "Quit myStream",

@@ -45,6 +45,7 @@ internal static class WindowPreview
         Task.Run((Action)PreviewUpdate.Cleanup);
         SetCurrentProcessExplicitAppUserModelID("io.unom.punktfunk.client");
         bool first;
+        bool startInTray = args.Length == 1 && args[0] == "--start-in-tray";
         using (var open = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\myStream.Open"))
         using (var update = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\myStream.Update"))
         using (var instance = new Mutex(true, @"Local\myStream.Windows", out first))
@@ -52,14 +53,15 @@ internal static class WindowPreview
             if (!first)
             {
                 if (args.Length == 1 && args[0] == "--preview-show-update") update.Set();
-                else open.Set();
+                else if (!startInTray) open.Set();
                 return;
             }
-            Run(open, update, messages);
+            Run(open, update, messages, startInTray);
         }
     }
 
-    private static void Run(EventWaitHandle open, EventWaitHandle update, Dictionary<string, string> messages)
+    private static void Run(EventWaitHandle open, EventWaitHandle update, Dictionary<string, string> messages,
+        bool startInTray)
     {
         string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "myStream");
         string directory;
@@ -82,7 +84,7 @@ internal static class WindowPreview
         using (var controls = new PreviewForm(directory, Path.Combine(root, "WindowPreview"), messages, open, update))
         {
             controls.FormClosed += delegate { Application.ExitThread(); };
-            controls.StartInTray();
+            controls.StartInTray(startInTray);
             Application.Run();
         }
     }
@@ -154,6 +156,7 @@ internal sealed class PreviewForm : Form
     private readonly Dictionary<string, string> messages;
     private readonly EventWaitHandle open;
     private readonly EventWaitHandle showUpdate;
+    private readonly bool systemHost = SystemHostInstalled();
     private readonly NotifyIcon tray;
     private readonly Button renew = new Button();
     private readonly Button update = new Button();
@@ -184,6 +187,7 @@ internal sealed class PreviewForm : Form
         ShowInTaskbar = false;
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         MaximizeBox = false;
+        renew.Enabled = !systemHost;
         AutoScaleMode = AutoScaleMode.Font;
 
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(20), ColumnCount = 2, RowCount = 5 };
@@ -195,20 +199,27 @@ internal sealed class PreviewForm : Form
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
 
-        AddLabel(layout, Message("pin"), 0);
-        pin.ReadOnly = true;
-        pin.AccessibleName = Message("pin");
-        pin.Font = new Font(Font.FontFamily, 19);
-        pin.Dock = DockStyle.Fill;
-        layout.Controls.Add(pin, 0, 1);
-        AddButton(layout, renew, Message("new_pin"), 1, RenewPin);
+        if (systemHost)
+        {
+            AddLabel(layout, Message("system_host"), 0);
+        }
+        else
+        {
+            AddLabel(layout, Message("pin"), 0);
+            pin.ReadOnly = true;
+            pin.AccessibleName = Message("pin");
+            pin.Font = new Font(Font.FontFamily, 19);
+            pin.Dock = DockStyle.Fill;
+            layout.Controls.Add(pin, 0, 1);
+            AddButton(layout, renew, Message("new_pin"), 1, RenewPin);
 
-        var address = new Label { AutoSize = true, Text = Message("address") + "  " + HostAddress() };
-        layout.Controls.Add(address, 0, 2);
-        layout.SetColumnSpan(address, 2);
-        status.Dock = DockStyle.Fill;
-        layout.Controls.Add(status, 0, 3);
-        layout.SetColumnSpan(status, 2);
+            var address = new Label { AutoSize = true, Text = Message("address") + "  " + HostAddress() };
+            layout.Controls.Add(address, 0, 2);
+            layout.SetColumnSpan(address, 2);
+            status.Dock = DockStyle.Fill;
+            layout.Controls.Add(status, 0, 3);
+            layout.SetColumnSpan(status, 2);
+        }
         updateStatus.Dock = DockStyle.Fill;
         updateStatus.TextAlign = ContentAlignment.MiddleLeft;
         layout.Controls.Add(updateStatus, 0, 4);
@@ -217,16 +228,19 @@ internal sealed class PreviewForm : Form
 
         var menu = new ContextMenuStrip();
         menu.Items.Add(Message("menu_open"), null, delegate { OpenClient(); });
-        menu.Items.Add(messages["tray_approve_pairing"], null, ApprovePairing);
-        menu.Items.Add(Message("pin"), null, async delegate {
-            ShowControls();
-            if (host != null && !arming && pin.TextLength == 0) await ArmPin(host);
-        });
+        if (!systemHost)
+        {
+            menu.Items.Add(messages["tray_approve_pairing"], null, ApprovePairing);
+            menu.Items.Add(Message("pin"), null, async delegate {
+                ShowControls();
+                if (host != null && !arming && pin.TextLength == 0) await ArmPin(host);
+            });
+        }
         menu.Items.Add(Message("update_check"), null, async delegate {
             ShowControls();
             await RunUpdate(false);
         });
-        menu.Items.Add(Message("menu_allow_lan"), null, AllowLan);
+        if (!systemHost) menu.Items.Add(Message("menu_allow_lan"), null, AllowLan);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(Message("menu_quit"), null, delegate { Quit(); });
         tray = new NotifyIcon { Icon = Icon, Text = "myStream", ContextMenuStrip = menu, Visible = true };
@@ -255,14 +269,29 @@ internal sealed class PreviewForm : Form
         timer.Tick += UpdateSession;
     }
 
-    internal void StartInTray()
+    internal void StartInTray(bool startInTray)
     {
         CreateHandle();
         BeginInvoke((Action)(async delegate {
             timer.Start();
-            OpenClient();
-            await StartHost();
+            if (!startInTray) OpenClient();
+            if (!systemHost) await StartHost(armPin: !startInTray);
         }));
+    }
+
+    // The installed Windows service owns its network listener and pairing controls.
+    private static bool SystemHostInstalled()
+    {
+        try
+        {
+            using (var service = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(
+                @"SYSTEM\CurrentControlSet\Services\PunktfunkHost"))
+            {
+                return service != null;
+            }
+        }
+        catch (UnauthorizedAccessException) { return false; }
+        catch (System.Security.SecurityException) { return false; }
     }
 
     private string Message(string key)
@@ -299,7 +328,7 @@ internal sealed class PreviewForm : Form
         return (lan == null ? Environment.MachineName : lan.ToString()) + ":" + NativePort;
     }
 
-    private async Task StartHost()
+    private async Task StartHost(bool armPin)
     {
         var start = HostCommand("serve --native-port " + NativePort + " --mgmt-bind 127.0.0.1:" + ManagementPort);
         start.EnvironmentVariables["PUNKTFUNK_SINGLE_WINDOW"] = "remote";
@@ -312,7 +341,7 @@ internal sealed class PreviewForm : Form
             SetIdle("start_failed");
             return;
         }
-        await ArmPin(host);
+        if (armPin) await ArmPin(host);
     }
 
     private async void RenewPin(object sender, EventArgs args)

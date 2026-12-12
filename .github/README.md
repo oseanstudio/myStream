@@ -21,6 +21,14 @@ Open `myStream.exe` from the Windows preview. The Windows PC appears in myStream
 
 The preview shares one window in SDR with audio and remote input off. It keeps its pairing separate from the regular host. Select **Stop sharing** to switch apps.
 
+### Start the host at sign-in
+
+Install **myStream-Setup.msi** on Windows. Startup Apps lists **myStream**, which starts the window host in the tray at sign-in. The installed macOS and Linux hosts use their platform's sign-in services.
+
+### Connect to Windows before sign-in
+
+Use the setup's **Open Windows system host download** option to install the signed Punktfunk host. Its Windows service starts before sign-in. myStream uses that host when installed and pairs through its tray or web console. Approve input access for the device that will sign in. Previously approved devices keep the permissions stored by their host.
+
 ### Approve a pairing request
 
 In the client, select a discovered host and choose **Request access**. Match the request's device code on the host before approving it.
