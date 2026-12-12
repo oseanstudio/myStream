@@ -42,6 +42,7 @@
       <ComponentRef Id="MyStreamFiles" />
     </Feature>
 
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
     <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Install the system host for remote sign-in" />
     <Property Id="WIXUI_EXITDIALOGOPTIONALTEXT" Value="Install the signed system host to connect before Windows sign-in. Open myStream from Start after setup." />
     <Property Id="WixShellExecTarget" Value="[#SystemHostSetup]" />
