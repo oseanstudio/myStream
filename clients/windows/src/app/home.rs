@@ -119,6 +119,22 @@ pub(super) fn home(shell: &Shell, cx: &mut ViewContext<Shell>) -> View {
             .into(),
     };
 
+    let update: View = match shell.preview_update.clone() {
+        Some(launcher) => Border::new()
+            .content(
+                icon_button("download", client::client_update_available())
+                    .style(ButtonStyle::Accent)
+                    .horizontal_alignment(HorizontalAlignment::Right)
+                    .on_click(move || {
+                        let _ = std::process::Command::new(&launcher)
+                            .arg("--preview-show-update")
+                            .spawn();
+                    }),
+            )
+            .margin(edges(GUTTER, 8.0, GUTTER, 0.0))
+            .into(),
+        None => Border::new().into(),
+    };
     let (mode, open) = match rules::pane(shell.width, shell.pane_choice, shell.pane_over) {
         rules::Pane::Over(open) => (NavigationViewPaneDisplayMode::LeftMinimal, open),
         rules::Pane::Beside(open) => (NavigationViewPaneDisplayMode::Left, open),
@@ -140,7 +156,7 @@ pub(super) fn home(shell: &Shell, cx: &mut ViewContext<Shell>) -> View {
         .on_is_pane_open_changed(cx.callback(Msg::PaneOver))
         .content(
             Grid::new()
-                .children((status, page))
+                .children((vstack((update, status)), page))
                 .rows([GridLength::Auto, GridLength::STAR]),
         )
         .into()

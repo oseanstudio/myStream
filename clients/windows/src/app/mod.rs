@@ -273,6 +273,7 @@ pub(crate) enum Msg {
     /// A status line that reports no failure, cleared after [`NOTE_LIFE`].
     Note((String, InfoBarSeverity)),
     Hosts(Adverts),
+    PreviewUpdateAvailable(std::path::PathBuf),
     Probed(Presence),
     Hud(Box<stream::HudSample>),
     Speed(SpeedState),
@@ -383,6 +384,7 @@ pub(crate) struct Shell {
     /// Clears a note. Any later status write drops it, which cancels the clear.
     note_timer: Option<ComponentTimer>,
     hosts: Adverts,
+    preview_update: Option<std::path::PathBuf>,
     /// Who answered the last probe sweep as themselves.
     probed: Presence,
     hud: stream::HudSample,
@@ -488,6 +490,7 @@ impl Component for Shell {
             status_severity: InfoBarSeverity::Error,
             note_timer: None,
             hosts: Adverts::default(),
+            preview_update: None,
             probed: Presence::default(),
             hud: stream::HudSample::default(),
             speed: SpeedState::Running,
@@ -546,6 +549,7 @@ impl Component for Shell {
         open_start_screen(&shell.svc());
         forward_links(shell.set(Msg::Link));
         browse_hosts(&ctx, shell.set(Msg::Hosts), shell.set(|()| Msg::HostsBump));
+        check_preview_update(shell.set(Msg::PreviewUpdateAvailable));
         let set_pads = shell.set(Msg::Pads);
         ctx.gamepad
             .on_pads_changed(Some(Box::new(move |n| set_pads.call(n))));
@@ -590,6 +594,7 @@ impl Component for Shell {
                 self.note_timer = Some(cx.set_timeout(NOTE_LIFE, Msg::Status(String::new())));
             }
             Msg::Hosts(h) => self.hosts = h,
+            Msg::PreviewUpdateAvailable(launcher) => self.preview_update = Some(launcher),
             Msg::Probed(p) => self.probed = p,
             Msg::Hud(h) => self.hud = *h,
             Msg::Speed(s) => self.speed = s,
@@ -1164,6 +1169,27 @@ fn open_start_screen(svc: &Svc) {
             })
             .ok();
     }
+}
+
+/// Ask the portable launcher whether its own release channel has an update.
+fn check_preview_update(available: AsyncSetState<std::path::PathBuf>) {
+    let Some(launcher) =
+        std::env::var_os("MYSTREAM_PREVIEW_LAUNCHER").map(std::path::PathBuf::from)
+    else {
+        return;
+    };
+    if !launcher.is_absolute() {
+        return;
+    }
+    std::thread::spawn(move || {
+        if std::process::Command::new(&launcher)
+            .arg("--preview-update-available")
+            .status()
+            .is_ok_and(|status| status.success())
+        {
+            available.call(launcher);
+        }
+    });
 }
 
 /// Check new adverts at loopback before showing them. Keep all adverts for the

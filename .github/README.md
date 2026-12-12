@@ -35,6 +35,17 @@ From a host terminal, `punktfunk-host ctl pending --json` lists requests. The de
 
 In the Windows Library, open a paired host's title menu and choose **Open in separate window**. Pin the resulting window on the taskbar to reconnect to that title. **Create shortcut** adds the same launch to the Desktop.
 
+## App updates
+
+The home screen shows **Update available** when the installed channel has a newer build.
+
+- Windows and Mac previews check GitHub and use their in-app installers.
+- iPhone previews open the matching GitHub release for sideloading.
+- The packaged Linux client uses its signed update feed and existing package updater.
+- Stable Android sideload builds open the matching Punktfunk release. Google Play manages Play installations.
+
+myStream previews include upstream changes after the snapshot sync imports and builds them.
+
 ## Upstream updates
 
 [Sync Punktfunk upstream](https://github.com/oseanstudio/myStream/actions/workflows/upstream.yml) checks the canonical Gitea server twice an hour and can also run manually. The `upstream/punktfunk` branch records snapshots of upstream development. For a stable release, the workflow combines the previous upstream tree, the new upstream tree, and the current myStream tree. It commits the result on a candidate branch with the source revision recorded. The Apple client and native host builds must pass before the candidate can fast-forward `main`. A conflict opens a draft with the source revision for manual review. The [plugin catalog](../plugins/README.md) tracks the other unom repositories separately.

@@ -1,4 +1,11 @@
 {
+	"desktop_client_update_version": "Version {version} is ready to install.",
+	"desktop_client_update_command": "Run this command to install the update.",
+	"desktop_client_update_install": "Install update",
+	"desktop_client_update_copy": "Copy command",
+	"desktop_client_update_done": "The update is installed. Restart the app to use it.",
+	"desktop_client_update_reboot": "Restart this computer to finish the update.",
+	"desktop_client_update_failed": "Couldn't install the update. Open your package manager and try again.",
 	"desktop_dial_wake_sent": "Sent a wake signal to “{host}”. Waiting for it to come online…",
 	"desktop_dial_waking_unnamed": "Waking the host…",
 	"desktop_hosts_added_click": "Added {host}. Click it to connect.",

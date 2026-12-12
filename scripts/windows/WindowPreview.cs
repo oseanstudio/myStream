@@ -28,6 +28,12 @@ internal static class WindowPreview
     [STAThread]
     private static void Main(string[] args)
     {
+        if (args.Length == 1 && args[0] == "--preview-update-available")
+        {
+            try { Environment.ExitCode = PreviewUpdate.Check() == null ? 1 : 0; }
+            catch (Exception error) { if (!PreviewUpdate.ExpectedFailure(error)) throw; Environment.ExitCode = 1; }
+            return;
+        }
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         var messages = LoadMessages();
@@ -40,18 +46,20 @@ internal static class WindowPreview
         SetCurrentProcessExplicitAppUserModelID("io.unom.punktfunk.client");
         bool first;
         using (var open = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\myStream.Open"))
+        using (var update = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\myStream.Update"))
         using (var instance = new Mutex(true, @"Local\myStream.Windows", out first))
         {
             if (!first)
             {
-                open.Set();
+                if (args.Length == 1 && args[0] == "--preview-show-update") update.Set();
+                else open.Set();
                 return;
             }
-            Run(open, messages);
+            Run(open, update, messages);
         }
     }
 
-    private static void Run(EventWaitHandle open, Dictionary<string, string> messages)
+    private static void Run(EventWaitHandle open, EventWaitHandle update, Dictionary<string, string> messages)
     {
         string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "myStream");
         string directory;
@@ -71,7 +79,7 @@ internal static class WindowPreview
         }
 
         // The tray owns the message loop. The controls open on demand.
-        using (var controls = new PreviewForm(directory, Path.Combine(root, "WindowPreview"), messages, open))
+        using (var controls = new PreviewForm(directory, Path.Combine(root, "WindowPreview"), messages, open, update))
         {
             controls.FormClosed += delegate { Application.ExitThread(); };
             controls.StartInTray();
@@ -145,6 +153,7 @@ internal sealed class PreviewForm : Form
     private readonly string config;
     private readonly Dictionary<string, string> messages;
     private readonly EventWaitHandle open;
+    private readonly EventWaitHandle showUpdate;
     private readonly NotifyIcon tray;
     private readonly Button renew = new Button();
     private readonly Button update = new Button();
@@ -160,12 +169,14 @@ internal sealed class PreviewForm : Form
     private DateTime expires;
     private PreviewUpdate availableUpdate;
 
-    internal PreviewForm(string directory, string config, Dictionary<string, string> messages, EventWaitHandle open)
+    internal PreviewForm(string directory, string config, Dictionary<string, string> messages,
+        EventWaitHandle open, EventWaitHandle showUpdate)
     {
         this.directory = directory;
         this.config = config;
         this.messages = messages;
         this.open = open;
+        this.showUpdate = showUpdate;
         Text = "myStream";
         StartPosition = FormStartPosition.CenterScreen;
         ClientSize = new Size(500, 224);
@@ -421,9 +432,11 @@ internal sealed class PreviewForm : Form
         {
             await Task.Run((Action)PrepareClientRuntime);
             if (IsDisposed || quitting) return;
-            client = Process.Start(new ProcessStartInfo(Path.Combine(directory, "punktfunk-client-windows.exe")) {
+            var start = new ProcessStartInfo(Path.Combine(directory, "punktfunk-client-windows.exe")) {
                 WorkingDirectory = directory, UseShellExecute = false
-            });
+            };
+            start.EnvironmentVariables["MYSTREAM_PREVIEW_LAUNCHER"] = Application.ExecutablePath;
+            client = Process.Start(start);
         }
         catch (Exception error)
         {
@@ -581,9 +594,15 @@ internal sealed class PreviewForm : Form
         catch (IOException) { return null; }
     }
 
-    private void UpdateSession(object sender, EventArgs args)
+    private async void UpdateSession(object sender, EventArgs args)
     {
         if (open.WaitOne(0)) OpenClient();
+        if (showUpdate.WaitOne(0))
+        {
+            ShowControls();
+            await RunUpdate(false);
+            if (IsDisposed || quitting) return;
+        }
         if (host == null) return;
         if (host.HasExited)
         {

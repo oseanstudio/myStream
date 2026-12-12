@@ -12,6 +12,7 @@ mod form;
 mod model;
 pub mod picture;
 pub mod speed;
+mod update;
 
 use crate::discovery::{self, Adverts, DiscoveryEvent};
 use crate::store::{Changed, Store};
@@ -298,6 +299,7 @@ impl SimpleComponent for HostsPage {
         header.pack_start(&arrange);
         // Packed first so the menu stays rightmost (pack_end fills inward).
         header.pack_end(&crate::widgets::chrome::primary_menu());
+        header.pack_end(&update::button(&nav));
         if cfg!(feature = "console") {
             // The couch UI's front door, beside the page's other actions.
             let console_btn = crate::widgets::lucide::button("gamepad-2");

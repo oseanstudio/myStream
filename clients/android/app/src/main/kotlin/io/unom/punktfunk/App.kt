@@ -12,6 +12,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -67,6 +68,8 @@ import kotlinx.coroutines.launch
 fun App(forceGamepadUi: Boolean = false) {
     val context = LocalContext.current
     val activity = context as? MainActivity
+    var update by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) { update = AndroidReleaseUpdate.check(context) }
     val settingsStore = remember { SettingsStore(context) }
     var settings by remember { mutableStateOf(settingsStore.load()) }
     // The active session (null = not streaming), held for the process: a recreated activity shows
@@ -352,90 +355,95 @@ fun App(forceGamepadUi: Boolean = false) {
         },
         label = "StreamTransition"
     ) { active ->
-        when {
-            active != null -> StreamScreen(
-                active,
-                hinge,
-                wakeRedial = {
-                    val waking = redialServices.wakeRedial(active)
-                    if (waking != null) {
-                        if (skiaConsole) SkiaConsole.sessionEnded(null)
+        Column(Modifier.fillMaxSize()) {
+            if (active == null) update?.let { AndroidUpdateButton(it) }
+            Box(Modifier.weight(1f)) {
+                when {
+                    active != null -> StreamScreen(
+                        active,
+                        hinge,
+                        wakeRedial = {
+                            val waking = redialServices.wakeRedial(active)
+                            if (waking != null) {
+                                if (skiaConsole) SkiaConsole.sessionEnded(null)
+                                owner.end(active.handle)
+                                val name = active.hostId?.let { redialServices.store.byId(it)?.name } ?: waking.first.host
+                                redialWaking(waking.first, name, waking.second)
+                            }
+                            waking != null
+                        },
+                    ) { reason ->
+                        // A game launched from a library exiting is a normal finish, and the player is
+                        // almost certainly after the next title — so send them back to that library rather
+                        // than all the way out to host selection. The console shell's own screen state does
+                        // not survive the stream (StreamScreen replaces it in the composition, discarding
+                        // its `remember`s), so the intent is hoisted here and handed back on the way in.
+                        reopenLibrary =
+                            if (reason == SessionEndReason.GAME_EXITED && active.launchedFromLibrary) {
+                                active.hostId?.let { LibraryReturn(it, active.libraryPresetId) }
+                            } else {
+                                null
+                            }
+                        val redialSpec = active.redial.takeIf { reason == SessionEndReason.LOST }
+                        // The console keeps its stack across the stream and wants to know how the session
+                        // ended — a clean end is no toast, an abnormal one says why (the desktop shell's
+                        // exact contract). A redial says it itself.
+                        if (skiaConsole) {
+                            SkiaConsole.sessionEnded(abnormalEndMessage(reason).takeIf { redialSpec == null })
+                        }
                         owner.end(active.handle)
-                        val name = active.hostId?.let { redialServices.store.byId(it)?.name } ?: waking.first.host
-                        redialWaking(waking.first, name, waking.second)
+                        if (redialSpec != null) {
+                            val name = active.hostId?.let { redialServices.store.byId(it)?.name } ?: redialSpec.host
+                            redial(redialSpec, name)
+                        }
                     }
-                    waking != null
-                },
-            ) { reason ->
-                // A game launched from a library exiting is a normal finish, and the player is
-                // almost certainly after the next title — so send them back to that library rather
-                // than all the way out to host selection. The console shell's own screen state does
-                // not survive the stream (StreamScreen replaces it in the composition, discarding
-                // its `remember`s), so the intent is hoisted here and handed back on the way in.
-                reopenLibrary =
-                    if (reason == SessionEndReason.GAME_EXITED && active.launchedFromLibrary) {
-                        active.hostId?.let { LibraryReturn(it, active.libraryPresetId) }
-                    } else {
-                        null
-                    }
-                val redialSpec = active.redial.takeIf { reason == SessionEndReason.LOST }
-                // The console keeps its stack across the stream and wants to know how the session
-                // ended — a clean end is no toast, an abnormal one says why (the desktop shell's
-                // exact contract). A redial says it itself.
-                if (skiaConsole) {
-                    SkiaConsole.sessionEnded(abnormalEndMessage(reason).takeIf { redialSpec == null })
-                }
-                owner.end(active.handle)
-                if (redialSpec != null) {
-                    val name = active.hostId?.let { redialServices.store.byId(it)?.name } ?: redialSpec.host
-                    redial(redialSpec, name)
-                }
-            }
-            // The console: the same Skia shell the Linux/Windows session binary shows, drawn by
-            // native onto a SurfaceView (design/android-skia-console-port.md). `gamepadUi` already
-            // folds in whether the native host is present on this build.
-            gamepadUi -> SkiaConsoleShell(
-                settings = settings,
-                onSettingsChange = { settings = it; settingsStore.save(it) },
-                onConnected = { padHeldByStream = true; owner.open(it) },
-                deepLink = pendingLink,
-                onDeepLinkHandled = { activity?.pendingDeepLink = null },
-                reopenLibrary = reopenLibrary,
-                onReopenLibraryHandled = { reopenLibrary = null },
-            )
-            else -> TouchTabs(tab, onTab = { tab = it; touchAutoStream = false }) { targetTab ->
-                when (targetTab) {
-                    Tab.Connect -> ConnectScreen(
+                    // The console: the same Skia shell the Linux/Windows session binary shows, drawn by
+                    // native onto a SurfaceView (design/android-skia-console-port.md). `gamepadUi` already
+                    // folds in whether the native host is present on this build.
+                    gamepadUi -> SkiaConsoleShell(
                         settings = settings,
-                        onConnected = { owner.open(it) },
                         onSettingsChange = { settings = it; settingsStore.save(it) },
+                        onConnected = { padHeldByStream = true; owner.open(it) },
                         deepLink = pendingLink,
                         onDeepLinkHandled = { activity?.pendingDeepLink = null },
-                        // A card's Browse library: the Library tab, on that card's shelf.
-                        onOpenLibrary = { kh, pinId -> showShelf(kh.id, pinId) },
-                        lnpGranted = lnpGranted,
-                        onAskLocalNetwork = {
-                            localNetLauncher.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
-                        },
+                        reopenLibrary = reopenLibrary,
+                        onReopenLibraryHandled = { reopenLibrary = null },
                     )
-                    Tab.Library -> LibraryTab(
-                        settings = settings,
-                        shelfId = shelfId,
-                        onShelf = { id ->
-                            shelfId = id
-                            LibraryLayout.rememberShelf(context, id)
-                            touchAutoStream = false
-                        },
-                        autoStream = touchAutoStream,
-                        lnpGranted = lnpGranted,
-                        onLaunched = { touchAutoStream = false; owner.open(it) },
-                        onShowHosts = { tab = Tab.Connect },
-                    )
-                    Tab.Settings -> SettingsScreen(
-                        initial = settings,
-                        onChange = { settings = it; settingsStore.save(it) },
-                        onBack = { tab = Tab.Connect },
-                    )
+                    else -> TouchTabs(tab, onTab = { tab = it; touchAutoStream = false }) { targetTab ->
+                        when (targetTab) {
+                            Tab.Connect -> ConnectScreen(
+                                settings = settings,
+                                onConnected = { owner.open(it) },
+                                onSettingsChange = { settings = it; settingsStore.save(it) },
+                                deepLink = pendingLink,
+                                onDeepLinkHandled = { activity?.pendingDeepLink = null },
+                                // A card's Browse library: the Library tab, on that card's shelf.
+                                onOpenLibrary = { kh, pinId -> showShelf(kh.id, pinId) },
+                                lnpGranted = lnpGranted,
+                                onAskLocalNetwork = {
+                                    localNetLauncher.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
+                                },
+                            )
+                            Tab.Library -> LibraryTab(
+                                settings = settings,
+                                shelfId = shelfId,
+                                onShelf = { id ->
+                                    shelfId = id
+                                    LibraryLayout.rememberShelf(context, id)
+                                    touchAutoStream = false
+                                },
+                                autoStream = touchAutoStream,
+                                lnpGranted = lnpGranted,
+                                onLaunched = { touchAutoStream = false; owner.open(it) },
+                                onShowHosts = { tab = Tab.Connect },
+                            )
+                            Tab.Settings -> SettingsScreen(
+                                initial = settings,
+                                onChange = { settings = it; settingsStore.save(it) },
+                                onBack = { tab = Tab.Connect },
+                            )
+                        }
+                    }
                 }
             }
         }
