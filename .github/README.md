@@ -21,6 +21,16 @@ Open `myStream.exe` from the Windows preview. The Windows PC appears in myStream
 
 The preview shares one window in SDR with audio and remote input off. It keeps its pairing separate from the regular host. Select **Stop sharing** to switch apps.
 
+### Approve a pairing request
+
+In the client, select a discovered host and choose **Request access**. Match the request's device code on the host before approving it.
+
+- **Windows preview** ? Open the myStream tray menu and choose **Approve pairing request?**.
+- **macOS host app** ? Open the host's menu bar icon and approve the request under **Pairing**.
+- **Linux** ? Choose **Approve pairing request?** from the host tray or open **Devices** in the host's web console.
+
+From a host terminal, `punktfunk-host ctl pending --json` lists requests. The device code is the first 16 hex digits of the fingerprint. Use `punktfunk-host ctl approve <ID>` to approve the matching request. Hosts require a PIN for requests from outside the local network.
+
 ### Start a Library app from the Windows taskbar
 
 In the Windows Library, open a paired host's title menu and choose **Open in separate window**. Pin the resulting window on the taskbar to reconnect to that title. **Create shortcut** adds the same launch to the Desktop.

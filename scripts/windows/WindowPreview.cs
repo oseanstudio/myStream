@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -204,6 +205,7 @@ internal sealed class PreviewForm : Form
 
         var menu = new ContextMenuStrip();
         menu.Items.Add(Message("menu_open"), null, delegate { OpenClient(); });
+        menu.Items.Add(messages["tray_approve_pairing"], null, ApprovePairing);
         menu.Items.Add(Message("pin"), null, async delegate {
             ShowControls();
             if (host != null && !arming && pin.TextLength == 0) await ArmPin(host);
@@ -484,30 +486,98 @@ internal sealed class PreviewForm : Form
         return start;
     }
 
+    private async void ApprovePairing(object sender, EventArgs args)
+    {
+        var item = (ToolStripItem)sender;
+        Process expected = host;
+        item.Enabled = false;
+        try
+        {
+            if (expected == null)
+            {
+                ShowPairingResult("pending_failed");
+                return;
+            }
+
+            var rows = await Task.Run(() => ReadHostData("ctl pending --json")) as IList;
+            if (IsDisposed || quitting) return;
+            if (rows == null || expected != host || expected.HasExited)
+            {
+                ShowPairingResult("pending_failed");
+                return;
+            }
+
+            var requests = rows.Cast<object>().Select(PairingRequest.Parse).Where(row => row != null).ToArray();
+            if (requests.Length == 0)
+            {
+                ShowPairingResult(rows.Count == 0 ? "pending_empty" : "pending_pin_only");
+                return;
+            }
+
+            var chosen = PairingRequest.Choose(this, requests, messages);
+            if (chosen == null || IsDisposed || quitting) return;
+            if (expected != host || expected.HasExited)
+            {
+                ShowPairingResult("approve_failed");
+                return;
+            }
+
+            var result = await Task.Run(() => ReadHostData(chosen.ApprovalCommand));
+            if (!IsDisposed && !quitting)
+                ShowPairingResult(result != null ? "approve_done" : "approve_failed");
+        }
+        finally
+        {
+            if (!IsDisposed) item.Enabled = true;
+        }
+    }
+
+    private void ShowPairingResult(string message)
+    {
+        MessageBox.Show(this, Message(message), messages["tray_approve_pairing"],
+            MessageBoxButtons.OK, MessageBoxIcon.Information);
+    }
+
     private PairingPin ReadPin()
     {
-        var start = HostCommand("ctl pair arm --preset view --json");
+        var data = ReadHostData("ctl pair arm --preset view --json") as Dictionary<string, object>;
+        if (data == null) return null;
+        try
+        {
+            var code = data["pin"] as string;
+            return new PairingPin { Pin = code, Lifetime = Convert.ToInt32(data["expires_in_secs"]) };
+        }
+        catch (FormatException) { return null; }
+        catch (OverflowException) { return null; }
+        catch (InvalidCastException) { return null; }
+        catch (KeyNotFoundException) { return null; }
+    }
+
+    private object ReadHostData(string arguments)
+    {
+        var start = HostCommand(arguments);
         start.RedirectStandardOutput = true;
         try
         {
             using (var ctl = Process.Start(start))
             {
+                var output = ctl.StandardOutput.ReadToEndAsync();
                 if (!ctl.WaitForExit(3000))
                 {
                     EndProcess(ctl);
                     return null;
                 }
                 if (ctl.ExitCode != 0) return null;
-                var json = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(ctl.StandardOutput.ReadToEnd());
-                var data = (Dictionary<string, object>)json["data"];
-                var code = (string)data["pin"];
-                return new PairingPin { Pin = code, Lifetime = Convert.ToInt32(data["expires_in_secs"]) };
+                var json = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(
+                    output.GetAwaiter().GetResult());
+                object data;
+                return json != null && json.TryGetValue("data", out data) ? data : null;
             }
         }
         catch (System.ComponentModel.Win32Exception) { return null; }
         catch (InvalidOperationException) { return null; }
         catch (ArgumentException) { return null; }
-        catch (KeyNotFoundException) { return null; }
+        catch (IOException) { return null; }
     }
 
     private void UpdateSession(object sender, EventArgs args)
