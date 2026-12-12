@@ -305,7 +305,7 @@
 	"devices_last_seen": "Última conexión {when}",
 	"devices_platform_web": "Navegador",
 	"devices_key_algorithm": "Clave {algorithm}",
-	"devices_key_p256_hint": "Este dispositivo a?n usa una clave de emparejamiento P-256. La pr?xima conexi?n con una aplicaci?n actualizada cambiar? la clave autom?ticamente. A partir de la versi?n 1.0 del anfitri?n, tendr?s que volver a emparejarlo si no se actualiz? la clave.",
+	"devices_key_p256_hint": "Una app actualizada cambia la clave al conectar. Si sigue en P-256 con un anfitri?n 1.0, vuelve a emparejar.",
 	"devices_col_display": "Pantalla",
 	"pairing_native_empty": "Aún no hay dispositivos emparejados.",
 	"pairing_native_unpair_confirm": "¿Desemparejar este dispositivo?",

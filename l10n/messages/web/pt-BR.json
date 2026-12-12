@@ -305,7 +305,7 @@
 	"devices_last_seen": "Última conexão {when}",
 	"devices_platform_web": "Navegador",
 	"devices_key_algorithm": "Chave {algorithm}",
-	"devices_key_p256_hint": "Este dispositivo ainda usa uma chave de pareamento P-256. A pr?xima conex?o com o app atualizado far? a atualiza??o da chave automaticamente. A partir da vers?o 1.0 do host, pareie-o novamente se a chave n?o tiver sido atualizada.",
+	"devices_key_p256_hint": "Um app atualizado troca a chave ao conectar. Se ainda for P-256 com um host 1.0, pareie de novo.",
 	"devices_col_display": "Tela",
 	"pairing_native_empty": "Nenhum dispositivo pareado ainda.",
 	"pairing_native_unpair_confirm": "Desparear este dispositivo?",

@@ -329,7 +329,7 @@
 	"devices_last_seen": "Last connected {when}",
 	"devices_platform_web": "Browser",
 	"devices_key_algorithm": "{algorithm} key",
-	"devices_key_p256_hint": "This device still uses a P-256 pairing key. Its next connection with an updated app will upgrade the key automatically. Hosts on version 1.0 or later require pairing again if the key was not upgraded.",
+	"devices_key_p256_hint": "An updated app upgrades this key on connect. If it?s still P-256 at host 1.0, pair again.",
 	"devices_col_display": "Display",
 	"pairing_native_empty": "No devices paired yet.",
 	"pairing_native_unpair_confirm": "Unpair this device?",

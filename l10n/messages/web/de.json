@@ -301,7 +301,7 @@
 	"devices_last_seen": "Zuletzt verbunden {when}",
 	"devices_platform_web": "Browser",
 	"devices_key_algorithm": "{algorithm}-Schlüssel",
-	"devices_key_p256_hint": "Dieses Ger?t nutzt noch einen P-256-Kopplungsschl?ssel. Bei der n?chsten Verbindung mit einer aktualisierten App wird der Schl?ssel automatisch aktualisiert. Ab Host-Version 1.0 musst du es erneut koppeln, wenn sein Schl?ssel noch nicht aktualisiert ist.",
+	"devices_key_p256_hint": "Eine aktuelle App aktualisiert den Schl?ssel beim Verbinden. Ist er bei Host-Version 1.0 noch P-256, kopple erneut.",
 	"devices_col_display": "Bildschirm",
 	"pairing_native_empty": "Noch keine Geräte gekoppelt.",
 	"pairing_native_unpair_confirm": "Dieses Gerät entkoppeln?",

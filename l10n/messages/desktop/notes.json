@@ -1,4 +1,5 @@
 {
+	"desktop_client_update_version": "Shown when a client update is ready. {version} is the release version.",
 	"desktop_dial_wake_sent": "Body of the wake wait on the desktop shells. host: the host's name.",
 	"desktop_dial_waking_unnamed": "Headline while a host with no known name wakes.",
 	"desktop_hosts_added_click": "Toast after adding a host on the desktop. host: its name or address.",
