@@ -893,14 +893,14 @@ impl DownloadProgress {
 
     /// Why a launch that waited on it didn't start the title; `None` while it may still.
     pub fn stopped(&self, title: &str) -> Option<String> {
-        use pf_l10n::client as m;
+        use pf_l10n::host as m;
         Some(match self.state.as_str() {
             "failed" => match self.error.as_deref() {
-                Some(why) => m::lib_download_failed_why(title, why),
-                None => m::lib_download_failed(title),
+                Some(why) => m::launch_download_failed_reason(title, why),
+                None => m::launch_download_failed(title),
             },
-            "cancelled" => m::lib_download_cancelled(title),
-            "paused" => m::lib_download_paused(title),
+            "cancelled" => m::launch_download_cancelled(title),
+            "paused" => m::launch_download_paused(title),
             _ => return None,
         })
     }
@@ -1152,6 +1152,17 @@ impl GameEnd {
             401 | 404 => GameEnd::Unsupported,
             403 => GameEnd::Expired,
             code => GameEnd::Failed(pf_l10n::client::error_mgmt_refused(code)),
+        }
+    }
+
+    /// The outcome as an id, for a plugin that words it in its own language.
+    pub fn id(&self) -> &'static str {
+        match self {
+            GameEnd::Ended => "ended",
+            GameEnd::NotRunning => "not_running",
+            GameEnd::Unsupported => "unsupported",
+            GameEnd::Expired => "expired",
+            GameEnd::Failed(_) => "failed",
         }
     }
 
@@ -2425,6 +2436,23 @@ mod tests {
         assert_eq!(
             GameEnd::NotRunning.notice("Hades"),
             "Hades isn't running anymore."
+        );
+    }
+
+    /// A plugin words each outcome by its id; no two share one.
+    #[test]
+    fn a_game_end_has_an_id_for_each_outcome() {
+        let all = [
+            GameEnd::Ended,
+            GameEnd::NotRunning,
+            GameEnd::Unsupported,
+            GameEnd::Expired,
+            GameEnd::Failed("why".into()),
+        ];
+        let ids: Vec<_> = all.iter().map(GameEnd::id).collect();
+        assert_eq!(
+            ids,
+            ["ended", "not_running", "unsupported", "expired", "failed"]
         );
     }
 

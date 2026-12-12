@@ -20,12 +20,13 @@
 
 use super::{DisplayOwnership, Mode, SessionCast, VirtualDisplay, VirtualOutput};
 use crate::monitors::DISABLE_BUDGET;
+use crate::output_name::{head_name, is_managed_output};
 use crate::topology_journal::{self as journal, Head, Undo};
 use anyhow::{bail, Context, Result};
 use std::io::BufRead;
 use std::os::unix::net::UnixStream;
 use std::process::Command;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, Once, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -73,45 +74,6 @@ pub(crate) const SELECTOR: crate::portal_cast::Selector = crate::portal_cast::Se
     thread: "punktfunk-hypr-cast",
     portal: "xdph",
 };
-
-/// Per-process seq for `PF-<pid>-<n>`. Named outputs skip sway's before/after
-/// diff race.
-static OUTPUT_SEQ: AtomicU32 = AtomicU32::new(0);
-
-/// `PF-<pid>-<n>`: the name of a head whose standing name is listed already, such as a second
-/// head while the device's own is still up (a rebuild creates before it drops). The pid is the
-/// reclaim's key for these; a standing head's is the journal. niri mints from the same counter.
-pub(crate) fn next_output_name() -> String {
-    format!(
-        "PF-{}-{}",
-        std::process::id(),
-        OUTPUT_SEQ.fetch_add(1, Ordering::Relaxed) + 1
-    )
-}
-
-/// The name a create gives its head: the standing `PF-<slot>`, or `PF-0` for a device with no
-/// slot (Moonlight, shared identity), which compositor config can key on. Slot ids start at 1.
-/// A standing name the compositor lists already (the device's own head during a rebuild, or a
-/// leftover the journal has not taken back) takes the counter's. Nothing is removed here.
-pub(crate) fn head_name(slot: Option<u32>, listed: impl FnOnce(&str) -> bool) -> String {
-    let standing = format!("PF-{}", slot.unwrap_or(0));
-    if listed(&standing) {
-        next_output_name()
-    } else {
-        standing
-    }
-}
-
-/// `PF-<slot>` or `PF-<pid>-<n>`. A user's own `PF-office` must not match.
-pub(crate) fn is_managed_output(name: &str) -> bool {
-    let Some(rest) = name.strip_prefix("PF-") else {
-        return false;
-    };
-    !rest.is_empty()
-        && rest
-            .split('-')
-            .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
-}
 
 /// One named headless output per [`create`](VirtualDisplay::create). Stateless
 /// besides the fields below.
@@ -411,8 +373,8 @@ impl VirtualDisplay for HyprlandDisplay {
         Ok(Some(SessionCast::Deferred(self.deferred_cast(name))))
     }
 
-    fn name(&self) -> &'static str {
-        "hyprland"
+    fn kind(&self) -> crate::DisplayKind {
+        crate::DisplayKind::Own(crate::Compositor::Hyprland)
     }
 
     /// A keep-alive reconnect recasts the kept head at its name, for the device that owns it.
@@ -482,6 +444,19 @@ impl VirtualDisplay for HyprlandDisplay {
         disable_head(name)
     }
 
+    fn sleep_heads(&mut self, names: &[String]) -> Result<()> {
+        names.iter().try_for_each(|n| sleep_one(n))
+    }
+
+    fn wake_heads(&mut self, names: &[String]) -> Result<()> {
+        (names.iter()).try_for_each(|n| dpms_one(n, true).map(|_| ()))
+    }
+
+    /// Hyprland wakes a head on input only with both `misc` options on ([`input_wakes_dpms`]).
+    fn idle_watch(&self) -> Option<crate::backend::IdleWatch> {
+        (!input_wakes_dpms()).then_some(crate::backend::IdleWatch::Wayland)
+    }
+
     /// A reload put a head at scale 1 before its own watcher re-issued its rule: the rule takes
     /// the recorded scale again, so a later pass does not read 1 as a scale set by hand.
     fn scale_heads(&mut self, scales: &[(String, f64)]) -> Result<()> {
@@ -509,7 +484,12 @@ impl VirtualDisplay for HyprlandDisplay {
         match undo {
             Undo::EnableHeads { heads } => restore_heads(heads),
             Undo::RemoveOutput { name, instance } => {
-                if journal::foreign_output("hyprland", name, instance, &hypr_instance()) {
+                if journal::foreign_output(
+                    crate::Compositor::Hyprland.id(),
+                    name,
+                    instance,
+                    &hypr_instance(),
+                ) {
                     return Ok(());
                 }
                 if monitor(name, true)?.is_none() {
@@ -539,7 +519,7 @@ impl VirtualDisplay for HyprlandDisplay {
         // A head `hyprctl` cannot list counts as listed: the create fails on that anyway.
         let name = head_name(self.last_slot, |n| !matches!(monitor(n, true), Ok(None)));
         let seq = journal::push(
-            "hyprland",
+            crate::Compositor::Hyprland.id(),
             Undo::RemoveOutput {
                 name: name.clone(),
                 instance: hypr_instance(),
@@ -917,6 +897,20 @@ pub(crate) fn dpms_one(name: &str, want_on: bool) -> Result<bool> {
              wanted {want_on}"
         ),
         None => bail!("hyprland stopped listing {name} after its dpms dispatch"),
+    }
+}
+
+/// DPMS off for `name`, dispatched whatever it reads now. A head comes back from a disable
+/// still off, and only the dispatch arms Hyprland's wake on input ([`input_wakes_dpms`]).
+fn sleep_one(name: &str) -> Result<()> {
+    hyprctl_dispatch_both(
+        &["dispatch", "dpms", "off", name],
+        &lua_dpms_expr(name, false),
+    )
+    .with_context(|| format!("dpms dispatch for {name}"))?;
+    match monitor_dpms(name) {
+        Some(false) => Ok(()),
+        now => bail!("hyprland accepted dpms off for {name} but it reads {now:?}"),
     }
 }
 
@@ -1305,8 +1299,9 @@ fn lua_workspace_focus_expr(ws: &str) -> String {
 
 /// Disable the heads an `exclusive` session darkens ([`crate::monitors::disable_for_exclusive`]),
 /// with the plan journaled onto `pending` before the first goes dark: a planned head that
-/// refused is lit, so its undo is a no-op. `managed` is [`is_managed_output`], so a
-/// concurrent session is never blacked out; `keep_monitors` stays lit.
+/// refused is lit, so its undo is a no-op. A head in DPMS off is journaled as asleep.
+/// `managed` is [`is_managed_output`], so a concurrent session is never blacked out;
+/// `keep_monitors` stays lit.
 fn disable_other_heads(ours: &str, pending: &mut Vec<u64>) {
     let keep = crate::policy::prefs().get().keep_monitors;
     crate::monitors::disable_for_exclusive(
@@ -1319,8 +1314,34 @@ fn disable_other_heads(ours: &str, pending: &mut Vec<u64>) {
             disable_head(name)
         },
         focus_output,
-        |plan| pending.push(journal::push_heads("hyprland", plan)),
+        |plan| {
+            let dark = |name: &str| monitor_dpms(name) == Some(false);
+            pending.push(journal::push_heads_asleep(
+                crate::Compositor::Hyprland.id(),
+                plan,
+                dark,
+            ))
+        },
     );
+}
+
+/// Does Hyprland wake a blanked monitor on a key press and on pointer motion? Both `misc`
+/// options default to off, and then only a `dpms on` dispatch wakes one.
+fn input_wakes_dpms() -> bool {
+    [
+        "misc:key_press_enables_dpms",
+        "misc:mouse_move_enables_dpms",
+    ]
+    .iter()
+    .all(|option| hyprctl_json(&["getoption", option]).is_ok_and(|reply| option_on(&reply)))
+}
+
+/// Is a `getoption` reply switched on? The value is `int` under hyprlang and `bool` under Lua.
+fn option_on(reply: &serde_json::Value) -> bool {
+    let int = || reply.get("int").and_then(|v| v.as_i64()).map(|v| v != 0);
+    (reply.get("bool").and_then(|v| v.as_bool()))
+        .or_else(int)
+        .unwrap_or(false)
 }
 
 /// The Hyprland `hyprctl` talks to, as its instance signature: what a journal entry records
@@ -1402,8 +1423,10 @@ fn head_is_enabled(name: &str) -> Result<Option<bool>> {
 /// only when one of `heads` is disabled. It answers `ok` for "config parsed": the journal reads
 /// the heads back, and one the operator's own config disables stays dark there.
 ///
-/// Input does not wake a blanked head, so each one still listed with DPMS off goes through
-/// [`dpms_one`]; a lit or unplugged head gets no dispatch.
+/// Each head still listed with DPMS off goes through [`dpms_one`], since a gamescope stream
+/// blanked it and input may not wake it. A lit or unplugged head gets no dispatch. Neither does
+/// one journaled as asleep where input wakes it ([`input_wakes_dpms`]): it stays dark. Where
+/// input does not, it is lit here, and dark again only under a wake watch.
 fn restore_heads(heads: &[Head]) -> Result<()> {
     for Head { name, .. } in heads {
         if head_is_enabled(name)? == Some(false) {
@@ -1411,9 +1434,10 @@ fn restore_heads(heads: &[Head]) -> Result<()> {
             break;
         }
     }
+    let stays_dark = heads.iter().any(|h| h.asleep) && input_wakes_dpms();
     let mut dark = Vec::new();
-    for Head { name, .. } in heads {
-        if monitor_dpms(name) == Some(false) {
+    for Head { name, asleep, .. } in heads {
+        if !(*asleep && stays_dark) && monitor_dpms(name) == Some(false) {
             if let Err(e) = dpms_one(name, true) {
                 dark.push(format!("{name} ({e:#})"));
             }
@@ -2183,6 +2207,24 @@ mod tests {
         assert!(!is_config_reload("workspace>>configreloaded"));
     }
 
+    #[test]
+    fn a_getoption_reply_is_read_in_both_config_eras() {
+        let on = |json| option_on(&serde_json::from_str(json).unwrap());
+        assert!(on(
+            r#"{"option":"misc:key_press_enables_dpms","int":1,"set":true}"#
+        ));
+        assert!(on(
+            r#"{"option":"misc:key_press_enables_dpms","bool":true,"set":true}"#
+        ));
+        assert!(!on(
+            r#"{"option":"misc:key_press_enables_dpms","int":0,"set":false}"#
+        ));
+        assert!(!on(
+            r#"{"option":"misc:key_press_enables_dpms","bool":false}"#
+        ));
+        assert!(!on(r#"{"error":"no such option"}"#));
+    }
+
     /// `hl.dsp.dpms` reads a table and nothing else. Positional strings answer `ok`
     /// and toggle every head, so the shape is the whole difference between darkening
     /// one screen and flipping all of them.
@@ -2316,14 +2358,6 @@ mod tests {
         assert!(overrides(None).is_empty());
     }
 
-    #[test]
-    fn output_names_are_unique_and_prefixed() {
-        let a = next_output_name();
-        let b = next_output_name();
-        assert!(a.starts_with("PF-") && b.starts_with("PF-"));
-        assert_ne!(a, b);
-    }
-
     /// A dead host's output is removed only from the Hyprland that named it. With no match
     /// the entry is settled and nothing runs: no `hyprctl` here, and none is needed.
     #[test]
@@ -2340,35 +2374,6 @@ mod tests {
             vd.take_undo_seqs().is_empty(),
             "nothing journaled by an undo"
         );
-    }
-
-    /// A head takes its standing name, `PF-0` with no slot, while the compositor does not list
-    /// it; a listed one (its own head during a rebuild, or a leftover) takes the counter's.
-    #[test]
-    fn a_head_takes_its_standing_name_only_while_free() {
-        let counter = format!("PF-{}-", std::process::id());
-        assert_eq!(head_name(Some(3), |_| false), "PF-3");
-        let taken = head_name(Some(3), |n| n == "PF-3");
-        assert!(taken.starts_with(&counter), "{taken}");
-        assert_eq!(head_name(None, |_| false), "PF-0");
-        assert!(is_managed_output("PF-0"));
-        assert!(head_name(None, |n| n == "PF-0").starts_with(&counter));
-    }
-
-    /// The counter name carries the creating host's pid, so a second host's names never
-    /// collide with ours. A slot head `PF-<n>` is managed too.
-    #[test]
-    fn a_name_carries_its_owner_pid_and_only_ours_is_managed() {
-        let mine = next_output_name();
-        assert!(mine.starts_with(&format!("PF-{}-", std::process::id())));
-        assert!(is_managed_output(&mine));
-        assert!(is_managed_output("PF-1"));
-
-        // A user's own monitor that happens to start with the prefix, and the
-        // connectors every wlr-family compositor mints.
-        for theirs in ["PF-office", "PF-", "PF-12-abc", "HEADLESS-1", "DP-1", ""] {
-            assert!(!is_managed_output(theirs), "{theirs:?} is not ours");
-        }
     }
 
     /// The backend hands the picker exactly what [`crate::portal_picker`] says.

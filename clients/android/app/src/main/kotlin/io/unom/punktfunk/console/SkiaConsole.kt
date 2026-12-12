@@ -561,7 +561,7 @@ object SkiaConsole {
                 val kh = resolved.host
                 when {
                     link.pinConflict(kh) -> no(R.string.link_pin_conflict, kh.name)
-                    kh.fpHex.isEmpty() || !kh.paired -> no(R.string.android_link_pair_first, kh.name)
+                    kh.fpHex.isEmpty() || !kh.paired -> no(R.string.link_unpaired_host, kh.name)
                     resolved is HostResolution.Confirm -> no(R.string.android_link_by_id_only, kh.name)
                     else -> LinkAsk.Dial(
                         JSONObject()
@@ -741,7 +741,7 @@ object SkiaConsole {
     private fun tellRefusal() {
         val res = appContext?.resources ?: return
         val session = state.now { pendingSession } ?: return
-        val said = HostText.launch(NativeBridge.nativeLaunchRefusal(session.handle)) ?: return
+        val said = HostText.message(NativeBridge.nativeLaunchRefusal(session.handle)) ?: return
         NativeBridge.nativeConsolePush(handle, ConsolePush.LAUNCH_REFUSED, JSONObject.quote(said.words(res)))
     }
 

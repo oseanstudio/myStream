@@ -191,8 +191,9 @@ fn wait_head(name: &str, want: bool) -> bool {
 
 /// Turn off the heads an `exclusive` session darkens ([`crate::monitors::disable_for_exclusive`]),
 /// journaling each with its mode onto `pending` before the first goes dark: a monitor switched
-/// off meanwhile comes back with none. `keep_monitors` stays lit and a managed sibling is never
-/// touched. A config reload re-enables them; that is not watched.
+/// off meanwhile comes back with none. A head that reads powered off is journaled as asleep.
+/// `keep_monitors` stays lit and a managed sibling is never touched. A config reload re-enables
+/// them; that is not watched.
 pub(crate) fn disable_other_heads(ours: &str, pending: &mut Vec<u64>) {
     let keep = crate::policy::prefs().get().keep_monitors;
     let listed = list_monitors();
@@ -211,9 +212,13 @@ pub(crate) fn disable_other_heads(ours: &str, pending: &mut Vec<u64>) {
                     .find(|(n, _)| n == name)
                     .map(|(_, m)| m.clone()),
                 at: None,
+                asleep: head_powered(name) == Some(false),
             })
             .collect();
-        pending.push(journal::push("umbriel", Undo::EnableHeads { heads }))
+        pending.push(journal::push(
+            crate::Compositor::Umbriel.id(),
+            Undo::EnableHeads { heads },
+        ))
     };
     crate::monitors::disable_for_exclusive(
         "umbriel",
@@ -291,7 +296,12 @@ pub(crate) fn undo(undo: &Undo) -> Result<()> {
             )
         }
         Undo::RemoveOutput { name, instance } => {
-            if journal::foreign_output("umbriel", name, instance, &ipc::instance()) {
+            if journal::foreign_output(
+                crate::Compositor::Umbriel.id(),
+                name,
+                instance,
+                &ipc::instance(),
+            ) {
                 return Ok(());
             }
             if head(&ipc::outputs()?, name).is_none() {
@@ -441,7 +451,7 @@ mod tests {
             primary: false,
             enabled,
             extent: None,
-            managed: crate::hyprland::is_managed_output(connector),
+            managed: crate::output_name::is_managed_output(connector),
         }
     }
 

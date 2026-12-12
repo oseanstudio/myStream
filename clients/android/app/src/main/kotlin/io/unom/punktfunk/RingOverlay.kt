@@ -777,7 +777,7 @@ internal fun fireShortcut(
 private fun confirmText(ctx: Context, slot: SlotId, label: String): String {
     val message = when {
         slot == SlotId.EndStream -> R.string.ring_end_stream_confirm
-        slot == SlotId.EndGame -> R.string.ring_end_game_confirm
+        slot == SlotId.EndGame -> R.string.lib_end_game_armed
         slot is SlotId.Host && slot.actionId == "power.sleep" -> R.string.ring_host_sleep_confirm
         slot is SlotId.Host && slot.actionId == "power.reboot" -> R.string.ring_host_reboot_confirm
         slot is SlotId.Host && slot.actionId == "power.shutdown" -> R.string.ring_host_shutdown_confirm
@@ -903,7 +903,7 @@ private fun SendTextDialog(onDismiss: () -> Unit, onSend: (String) -> Unit) {
     var text by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.android_send_text_title)) },
+        title = { Text(stringResource(R.string.ring_send_text)) },
         text = { OutlinedTextField(text, { text = it }, singleLine = true, modifier = Modifier.fillMaxWidth()) },
         confirmButton = { TextButton(onClick = { onSend(text) }) { Text(stringResource(R.string.common_send)) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) } },

@@ -115,6 +115,8 @@ pub(super) struct HostBridge {
     routed: HashSet<u32>,
     /// The `default` metadata and its global id; WirePlumber re-creates it on restart.
     metadata: Option<(u32, pw::metadata::Metadata)>,
+    /// [`clear`](Self::clear) has written an undo on this connection.
+    wrote_undo: bool,
 }
 
 impl HostBridge {
@@ -133,6 +135,7 @@ impl HostBridge {
             links: Vec::new(),
             routed: HashSet::new(),
             metadata: None,
+            wrote_undo: false,
         }
     }
 
@@ -381,8 +384,9 @@ impl HostBridge {
     }
 
     /// Take the links down and undo the pins no other bridge holds, so the apps follow the
-    /// default again. `true` = something was written and the caller must flush before
-    /// disconnecting.
+    /// default again. `true` = an undo was written on this connection, now or at an earlier
+    /// clear, and the caller must flush before disconnecting: `idle` clears, and the quit that
+    /// follows can land in the same loop turn, before PipeWire got the writes.
     pub(super) fn clear(&mut self, core: &pw::core::CoreRc) -> bool {
         self.drop_links(core);
         let mut wrote = false;
@@ -394,7 +398,8 @@ impl HostBridge {
                 }
             }
         }
-        wrote
+        self.wrote_undo |= wrote;
+        self.wrote_undo
     }
 }
 

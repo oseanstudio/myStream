@@ -1282,12 +1282,12 @@ fn takeover_inapplicable_reason(why: TakeoverInapplicable) -> (&'static str, &'s
         ),
         TakeoverInapplicable::NoDisplayManager => (
             "diag_takeover_privilege_na_no_dm",
-            "No display manager drives this machine's logins, so a takeover has nothing to stop.",
+            "No display manager handles sign-in on this host, so there's nothing to stop.",
         ),
         TakeoverInapplicable::NoManagedSession => (
             "diag_takeover_privilege_na_no_session",
-            "This machine has no gamescope session infrastructure, so the managed takeover never \
-             runs here.",
+            "This host has no gamescope session to start, so it never takes over the display \
+             manager.",
         ),
         TakeoverInapplicable::NoPackagedHelper => (
             "diag_takeover_privilege_na_unpackaged",
@@ -1787,6 +1787,7 @@ mod tests {
     fn old_vcn_5_firmware_warns_with_the_fixed_version() {
         let fw = |ip_major, revision| crate::encode::VcnFirmware {
             ip_major,
+            ip_version: 0,
             dec: 9,
             enc_minor: 13,
             revision,
