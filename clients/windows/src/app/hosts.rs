@@ -1010,13 +1010,40 @@ fn found_line(pairs: bool, address: &str) -> String {
     }
 }
 
+/// Show only other devices on the Hosts page. A host saved by address can inherit
+/// the loopback verdict of its matching advert.
+fn visible_entries(
+    known: &KnownHosts,
+    adverts: &Adverts,
+    probed: &crate::trust::Presence,
+    here: impl Fn(&str) -> bool,
+) -> Vec<HostEntry> {
+    host_list::entries(known, adverts, |key| probed.online(key), &here)
+        .into_iter()
+        .filter(|entry| {
+            !entry.local
+                && !entry.record.as_ref().is_some_and(|saved| {
+                    saved.fp_hex.is_empty()
+                        && adverts.values().any(|advert| {
+                            host_list::same_host(saved, advert) && here(&advert.fp_hex)
+                        })
+                })
+        })
+        .collect()
+}
+
 fn hosts_page(page: &HostsPage, props: &HostsProps, refuse: Callback<String>) -> View {
     let (svc, pal) = (&props.svc, &props.svc.pal);
     let known = KnownHosts::load();
     let settings = Settings::load();
-    let here = pf_client_core::trust::local::is_this_device;
-    let entries = host_list::entries(&known, &props.hosts, |k| props.probed.online(k), here);
+    let entries = visible_entries(
+        &known,
+        &props.hosts,
+        &props.probed,
+        pf_client_core::trust::local::is_this_device,
+    );
     let found: Vec<&HostEntry> = entries.iter().filter(|e| e.record.is_none()).collect();
+    let saved_count = entries.len() - found.len();
 
     let mut actions: Vec<View> = vec![icon_button("plus", client::hosts_add())
         .style(ButtonStyle::Accent)
@@ -1033,13 +1060,12 @@ fn hosts_page(page: &HostsPage, props: &HostsProps, refuse: Callback<String>) ->
             })
             .tooltip(client::hosts_rescan_hint()),
     );
-    if known.hosts.len() > 1 {
+    if saved_count > 1 {
         actions.push(arrange_button(props, &settings));
     }
     let header = page_header(client::hosts_tab(), actions);
 
-    // Nothing saved and nothing found: the page says what a host is and how one gets here.
-    if known.hosts.is_empty() && found.is_empty() {
+    if entries.is_empty() {
         let lead = lucide::mark("monitor")
             .font_size(40.0)
             .foreground(pal.get(Token::SecondaryText))
@@ -1084,7 +1110,7 @@ fn hosts_page(page: &HostsPage, props: &HostsProps, refuse: Callback<String>) ->
 
     // Saved hosts — reachable even when mDNS isn't, in the order and bands the device's host
     // sort asks for.
-    if !known.hosts.is_empty() {
+    if saved_count > 0 {
         let presets = CardPreset::catalog();
         let mut cards: Vec<SavedCard> = (entries.iter())
             .flat_map(|e| saved_cards(e, &presets, settings.auto_wake))
@@ -1268,6 +1294,53 @@ mod tests {
                 ..Default::default()
             }),
             ..KnownHost::default()
+        }
+    }
+
+    #[test]
+    fn only_the_device_running_the_host_hides_its_card() {
+        use pf_client_core::discovery::DiscoveryEvent;
+        use punktfunk_core::discovery::DiscoveredHost;
+
+        let local = host(true, false, false);
+        let local_advert = DiscoveredHost {
+            key: "local".into(),
+            fullname: "local._punktfunk._udp.local.".into(),
+            name: local.name.clone(),
+            addr: local.addr.clone(),
+            port: local.port,
+            fp_hex: local.fp_hex.clone(),
+            pq_hex: String::new(),
+            pair: "required".into(),
+            mgmt_port: None,
+            mac: Vec::new(),
+            os: String::new(),
+            wire: Vec::new(),
+        };
+        let remote_advert = DiscoveredHost {
+            key: "remote".into(),
+            fullname: "remote._punktfunk._udp.local.".into(),
+            addr: "10.0.0.3".into(),
+            fp_hex: "cd".into(),
+            ..local_advert.clone()
+        };
+        let mut adverts = Adverts::default();
+        adverts.fold(DiscoveryEvent::Resolved(local_advert));
+        adverts.fold(DiscoveryEvent::Resolved(remote_advert));
+        let presence = crate::trust::Presence::default();
+
+        for saved in [None, Some(local.clone()), Some(host(false, false, false))] {
+            let mut known = KnownHosts::default();
+            known.hosts.extend(saved);
+            let own_host = visible_entries(&known, &adverts, &presence, |fp| fp == local.fp_hex);
+            assert_eq!(own_host.len(), 1);
+            assert_eq!(own_host[0].host.addr, "10.0.0.3");
+
+            let other_device = visible_entries(&known, &adverts, &presence, |_| false);
+            assert_eq!(other_device.len(), 2);
+            assert!(other_device
+                .iter()
+                .any(|entry| entry.host.addr == local.addr));
         }
     }
 

@@ -1166,11 +1166,8 @@ fn open_start_screen(svc: &Svc) {
     }
 }
 
-/// The app's single LAN browse, on a worker thread: installs its rescan handle, folds each
-/// event into `Shared::adverts`, teaches the saved hosts what their adverts say, then posts the
-/// adverts to `set_hosts`. A learn that changed a record also posts `bump`, so the page redraws
-/// from the store as written even when the adverts read the same. A saved host stays on the
-/// page from the trust store when its advert goes.
+/// Check new adverts at loopback before showing them. Keep all adverts for the
+/// reachability sweep and saved-host metadata, including the local host.
 fn browse_hosts(ctx: &AppCtx, set_hosts: AsyncSetState<Adverts>, bump: AsyncSetState<()>) {
     let (rx, rescan) = discovery::browse();
     *ctx.shared.rescan.lock().unwrap() = Some(rescan);
@@ -1178,6 +1175,14 @@ fn browse_hosts(ctx: &AppCtx, set_hosts: AsyncSetState<Adverts>, bump: AsyncSetS
     std::thread::spawn(move || {
         let mut adverts = Adverts::default();
         while let Ok(event) = rx.recv_blocking() {
+            if let discovery::DiscoveryEvent::Resolved(host) = &event
+                && host
+                    .addr
+                    .parse::<std::net::IpAddr>()
+                    .is_ok_and(|ip| std::net::UdpSocket::bind((ip, 0)).is_ok())
+            {
+                pf_client_core::trust::local::look_once(host.port, &host.fp_hex);
+            }
             adverts.fold(event);
             *shared.adverts.lock().unwrap() = adverts.clone();
             if crate::trust::learn_from_adverts(&KnownHosts::load(), &adverts) {
@@ -1188,10 +1193,8 @@ fn browse_hosts(ctx: &AppCtx, set_hosts: AsyncSetState<Adverts>, bump: AsyncSetS
     });
 }
 
-/// The reachability sweep, the whole of the Online pip: `trust::sweep` every
-/// `PROBE_INTERVAL`, posted to `set_probed` when it or this device's own host changed. Then each
-/// saved host learns from its advert (`bump` when a record changed) and each paired host that
-/// answered has its actions, screens and running title kept warm: here, never in a draw.
+/// Sweep reachability and update the local host verdicts. Refresh the rows when
+/// saved metadata or a local host changes, even if reachability stays the same.
 fn probe_saved_hosts(
     shared: Arc<Shared>,
     set_probed: AsyncSetState<Presence>,
@@ -1211,20 +1214,24 @@ fn probe_saved_hosts(
                 }
                 let (known, adverts) = (KnownHosts::load(), shared.adverts.lock().unwrap().clone());
                 let presence = trust::sweep(&known, &adverts);
-                let here = (known.hosts.iter())
-                    .filter(|h| pf_client_core::trust::local::is_this_device(&h.fp_hex))
+                let here = known
+                    .hosts
+                    .iter()
+                    .map(|h| &h.fp_hex)
+                    .chain(adverts.values().map(|h| &h.fp_hex))
+                    .filter(|fp| pf_client_core::trust::local::is_this_device(fp))
                     .count();
-                // A host saved after its advert arrived learns from it here, within a sweep.
-                if trust::learn_from_adverts(&KnownHosts::load(), &adverts) {
+                if trust::learn_from_adverts(&KnownHosts::load(), &adverts) || here != last_here {
                     bump.call(());
                 }
+                last_here = here;
                 pf_client_core::library::refresh_host_state(
                     &known.hosts,
                     |h| presence.online(&h.card_key()),
                     |h| (h.mgmt_port).unwrap_or(pf_client_core::library::DEFAULT_MGMT_PORT),
                 );
-                if presence != last || here != last_here {
-                    (last, last_here) = (presence.clone(), here);
+                if presence != last {
+                    last = presence.clone();
                     set_probed.call(presence);
                 }
                 std::thread::sleep(trust::PROBE_INTERVAL);
