@@ -971,6 +971,9 @@ struct ContentView: View {
         // "Connecting…" feedback on any dial, flowing seamlessly into the "Waking…" wait if the host
         // turns out to be asleep.
         homeBase
+            #if os(macOS) || os(iOS)
+            .safeAreaInset(edge: .top, spacing: 0) { PreviewUpdateButton() }
+            #endif
             #if os(tvOS)
             // The focus engine only enters the takeover once nothing under it can hold focus;
             // then Menu reaches the overlay's `.onExitCommand` instead of the launcher — or the app.

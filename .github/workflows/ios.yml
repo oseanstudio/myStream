@@ -57,6 +57,8 @@ jobs:
           [[ "$(plutil -extract CFBundleDisplayName raw "$app/Info.plist")" == myStream ]]
           platform=$(plutil -extract CFBundleSupportedPlatforms.0 raw "$app/Info.plist")
           [[ "$platform" == iPhoneOS ]]
+          /usr/libexec/PlistBuddy -c "Add :MyStreamSourceRevision string $(git rev-parse --short=12 HEAD)" "$app/Info.plist"
+          /usr/libexec/PlistBuddy -c "Add :MyStreamBuildDate string $(date -u +%Y-%m-%dT%H:%M:%SZ)" "$app/Info.plist"
           mkdir -p "$RUNNER_TEMP/sideload/Payload"
           ditto "$app" "$RUNNER_TEMP/sideload/Payload/$(basename "$app")"
           ditto -c -k --keepParent "$RUNNER_TEMP/sideload/Payload" "$RUNNER_TEMP/myStream-iOS.ipa"

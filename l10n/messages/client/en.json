@@ -1,4 +1,5 @@
 {
+	"client_update_available": "Update available",
 	"player_stats_scale_pct": "Statistics size",
 	"player_stats_scale_pct_hint": "The overlay's size, on top of your display's scaling.",
 	"prefs_advanced_changed": [
