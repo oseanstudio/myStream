@@ -22,6 +22,7 @@ pub(crate) mod folder_ace;
 pub(crate) mod game_term;
 pub(crate) mod install;
 pub(crate) mod interactive;
+pub(crate) mod lan;
 // A seat's person asks its host for a console ticket here.
 pub(crate) mod person_pipe;
 pub(crate) mod plugin_pipe;

@@ -79,15 +79,22 @@ pub struct Advert {
 
 const IP_RECHECK: Duration = Duration::from_secs(10);
 
-/// The addresses an advert carries: the routed one first (loopback while the machine has none),
-/// then this machine's address on a Steam Frame adapter network, which no default route names.
-/// mdns-sd sends each address only on the interface that holds it.
+/// mDNS advertises each address on its own interface. Steam Frame links carry
+/// a separate address that the PC's default route may never select.
 fn current_addrs() -> Vec<IpAddr> {
-    let routed = crate::host::primary_local_ip().unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
-    let mut addrs = vec![routed];
-    for ip in punktfunk_core::discovery::frame_adapter_ips() {
-        if IpAddr::V4(ip) != routed {
-            addrs.push(IpAddr::V4(ip));
+    #[cfg(windows)]
+    let mut addrs = crate::windows::lan::addresses();
+    #[cfg(not(windows))]
+    let mut addrs: Vec<_> = crate::host::primary_local_ip().into_iter().collect();
+    if addrs.is_empty() {
+        addrs.push(IpAddr::V4(Ipv4Addr::LOCALHOST));
+    }
+    for ip in punktfunk_core::discovery::frame_adapter_ips()
+        .into_iter()
+        .map(IpAddr::V4)
+    {
+        if !addrs.contains(&ip) {
+            addrs.push(ip);
         }
     }
     addrs

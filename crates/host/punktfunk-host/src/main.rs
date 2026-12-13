@@ -231,6 +231,12 @@ unsafe extern "C" {
 }
 
 fn main() {
+    #[cfg(windows)]
+    if std::env::args().skip(1).eq(["--preview-lan-address"]) {
+        let address = windows::lan::addresses().first().map(ToString::to_string);
+        println!("{}", serde_json::json!({"data": address}));
+        return;
+    }
     #[cfg(target_os = "macos")]
     let args = launch_args();
     // SAFETY: the first thing this process does: no other thread exists yet.

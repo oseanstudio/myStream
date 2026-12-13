@@ -7,7 +7,6 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Net;
-using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -168,6 +167,7 @@ internal sealed class PreviewForm : Form
     private readonly Button renew = new Button();
     private readonly Button update = new Button();
     private readonly TextBox pin = new TextBox();
+    private readonly Label address = new Label { AutoSize = true };
     private readonly Label status = new Label();
     private readonly Label updateStatus = new Label();
     private readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
@@ -214,7 +214,7 @@ internal sealed class PreviewForm : Form
         layout.Controls.Add(pin, 0, 1);
         AddButton(layout, renew, Message("new_pin"), 1, RenewPin);
 
-        var address = new Label { AutoSize = true, Text = Message("address") + "  " + HostAddress() };
+        SetHostAddress(null);
         layout.Controls.Add(address, 0, 2);
         layout.SetColumnSpan(address, 2);
         status.Dock = DockStyle.Fill;
@@ -319,18 +319,13 @@ internal sealed class PreviewForm : Form
         layout.Controls.Add(button, 1, row);
     }
 
-    private static string HostAddress()
+    private void SetHostAddress(string candidate)
     {
-        var addresses = NetworkInterface.GetAllNetworkInterfaces()
-            .Where(adapter => adapter.OperationalStatus == OperationalStatus.Up)
-            .Select(adapter => adapter.GetIPProperties())
-            .OrderByDescending(properties => properties.GatewayAddresses.Any(gateway =>
-                gateway.Address.AddressFamily == AddressFamily.InterNetwork && !gateway.Address.Equals(IPAddress.Any)))
-            .SelectMany(properties => properties.UnicastAddresses)
-            .Select(address => address.Address);
-        var lan = addresses.FirstOrDefault(address => address.AddressFamily == AddressFamily.InterNetwork &&
-            !IPAddress.IsLoopback(address) && address.GetAddressBytes()[0] != 169);
-        return (lan == null ? Environment.MachineName : lan.ToString()) + ":" + NativePort;
+        IPAddress ip;
+        string lan = IPAddress.TryParse(candidate, out ip) &&
+            ip.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(ip) &&
+            !ip.Equals(IPAddress.Any) ? ip.ToString() : Environment.MachineName;
+        address.Text = Message("address") + "  " + lan + ":" + NativePort;
     }
 
     private async void ToggleAppSharing(object sender, EventArgs args)
@@ -406,11 +401,13 @@ internal sealed class PreviewForm : Form
         update.Enabled = true;
     }
 
-    private void ShowControls()
+    private async void ShowControls()
     {
         Show();
         WindowState = FormWindowState.Normal;
         Activate();
+        var lan = await Task.Run(() => ReadHostData("--preview-lan-address")) as string;
+        if (!IsDisposed && !quitting) SetHostAddress(lan);
     }
 
     private void Quit()

@@ -33,11 +33,13 @@ jobs:
           for asset in "${assets[@]}"; do test -s "$asset"; done
           notes="$RUNNER_TEMP/preview-notes.md"
           cat > "$notes" <<'EOF'
-          - **Windows** - Install with `myStream-Setup.msi`. The system host for remote sign-in is selected by default and asks for administrator approval. App sharing starts at Windows sign-in. The myStream tray can stop or restart it.
-          - **macOS** - Move myStream to Applications. Choose a Windows computer’s **(Apps)** entry to open an app in its own window and Dock entry.
+          - **Windows** - Install with `myStream-Setup.msi`. The home screen and myStream tray have **Check for updates**. The first install offers the signed host for remote sign-in. App updates keep your host configuration.
+          - **macOS** - Move myStream to Applications. Use **Check for Updates** on the home screen or in the myStream menu. To stream one app, open it on Windows, select the PC marked **Choose what to stream** on Mac, and pick the app under **Open Windows apps**. Right-click its Dock icon and choose **Options > Keep in Dock**.
           - **iPhone and iPad** - Sideload `myStream-iOS.ipa` with your Apple account.
           - **Linux** - Download the x64 client and host archives.
           - **macOS host** - Download the Apple silicon host archive.
+
+          Windows app sharing discovers Ethernet and Wi-Fi addresses even when a VPN owns the default route. If system-host setup lists a VPN adapter as Public, choose **Skip** to keep its profile. If the VPN blocks local traffic, allow LAN connections in the VPN app.
           EOF
           printf '\nSource revision `%s`.\n' "$REVISION" >> "$notes"
           for i in "${!assets[@]}"; do assets[$i]="$PWD/${assets[$i]}"; done
