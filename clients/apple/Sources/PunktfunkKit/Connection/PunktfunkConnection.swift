@@ -485,6 +485,7 @@ public final class PunktfunkConnection: @unchecked Sendable {
     /// What this session resolved at connect: the kit-side readers (presenter, input, the
     /// match-window follower) read these, never the globals, so two windows keep their own.
     public let settings: EffectiveSettings
+    let streamsWindowsApp: Bool
     /// The caller opens a window per screen: the session may show more than one picture.
     public let showsScreens: Bool
     /// The view the connect asked for beside its mode; nil shows the mode itself.
@@ -1315,6 +1316,7 @@ public final class PunktfunkConnection: @unchecked Sendable {
     ) throws {
         defer { unlock?.secret.wipe() }
         self.settings = settings
+        self.streamsWindowsApp = launchID.map(StreamSource.isApp) ?? false
         self.showsScreens = showsScreens
         self.connectView = view
         _ = Self.abiVersionGate // version-equality guard — fail loudly before the first C call

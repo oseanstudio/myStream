@@ -915,7 +915,7 @@ pub(super) type FrameMap = Arc<std::sync::Mutex<punktfunk_core::video_fit::Refra
 
 /// Moves absolute pointer and touch input from a cropped picture back to the source. A scale
 /// alone needs nothing: injectors already normalise by the event's own extent.
-fn reframe_input(ev: &mut InputEvent, map: &punktfunk_core::video_fit::Reframe) {
+pub(super) fn reframe_input(ev: &mut InputEvent, map: &punktfunk_core::video_fit::Reframe) {
     let absolute = matches!(
         ev.kind,
         InputKind::MouseMoveAbs | InputKind::TouchDown | InputKind::TouchMove

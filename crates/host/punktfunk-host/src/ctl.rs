@@ -380,7 +380,7 @@ fn access(args: &[&str], json: bool) -> Result<()> {
         (Some(fp), Some(p)) => (*fp, *p),
         _ => {
             return Err(Failure::usage(
-                "access: <fingerprint> <full|controller|view>",
+                "access: <fingerprint> <full|controller|view|keyboard-pointer>",
             ))
         }
     };
@@ -924,8 +924,11 @@ fn grants_for(preset: &str) -> Result<u32> {
         "full" => Ok(GRANT_PRESET_FULL),
         "controller" => Ok(GRANT_PRESET_CONTROLLER_ONLY),
         "view" => Ok(GRANT_PRESET_VIEW_ONLY),
+        "keyboard-pointer" => {
+            Ok(punktfunk_core::quic::GRANT_KEYBOARD | punktfunk_core::quic::GRANT_POINTER)
+        }
         other => Err(Failure::usage(format!(
-            "unknown access preset '{other}' (want full | controller | view)"
+            "unknown access preset '{other}' (want full | controller | view | keyboard-pointer)"
         ))),
     }
 }
@@ -1193,7 +1196,7 @@ PAIRING
 DEVICES
     clients                      paired devices on both planes
     rename <FP> <NAME>
-    access <FP> <full|controller|view>
+    access <FP> <full|controller|view|keyboard-pointer>
     unpair <FP> | unpair --all [--yes]
 
 CONSOLE
@@ -1301,6 +1304,7 @@ mod tests {
             GRANT_PRESET_CONTROLLER_ONLY
         );
         assert_eq!(grants_for("view").unwrap(), GRANT_PRESET_VIEW_ONLY);
+        assert_eq!(grants_for("keyboard-pointer").unwrap(), 6);
         assert_eq!(grants_for("fulll").unwrap_err().code, client::EXIT_USAGE);
     }
 

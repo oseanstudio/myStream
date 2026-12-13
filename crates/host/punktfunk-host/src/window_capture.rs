@@ -1,4 +1,4 @@
-//! Source selection for view-only Windows streams.
+//! Source selection and input limits for Windows streams.
 
 const ENV: &str = "PUNKTFUNK_SINGLE_WINDOW";
 
@@ -8,6 +8,23 @@ pub(crate) fn enabled() -> bool {
 
 pub(crate) fn remote() -> bool {
     cfg!(windows) && std::env::var_os(ENV).is_some_and(|value| value == "remote")
+}
+
+/// A desktop viewed through the app host has no input route.
+pub(crate) fn session_grants(grants: u32, selected: bool) -> u32 {
+    if !enabled() {
+        return grants;
+    }
+    window_grants(grants, selected)
+}
+
+fn window_grants(grants: u32, selected: bool) -> u32 {
+    use punktfunk_core::quic::{GRANT_KEYBOARD, GRANT_POINTER};
+    if selected {
+        grants & (GRANT_POINTER | GRANT_KEYBOARD)
+    } else {
+        0
+    }
 }
 
 fn preview_source(id: &str) -> bool {
@@ -118,7 +135,19 @@ fn parse_target(value: &str) -> Option<pf_driver_proto::worker::WindowTarget> {
 
 #[cfg(test)]
 mod tests {
-    use super::numbers;
+    use super::{numbers, window_grants};
+
+    #[test]
+    fn input_requires_a_selected_window_and_a_matching_device_grant() {
+        use punktfunk_core::quic::{GRANT_ALL, GRANT_KEYBOARD, GRANT_POINTER};
+        assert_eq!(window_grants(GRANT_ALL, false), 0);
+        assert_eq!(window_grants(0, true), 0);
+        assert_eq!(window_grants(GRANT_POINTER, true), GRANT_POINTER);
+        assert_eq!(
+            window_grants(GRANT_ALL, true),
+            GRANT_POINTER | GRANT_KEYBOARD
+        );
+    }
 
     #[test]
     fn a_window_requires_a_process_and_handle() {

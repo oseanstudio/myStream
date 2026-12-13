@@ -8,9 +8,18 @@ using System.Windows.Forms;
 
 internal sealed class PairingRequest
 {
+    // Match the native keyboard-pointer preset.
+    private const int KeyboardPointer = 0x04 | 0x02;
     private readonly uint id;
     private readonly string name;
     private readonly string code;
+    private string fingerprint;
+    private bool controlled;
+
+    internal string AccessCommand
+    {
+        get { return "ctl access " + fingerprint + (controlled ? " view" : " keyboard-pointer") + " --json"; }
+    }
 
     private PairingRequest(uint id, string name, string code)
     {
@@ -34,7 +43,7 @@ internal sealed class PairingRequest
     internal static PairingRequest Parse(object value)
     {
         var row = value as Dictionary<string, object>;
-        object idValue, nameValue, fingerprintValue, source;
+        object idValue, fingerprintValue, source;
         uint id;
         if (row == null || !row.TryGetValue("source", out source) || (source as string) != "lan"
             || !row.TryGetValue("id", out idValue)
@@ -46,6 +55,28 @@ internal sealed class PairingRequest
         if (fingerprint == null || !Regex.IsMatch(fingerprint, @"\A[0-9a-fA-F]{64}\z"))
             return null;
 
+        return Describe(row, id, fingerprint);
+    }
+
+    internal static PairingRequest PairedDevice(object value)
+    {
+        var row = value as Dictionary<string, object>;
+        object rawFingerprint, grants;
+        if (row == null || !row.TryGetValue("fingerprint", out rawFingerprint)
+            || !row.TryGetValue("grants", out grants) || !(grants is int)) return null;
+        var fingerprint = rawFingerprint as string;
+        if (fingerprint == null || !Regex.IsMatch(fingerprint, @"\A[0-9a-fA-F]{64}\z")) return null;
+        // Only change the two access presets the app-sharing tray manages.
+        if ((int)grants != 0 && (int)grants != KeyboardPointer) return null;
+        var device = Describe(row, 0, fingerprint);
+        device.fingerprint = fingerprint;
+        device.controlled = (int)grants == KeyboardPointer;
+        return device;
+    }
+
+    private static PairingRequest Describe(Dictionary<string, object> row, uint id, string fingerprint)
+    {
+        object nameValue;
         row.TryGetValue("name", out nameValue);
         var name = new string((nameValue as string ?? "").Where(character =>
             !char.IsControl(character) && char.GetUnicodeCategory(character) != UnicodeCategory.Format)
@@ -56,10 +87,10 @@ internal sealed class PairingRequest
     }
 
     internal static PairingRequest Choose(IWin32Window owner, PairingRequest[] requests,
-        Dictionary<string, string> messages)
+        Dictionary<string, string> messages, bool manage = false)
     {
         using (var dialog = new Form {
-            Text = messages["tray_approve_pairing"], ClientSize = new Size(450, 220),
+            Text = messages[manage ? "tools_window_preview_control" : "tray_approve_pairing"], ClientSize = new Size(450, 220),
             StartPosition = FormStartPosition.CenterScreen, ShowInTaskbar = false,
             FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false
         })
@@ -68,16 +99,22 @@ internal sealed class PairingRequest
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            var hint = messages["tools_window_preview_pending_match"];
-            layout.Controls.Add(new Label { Text = hint, AutoSize = true }, 0, 0);
+            var hint = messages[manage ? "tools_window_preview_control_hint" : "tools_window_preview_pending_match"];
+            layout.Controls.Add(new Label { Text = hint, AutoSize = true, MaximumSize = new Size(415, 0) }, 0, 0);
             var list = new ListBox { Dock = DockStyle.Fill, AccessibleName = hint };
             list.Items.AddRange(requests);
             layout.Controls.Add(list, 0, 1);
             var approve = new Button {
-                Text = messages["tray_mac_pending_approve"], DialogResult = DialogResult.OK,
+                Text = messages[manage ? "tools_window_preview_control_allow" : "tray_mac_pending_approve"], DialogResult = DialogResult.OK,
                 AutoSize = true, Enabled = false
             };
-            list.SelectedIndexChanged += delegate { approve.Enabled = list.SelectedIndex >= 0; };
+            list.SelectedIndexChanged += delegate {
+                var device = list.SelectedItem as PairingRequest;
+                approve.Enabled = device != null;
+                if (manage && device != null)
+                    approve.Text = messages[device.controlled ? "tools_window_preview_control_view"
+                        : "tools_window_preview_control_allow"];
+            };
             var buttons = new FlowLayoutPanel {
                 Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.RightToLeft
             };

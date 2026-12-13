@@ -46,14 +46,15 @@ fn access_sleep(deadline: Option<i64>, warned: &[bool; 2], now: i64) -> std::tim
     std::time::Duration::from_secs((next - now).clamp(1, 30) as u64)
 }
 
-/// Send access warnings and apply pairing edits to the live mask and its ceiling.
+/// Apply pairing edits within the session’s capture limits and send access warnings.
 /// End the session on expiry, unpair, host power action, or loss of permission
 /// to view a Library window. End the lifecycle before closing the link so the
 /// connection watcher records an operator stop and releases the display.
 pub(super) async fn access_lifecycle(
     conn: link::SessionLink,
-    (mut watch_rx, library_window): (
+    (mut watch_rx, library_window, selected): (
         tokio::sync::watch::Receiver<crate::native_pairing::AccessState>,
+        bool,
         bool,
     ),
     controls: crate::session_status::SessionControls,
@@ -121,11 +122,7 @@ pub(super) async fn access_lifecycle(
                 // Live mask updates now; the datagram filter reads it on the next event.
                 // Wider-mask resources stay up and starve (tearing a live uinput pad is churn).
                 // Clipboard is the cheap exception: clear the flag, stop forwarding copies.
-                let grants = if crate::window_capture::enabled() {
-                    punktfunk_core::quic::GRANT_PRESET_VIEW_ONLY
-                } else {
-                    st.grants
-                };
+                let grants = crate::window_capture::session_grants(st.grants, selected);
                 controls.grants.store(grants, Ordering::Relaxed);
                 controls.ceiling.store(grants, Ordering::Relaxed);
                 if grants & GRANT_CLIPBOARD == 0 {

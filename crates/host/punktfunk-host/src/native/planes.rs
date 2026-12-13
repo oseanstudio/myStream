@@ -112,16 +112,13 @@ impl SessionPlanes {
     }
 }
 
-/// The input thread, and the datagram reader that feeds it client input, mic frames and the
-/// client's feedback. Grants, pad slots and the pad feed come from the session's `controls`;
-/// the pointer route, seat devices and mic from the scope's planes; the rumble lease and the
-/// Steam pad fold from its `knobs`. The touchpad and pen it builds are the ones offered:
-/// `touchpad_on` is the session's `FEATURE_TOUCHPAD`, the pen the Welcome's `HOST_CAP_PEN`.
-/// The scope joins the thread.
+/// The negotiated window takes its own input queue consumer. Only a regular
+/// desktop session can reach the shared injector and virtual devices.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn spawn_input_plane(
     scope: &mut SessionScope,
     welcome: &Welcome,
+    #[cfg(windows)] window: Option<pf_driver_proto::worker::WindowTarget>,
     controls: &crate::session_status::SessionControls,
     counters: &Arc<crate::session_status::SessionCounters>,
     frame_map: &input::FrameMap,
@@ -154,6 +151,13 @@ pub(super) fn spawn_input_plane(
         let input_route = scope.planes().input_route.clone();
         scope
             .thread("punktfunk1-input", move || {
+                #[cfg(windows)]
+                if crate::window_capture::enabled() {
+                    if let Some(target) = window {
+                        super::window_input::run(target, input_rx, grants, frame_map, stop);
+                    }
+                    return;
+                }
                 input_thread(
                     input_rx,
                     conn,
@@ -310,6 +314,8 @@ pub(super) fn spawn_planes(
     spawn_input_plane(
         scope,
         welcome,
+        #[cfg(windows)]
+        n.terms.window,
         controls,
         counters,
         &wired.frame_map,

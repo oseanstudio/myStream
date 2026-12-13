@@ -231,6 +231,7 @@ internal sealed class PreviewForm : Form
         menu.Items.Add(Message("menu_open"), null, delegate { OpenClient(); });
         appSharing = new ToolStripMenuItem(Message("menu_share_apps"), null, ToggleAppSharing);
         menu.Items.Add(appSharing);
+        menu.Items.Add(Message("control"), null, ManageAppControl);
         approvePairing = new ToolStripMenuItem(messages["tray_approve_pairing"], null, ApprovePairing) {
             Enabled = false
         };
@@ -549,6 +550,52 @@ internal sealed class PreviewForm : Form
         start.EnvironmentVariables["PUNKTFUNK_CONFIG_DIR"] = config;
         start.EnvironmentVariables.Remove("PUNKTFUNK_SINGLE_WINDOW");
         return start;
+    }
+
+    private async void ManageAppControl(object sender, EventArgs args)
+    {
+        var item = (ToolStripItem)sender;
+        Process expected = host;
+        if (expected == null || expected.HasExited)
+        {
+            ShowControlResult("apps_stopped");
+            return;
+        }
+        item.Enabled = false;
+        try
+        {
+            var clients = await Task.Run(() => ReadHostData("ctl clients --json")) as Dictionary<string, object>;
+            if (IsDisposed || quitting) return;
+            object native;
+            if (clients == null || !clients.TryGetValue("native", out native) || !(native is IList)
+                || host != expected || expected.HasExited)
+            {
+                ShowControlResult("control_failed");
+                return;
+            }
+            var devices = ((IList)native).Cast<object>().Select(PairingRequest.PairedDevice)
+                .Where(device => device != null).ToArray();
+            if (devices.Length == 0)
+            {
+                ShowControlResult("control_empty");
+                return;
+            }
+            var chosen = PairingRequest.Choose(this, devices, messages, true);
+            if (chosen == null || IsDisposed || quitting || host != expected || expected.HasExited) return;
+            var result = await Task.Run(() => ReadHostData(chosen.AccessCommand));
+            if (!IsDisposed && !quitting)
+                ShowControlResult(result != null ? "control_saved" : "control_failed");
+        }
+        finally
+        {
+            if (!IsDisposed) item.Enabled = true;
+        }
+    }
+
+    private void ShowControlResult(string message)
+    {
+        MessageBox.Show(this, Message(message), Message("control"),
+            MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
 
     private async void ApprovePairing(object sender, EventArgs args)

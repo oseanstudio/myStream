@@ -700,13 +700,13 @@ public final class StreamLayerView: NSView {
     private static let invisibleCursor = NSCursor(
         image: NSImage(size: NSSize(width: 1, height: 1)), hotSpot: .zero)
 
-    /// Desktop mouse model: the local cursor is hidden while over the stream (the host's
-    /// composited cursor, tracking our absolute sends, is the one you see) and reappears
-    /// the moment it leaves the view — AppKit applies/removes the rect's cursor for us,
-    /// so there is no hide/unhide balancing to get wrong. Capture model instead hides
-    /// globally via `CursorCapture` (the pointer can't leave the view there).
+    /// App streams use the Mac pointer. Desktop streams use the host cursor
+    /// shape or the pointer already composited into the video.
     override public func resetCursorRects() {
-        if captured && desktopMouse {
+        if captured && connection?.streamsWindowsApp == true {
+            // Window messages leave the Windows desktop pointer in place.
+            addCursorRect(bounds, cursor: .arrow)
+        } else if captured && desktopMouse {
             // Cursor channel active: wear the HOST's pointer shape; a hidden host pointer or none
             // seen yet is invisible. Without the channel: invisible local cursor, the composited
             // host cursor is the visible one. A missing bitmap wears `lastWornShape` (state outruns
@@ -745,11 +745,11 @@ public final class StreamLayerView: NSView {
         connection.setCursorRender(clientDraws: clientDraws)
     }
 
-    /// Flip the mouse model (capture ⇄ desktop) live, re-engaging capture in the new model so
-    /// disassociation and the absolute/relative forwarding swap atomically. Only the key window
-    /// acts. A gamescope host grants only a relative pointer: absolute sends would be dropped.
+    /// Only the key window switches pointer modes. App streams require absolute
+    /// positions and gamescope accepts only relative motion.
     private func toggleMouseMode() {
         guard window?.isKeyWindow == true, let conn = connection else { return }
+        guard !conn.streamsWindowsApp else { return }
         guard conn.resolvedCompositor != .gamescope else {
             streamInputLog.info("mouse mode ignored: gamescope host is relative-only")
             return
@@ -1199,7 +1199,7 @@ public final class StreamLayerView: NSView {
         // (pointer stuck = "all input dead") — pinned to capture. ⌃⌥⇧M flips it live.
         let mode = MouseInputMode(rawValue: connection.settings.mouseMode) ?? .capture
         let absOK = connection.resolvedCompositor != .gamescope
-        desktopMouse = mode == .desktop && absOK
+        desktopMouse = connection.streamsWindowsApp || (mode == .desktop && absOK)
         if mode == .desktop && !absOK {
             streamInputLog.info("desktop mouse mode unavailable on a gamescope host (relative-only) — using capture")
         }

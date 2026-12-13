@@ -64,6 +64,8 @@ mod input;
 mod motion_cadence;
 /// Controller updates reaching the host ([`pad_uplink::PadUplink`]): the client → host link.
 mod pad_uplink;
+#[cfg(windows)]
+mod window_input;
 use input::ClientInput;
 
 mod handshake;
@@ -1823,6 +1825,7 @@ async fn wire_session(
         &clip_enabled,
         access_tx,
         &client_name,
+        &n.terms,
     );
     // No backend: decline fetches instead of hanging (coordinator owns `accept_bi` when live).
     if !clip_available && pf_clipboard::enabled() {
@@ -2073,7 +2076,7 @@ fn spawn_control(
     }));
 }
 
-/// Watch the paired device's access for the lifetime of its session.
+/// Pairing edits take effect within the bounds of the negotiated capture target.
 fn watch_access(
     scope: &SessionScope,
     who: &mut Admitted,
@@ -2081,7 +2084,15 @@ fn watch_access(
     clip_enabled: &Arc<AtomicBool>,
     access_tx: tokio::sync::mpsc::UnboundedSender<AccessUpdate>,
     client_name: &Option<String>,
+    terms: &handshake::SessionTerms,
 ) {
+    #[cfg(windows)]
+    let selected = crate::window_capture::remote() && terms.window.is_some();
+    #[cfg(not(windows))]
+    let selected = {
+        let _ = terms;
+        false
+    };
     match (who.fp_hex.clone(), who.access_watch.take()) {
         (Some(fp_hex), Some(watch_rx)) => {
             let device = crate::events::DeviceRef {
@@ -2093,7 +2104,7 @@ fn watch_access(
             };
             scope.task(access_lifecycle(
                 scope.conn().clone(),
-                (watch_rx, who.library_window),
+                (watch_rx, who.library_window, selected),
                 controls.clone(),
                 clip_enabled.clone(),
                 access_tx,
@@ -2713,8 +2724,8 @@ struct Admission {
     session: Option<crate::native_pairing::SessionCountGuard>,
 }
 
-/// Resolve the client's grants before streaming. Windows preview sessions require pairing
-/// and stay view-only. A Library window also requires the launch grant.
+/// A paired app session may use only its granted input classes. A Library
+/// target also requires launch permission before the host resolves it.
 async fn admit(
     host: &SessionHost,
     fp_hex: Option<&str>,
@@ -2767,10 +2778,10 @@ async fn admit(
         anyhow::bail!("client requested a library launch without the LAUNCH grant");
     }
     let grants = if crate::window_capture::enabled() {
-        if watch.is_none() {
+        let Some(record) = &watch else {
             close_rejected(conn, punktfunk_core::reject::RejectReason::AccessExpired).await;
             anyhow::bail!("window capture requires a paired client");
-        }
+        };
         if !crate::window_capture::remote() && first.hello.launch.is_some() {
             close_rejected(
                 conn,
@@ -2784,7 +2795,8 @@ async fn admit(
             close_rejected(conn, punktfunk_core::reject::RejectReason::SetupFailed).await;
             anyhow::bail!("no window selected for capture");
         }
-        punktfunk_core::quic::GRANT_PRESET_VIEW_ONLY
+        let selected = crate::window_capture::remote() && first.hello.launch.is_some();
+        crate::window_capture::session_grants(grants & record.borrow().grants, selected)
     } else {
         grants
     };

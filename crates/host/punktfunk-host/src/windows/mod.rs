@@ -32,6 +32,7 @@ pub(crate) mod service;
 pub(crate) mod theme;
 // Per-user tray start/stop/status, and the watch that restarts a tray that dies.
 pub(crate) mod tray;
+pub(crate) mod window_input;
 
 /// A secret the host did not write is not a credential. Only Windows can be pre-planted:
 /// `%ProgramData%` grants Users create, while the Unix config dir is 0700 from birth.
