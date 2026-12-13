@@ -1244,8 +1244,7 @@ struct ContentView: View {
     }
 
     private func chooseMacStream(_ host: StoredHost, _ preset: PresetSelection) {
-        let advertised = discovery.hosts.contains { host.matches($0) && $0.offersStreamSources }
-        guard advertised || host.port == 48100 else {
+        guard host.offersWindowsApps(in: discovery.hosts) else {
             flow.connect(host, preset: preset)
             return
         }

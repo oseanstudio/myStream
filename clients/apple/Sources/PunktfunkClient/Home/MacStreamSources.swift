@@ -5,6 +5,13 @@ import ImageIO
 import PunktfunkKit
 import SwiftUI
 
+extension StoredHost {
+    /// A manually added Windows app-sharing host uses the dedicated preview port.
+    func offersWindowsApps(in adverts: [DiscoveredHost]) -> Bool {
+        port == 48100 || adverts.contains { matches($0) && $0.offersStreamSources }
+    }
+}
+
 struct MacStreamTarget: Codable, Hashable {
     static let sceneID = "remote-app"
     let hostID: UUID
@@ -34,10 +41,6 @@ struct MacStreamPicker: View {
         VStack(alignment: .leading, spacing: 12) {
             Text(L10n.appleStreamSourcesTitle).font(.title2)
             Text(host.displayName).foregroundStyle(.secondary)
-            Button { connect(nil) } label: {
-                Label(L10n.libStreamDesktop, systemImage: "desktopcomputer")
-            }
-            Divider()
             if let error {
                 Text(error)
             } else if let sources {
@@ -61,7 +64,11 @@ struct MacStreamPicker: View {
             } else {
                 ProgressView()
             }
+            Divider()
             HStack {
+                Button { connect(nil) } label: {
+                    Label(L10n.libStreamDesktop, systemImage: "desktopcomputer")
+                }
                 Button(L10n.appleStreamSourcesRetry) { reload += 1 }
                 Spacer()
                 Button(L10n.commonCancel) { dismiss() }.keyboardShortcut(.cancelAction)

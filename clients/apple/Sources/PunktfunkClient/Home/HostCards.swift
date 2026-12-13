@@ -338,6 +338,7 @@ struct HostCardView: View {
     var pinnedPreset: StreamPreset? = nil
     /// What the host has up right now (`NowPlayingStore`), if anything.
     var nowPlaying: String? = nil
+    var streamSourceHint: String? = nil
     @AutoWake private var autoWake
 
     /// The preset this card announces: a pinned card's own, else the host's binding.
@@ -379,11 +380,10 @@ struct HostCardView: View {
                             if isDefaultHost { DefaultHostStar(size: m.name * 0.7) }
                         }
                         HStack(spacing: 8) {
-                            // "Streams LG TV", "Second screen" after the status; the only screen
-                            // says nothing.
+                            // The status detail points to the app picker or the chosen screen.
                             HostStatusLine(
                                 status: status, size: m.meta,
-                                detail: actions.screens?.cardLine(under: actions.screenPreset))
+                                detail: streamSourceHint ?? actions.screens?.cardLine(under: actions.screenPreset))
                             if let preset = shownPreset {
                                 Spacer(minLength: 0)
                                 // Whole even when the status has to shorten: the preset says what a
@@ -628,8 +628,13 @@ struct DiscoveredCardView: View {
     var body: some View {
         let m = CardMetrics.current
         let address = "\(discovered.host):\(String(discovered.port))"
+        #if os(macOS)
+        let detail = discovered.offersStreamSources ? String(localized: L10n.appleStreamSourcesTitle) : address
+        #else
+        let detail = address
+        #endif
         let line = discovered.requiresPairing
-            ? "\(String(localized: L10n.hostcardStatusPairingRequired)) \u{b7} \(address)" : address
+            ? "\(String(localized: L10n.hostcardStatusPairingRequired)) \u{b7} \(detail)" : detail
         return Button(action: onConnect) {
             HStack(spacing: m.spacing) {
                 monogramTile(monogram(discovered.name), osChain: discovered.osChain,

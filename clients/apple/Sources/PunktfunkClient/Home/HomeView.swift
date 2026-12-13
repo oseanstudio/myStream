@@ -339,7 +339,13 @@ struct HomeView: View {
     }
 
     private func hostCard(_ host: StoredHost, pinned: StreamPreset?) -> some View {
-        HostCardView(
+        #if os(macOS)
+        let streamSourceHint = host.offersWindowsApps(in: discovery.hosts)
+            ? String(localized: L10n.appleStreamSourcesTitle) : nil
+        #else
+        let streamSourceHint: String? = nil
+        #endif
+        return HostCardView(
             host: host,
             isOnline: isOnline(host),
             isConnecting: model.phase == .connecting && model.activeHost?.id == host.id,
@@ -348,7 +354,8 @@ struct HomeView: View {
             isBusy: model.isBusy,
             actions: hostActions(for: host, pinned: pinned),
             pinnedPreset: pinned,
-            nowPlaying: nowPlaying.title(for: host))
+            nowPlaying: nowPlaying.title(for: host),
+            streamSourceHint: streamSourceHint)
     }
 
     /// Everything a card and the host page can do for `host`, run on this grid's sheets; a copied
