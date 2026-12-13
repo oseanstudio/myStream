@@ -119,20 +119,27 @@ pub(super) fn home(shell: &Shell, cx: &mut ViewContext<Shell>) -> View {
             .into(),
     };
 
-    let update: View = match shell.preview_update.clone() {
-        Some(launcher) => Border::new()
-            .content(
+    let update: View = match super::preview_launcher() {
+        Some(launcher) => {
+            let button = if shell.preview_update_available {
                 icon_button("download", client::client_update_available())
                     .style(ButtonStyle::Accent)
-                    .horizontal_alignment(HorizontalAlignment::Right)
-                    .on_click(move || {
-                        let _ = std::process::Command::new(&launcher)
-                            .arg("--preview-show-update")
-                            .spawn();
-                    }),
-            )
-            .margin(edges(GUTTER, 8.0, GUTTER, 0.0))
-            .into(),
+            } else {
+                icon_button("download", client::client_update_check())
+            };
+            Border::new()
+                .content(
+                    button
+                        .horizontal_alignment(HorizontalAlignment::Right)
+                        .on_click(move || {
+                            let _ = std::process::Command::new(&launcher)
+                                .arg("--preview-show-update")
+                                .spawn();
+                        }),
+                )
+                .margin(edges(GUTTER, 8.0, GUTTER, 0.0))
+                .into()
+        }
         None => Border::new().into(),
     };
     let (mode, open) = match rules::pane(shell.width, shell.pane_choice, shell.pane_over) {
