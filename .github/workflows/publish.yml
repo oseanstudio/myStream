@@ -39,7 +39,7 @@ jobs:
           - **Linux** - Download the x64 client and host archives.
           - **macOS host** - Download the Apple silicon host archive.
 
-          To control an app from a paired Mac, right-click myStream in the Windows tray, choose **App control**, select the Mac, then choose **Allow app control**. Reopen the stream. This lets the device type, click, drag and scroll in shared app windows. Choose **View only** there to revoke control. Apps that require raw input may ignore window messages.
+          Devices paired for Windows app sharing can type, click, drag and scroll in shared apps by default. The first update from a view-only build enables control for existing permanent app pairings, including devices previously set to **View only**. To restrict a device, right-click myStream in the Windows tray, choose **App control**, select the device and choose **View only**. Reopen the stream. Apps that require raw input may ignore window messages.
 
           Windows app sharing discovers Ethernet and Wi-Fi addresses even when a VPN owns the default route. If system-host setup lists a VPN adapter as Public, choose **Skip** to keep its profile. If the VPN blocks local traffic, allow LAN connections in the VPN app.
           EOF

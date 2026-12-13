@@ -530,7 +530,7 @@ internal sealed class PreviewForm : Form
             {
                 pin.Text = pair.Pin;
                 expires = DateTime.UtcNow.AddSeconds(pair.Lifetime);
-                status.Text = Message("ready");
+                status.Text = Message("ready_control");
                 break;
             }
         }
@@ -713,7 +713,7 @@ internal sealed class PreviewForm : Form
 
     private PairingPin ReadPin()
     {
-        var data = ReadHostData("ctl pair arm --preset view --json") as Dictionary<string, object>;
+        var data = ReadHostData("ctl pair arm --preset keyboard-pointer --json") as Dictionary<string, object>;
         if (data == null) return null;
         try
         {

@@ -17,6 +17,8 @@ use std::sync::Mutex;
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct PairedClients {
     pub clients: Vec<PairedClient>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    app_control_defaults_applied: bool,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -196,12 +198,53 @@ pub(super) struct TrustStore {
 
 impl TrustStore {
     pub(super) fn open(store_path: Option<PathBuf>) -> Result<TrustStore> {
+        let app_host = store_path.is_none()
+            && crate::window_capture::remote()
+            && std::env::var_os("LOCALAPPDATA").is_some_and(|root| {
+                pf_paths::config_dir() == PathBuf::from(root).join("myStream").join("WindowPreview")
+            });
         let (path, read_only) = match (store_path, pf_paths::seat::trust_dir()) {
             (Some(p), _) => (p, false),
             (None, Some(dir)) => (dir.join("punktfunk1-paired.json"), true),
             (None, None) => (default_path()?, false),
         };
-        Ok(TrustStore::at(path, read_only))
+        let store = TrustStore::at(path, read_only);
+        if app_host {
+            store.apply_app_control_default()?;
+        }
+        Ok(store)
+    }
+
+    // The launcher used permanent view access for all app pairings. Remember the
+    // migration in the same atomic write so a later View only choice survives.
+    fn apply_app_control_default(&self) -> Result<()> {
+        use punktfunk_core::quic::{GRANT_KEYBOARD, GRANT_POINTER, GRANT_PRESET_VIEW_ONLY};
+        let mut state = self.lock();
+        if state.read_only || state.clients.app_control_defaults_applied {
+            return Ok(());
+        }
+        let snapshot = state.clients.clients.clone();
+        let mut changed = false;
+        for client in &mut state.clients.clients {
+            if client.grants == Some(GRANT_PRESET_VIEW_ONLY)
+                && client.grants_rev == Some(GRANTS_REV)
+                && client.expires_unix.is_none()
+                && !client.until_disconnect
+            {
+                client.grants = Some(GRANT_KEYBOARD | GRANT_POINTER);
+                client.granted_unix = Some(crate::clock::unix_secs());
+                changed = true;
+            }
+        }
+        state.clients.app_control_defaults_applied = true;
+        if changed {
+            if let Err(error) = save(&state) {
+                state.clients.clients = snapshot;
+                state.clients.app_control_defaults_applied = false;
+                return Err(error);
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn at(path: PathBuf, read_only: bool) -> TrustStore {
@@ -594,6 +637,81 @@ impl TrustStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn app_control_preserves_limits_and_later_opt_out() {
+        use punktfunk_core::quic::{GRANT_KEYBOARD, GRANT_POINTER};
+
+        // The preview config is process-wide. Keep other tests on their own stores.
+        if std::env::var_os("MYSTREAM_TEST_APP_CONTROL").is_none() {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().join("myStream").join("WindowPreview");
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .arg("app_control_preserves_limits_and_later_opt_out")
+                .env("MYSTREAM_TEST_APP_CONTROL", "1")
+                .env("LOCALAPPDATA", dir.path())
+                .env("PUNKTFUNK_CONFIG_DIR", root)
+                .env("PUNKTFUNK_SINGLE_WINDOW", "remote")
+                .status()
+                .unwrap();
+            assert!(status.success());
+            return;
+        }
+        assert!(!pf_paths::config_dir().exists());
+        pf_paths::use_current_user_config().unwrap();
+        let path = default_path().unwrap();
+        let store = TrustStore::at(path.clone(), false);
+        let view = Access {
+            grants: 0,
+            expires_unix: None,
+            until_disconnect: false,
+        };
+        for (fp, access) in [
+            ("aa", view),
+            (
+                "bb",
+                Access {
+                    expires_unix: Some(1),
+                    ..view
+                },
+            ),
+            (
+                "cc",
+                Access {
+                    until_disconnect: true,
+                    ..view
+                },
+            ),
+            (
+                "dd",
+                Access {
+                    grants: GRANT_POINTER,
+                    ..view
+                },
+            ),
+        ] {
+            store.add("Device", fp).unwrap();
+            assert!(store.set_access(fp, access).unwrap());
+        }
+        let reopen = || TrustStore::open(None).unwrap();
+        drop(reopen());
+        let migrated = reopen();
+        let grants = migrated
+            .lock()
+            .clients
+            .clients
+            .iter()
+            .map(stored_grants)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            grants,
+            [GRANT_POINTER | GRANT_KEYBOARD, 0, 0, GRANT_POINTER]
+        );
+        assert!(migrated.set_access("aa", view).unwrap());
+        drop(reopen());
+        assert_eq!(stored_grants(&reopen().lock().clients.clients[0]), 0);
+    }
 
     /// A seat's copy follows the box's file and refuses every write.
     #[test]

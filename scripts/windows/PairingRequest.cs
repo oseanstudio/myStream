@@ -32,7 +32,7 @@ internal sealed class PairingRequest
 
     internal string ApprovalCommand
     {
-        get { return "ctl approve " + id.ToString(CultureInfo.InvariantCulture) + " --preset view --json"; }
+        get { return "ctl approve " + id.ToString(CultureInfo.InvariantCulture) + " --preset keyboard-pointer --json"; }
     }
 
     public override string ToString()
@@ -105,7 +105,7 @@ internal sealed class PairingRequest
             list.Items.AddRange(requests);
             layout.Controls.Add(list, 0, 1);
             var approve = new Button {
-                Text = messages[manage ? "tools_window_preview_control_allow" : "tray_mac_pending_approve"], DialogResult = DialogResult.OK,
+                Text = messages[manage ? "tools_window_preview_control_allow" : "tools_window_preview_approve_control"], DialogResult = DialogResult.OK,
                 AutoSize = true, Enabled = false
             };
             list.SelectedIndexChanged += delegate {
