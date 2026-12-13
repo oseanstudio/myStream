@@ -42,15 +42,24 @@
       <ComponentRef Id="MyStreamFiles" />
     </Feature>
 
-    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
-    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Install the system host for remote sign-in" />
-    <Property Id="WIXUI_EXITDIALOGOPTIONALTEXT" Value="Install the signed system host to connect before Windows sign-in. Open myStream from Start after setup." />
+    <Property Id="MYSTREAM_SYSTEM_HOST_PRESENT">
+      <RegistrySearch Id="FindSystemHost" Root="HKLM" Key="SYSTEM\CurrentControlSet\Services\PunktfunkHost"
+                      Name="ImagePath" Type="raw" Win64="yes" />
+    </Property>
+    <SetProperty Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Action="ShowSystemHostOption"
+                 Value="Install the system host for remote sign-in" After="AppSearch" Sequence="ui">
+      NOT Installed AND NOT WIX_UPGRADE_DETECTED AND NOT MYSTREAM_SYSTEM_HOST_PRESENT
+    </SetProperty>
+    <SetProperty Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" After="ShowSystemHostOption" Sequence="ui">
+      WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT
+    </SetProperty>
+    <Property Id="WIXUI_EXITDIALOGOPTIONALTEXT" Value="Open myStream from Start after setup." />
     <Property Id="WixShellExecTarget" Value="[#SystemHostSetup]" />
     <CustomAction Id="RunSystemHostSetup" BinaryKey="WixCA" DllEntry="WixShellExec" Impersonate="yes" Return="ignore" />
     <UI>
       <UIRef Id="WixUI_Minimal" />
       <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="RunSystemHostSetup">
-        WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT Installed
+        WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT Installed AND NOT WIX_UPGRADE_DETECTED AND NOT MYSTREAM_SYSTEM_HOST_PRESENT
       </Publish>
     </UI>
   </Product>
