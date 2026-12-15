@@ -11,6 +11,7 @@ struct MacUpdateCommands: Commands {
         CommandGroup(after: .appInfo) {
             Button(L10n.appleUpdateCheck) { Task { await updater.check() } }
                 .disabled(updater.isBusy)
+            Toggle(L10n.appleUpdateAutoInstall, isOn: $updater.automatic)
         }
     }
 }
@@ -22,6 +23,29 @@ final class MacPreviewUpdate: ObservableObject {
     @Published private var available: PreviewReleaseFeed.Update?
     @Published private(set) var isBusy = false
     private var checkedOnLaunch = false
+    private var staged: (PreviewReleaseFeed.Update, URL)?
+    @Published var automatic = UserDefaults.standard.bool(forKey: "myStream.autoInstall") {
+        didSet {
+            UserDefaults.standard.set(automatic, forKey: "myStream.autoInstall")
+            if automatic { Task { await check(interactive: false) } }
+            else { discard() }
+        }
+    }
+
+    private func discard() {
+        if let staged { try? FileManager.default.removeItem(at: staged.1) }
+        staged = nil
+    }
+
+    func installOnQuit(_ app: NSApplication) -> NSApplication.TerminateReply {
+        guard automatic, let staged else { return .terminateNow }
+        self.staged = nil
+        Task {
+            try? await Self.handoff(staged.0, archive: staged.1, reopen: false)
+            app.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
 
     var hasUpdate: Bool { available != nil }
 
@@ -41,12 +65,17 @@ final class MacPreviewUpdate: ObservableObject {
             if interactive { Self.notice(String(localized: L10n.appleUpdateFailed)) }
             return
         }
+        if staged?.0.digest != available?.digest { discard() }
         if interactive {
             if let available {
-                await Self.offer(available)
+                await offer(available)
             } else {
                 Self.notice(String(localized: L10n.appleUpdateLatest))
             }
+        } else if automatic, let available, staged == nil,
+                  let archive = try? await Self.download(available) {
+            if automatic { staged = (available, archive) }
+            else { try? FileManager.default.removeItem(at: archive) }
         }
     }
 
@@ -54,23 +83,31 @@ final class MacPreviewUpdate: ObservableObject {
         guard !isBusy, let available else { return }
         isBusy = true
         defer { isBusy = false }
-        await Self.offer(available)
+        await offer(available)
     }
 
-    private static func offer(_ update: PreviewReleaseFeed.Update) async {
+    private func offer(_ update: PreviewReleaseFeed.Update) async {
         let alert = NSAlert()
         alert.messageText = String(localized: L10n.appleUpdateAvailable)
         alert.addButton(withTitle: String(localized: L10n.appleUpdateInstall))
         alert.addButton(withTitle: String(localized: L10n.commonCancel))
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         do {
-            try await install(update)
+            let archive: URL
+            if let staged, staged.0.digest == update.digest {
+                archive = staged.1
+                self.staged = nil
+            } else {
+                archive = try await Self.download(update)
+            }
+            try await Self.handoff(update, archive: archive, reopen: true)
+            NSApplication.shared.terminate(nil)
         } catch {
-            notice(String(localized: L10n.appleUpdateInstallFailed))
+            Self.notice(String(localized: L10n.appleUpdateInstallFailed))
         }
     }
 
-    private static func install(_ update: PreviewReleaseFeed.Update) async throws {
+    private static func download(_ update: PreviewReleaseFeed.Update) async throws -> URL {
         let bundle = Bundle.main.bundleURL
         let helper = bundle.appendingPathComponent("Contents/Helpers/myStreamUpdater.app", isDirectory: true)
         guard FileManager.default.isExecutableFile(atPath: helper
@@ -94,18 +131,25 @@ final class MacPreviewUpdate: ObservableObject {
         guard valid else { throw CocoaError(.fileReadCorruptFile) }
         let archive = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).zip")
         try FileManager.default.moveItem(at: temp, to: archive)
+        return archive
+    }
+
+    private static func handoff(_ update: PreviewReleaseFeed.Update, archive: URL, reopen: Bool) async throws {
+        let bundle = Bundle.main.bundleURL
+        let helper = bundle.appendingPathComponent("Contents/Helpers/myStreamUpdater.app", isDirectory: true)
         do {
             let configuration = NSWorkspace.OpenConfiguration()
+            configuration.activates = false
             configuration.arguments = [
                 archive.path, bundle.path, String(ProcessInfo.processInfo.processIdentifier),
                 update.digest, String(localized: L10n.appleUpdateInstallFailed)
             ]
+            if !reopen { configuration.arguments.append("--quiet") }
             _ = try await NSWorkspace.shared.openApplication(at: helper, configuration: configuration)
         } catch {
             try? FileManager.default.removeItem(at: archive)
             throw error
         }
-        NSApplication.shared.terminate(nil)
     }
 
     private static func notice(_ title: String) {

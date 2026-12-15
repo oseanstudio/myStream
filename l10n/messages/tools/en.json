@@ -6,6 +6,7 @@
 	"tools_window_preview_pin": "Pairing PIN",
 	"tools_window_preview_system_host": "The system host is available for the desktop.",
 	"tools_window_preview_approve_control": "Approve with app control",
+	"tools_window_preview_auto_install": "Automatically install updates on quit",
 	"tools_window_preview_ready_control": "Use this PIN to pair a device with keyboard and mouse control of shared apps.",
 	"tools_window_preview_control": "App control…",
 	"tools_window_preview_control_hint": "Choose a paired device to control shared apps with its keyboard and mouse.",

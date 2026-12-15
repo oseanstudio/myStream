@@ -210,8 +210,7 @@ fn write_floor(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     crate::trust::write_atomic(path, bytes)
 }
 
-/// Fetch and verify the channel manifest. Blocking. A failed check sets `error` and
-/// `update_available: false` — "could not tell" must never render as "up to date".
+/// Check the GitHub archive or the distribution manifest. Keep errors distinct from "current".
 pub fn check(current: &str) -> Status {
     let (kind, channel) = detect_install(current);
     let caps = Caps::probe();
@@ -236,6 +235,32 @@ pub fn check(current: &str) -> Status {
 
     if check_disabled() {
         status.error = Some("update checks are disabled (PUNKTFUNK_UPDATE_CHECK=0)".into());
+        return status;
+    }
+
+    if let Some(revision) = github_revision() {
+        status.kind = "myStream".into();
+        status.channel = "preview".into();
+        status.current = revision.into();
+        status.latest = revision.into();
+        status.opt_in_hint = None;
+        status.command = "punktfunk-client --apply-update".into();
+        if !apply_disabled() {
+            status.apply = Apply::Full;
+            status.applier = Applier::Helper;
+        } else {
+            status.apply = Apply::Notify;
+            status.applier = Applier::None;
+        }
+        match github_update(revision, "check") {
+            Ok(latest) => {
+                status.update_available = latest != revision;
+                status.notes_url =
+                    format!("https://github.com/oseanstudio/myStream/releases/tag/hosts-{latest}");
+                status.latest = latest;
+            }
+            Err(error) => status.error = Some(error),
+        }
         return status;
     }
 
@@ -324,11 +349,57 @@ fn now_unix() -> u64 {
         .unwrap_or(0)
 }
 
-/// Drive the packaged root helper when that is this install's applier. Blocking.
+/// Only the standalone GitHub archive carries these build stamps.
+pub fn github_revision() -> Option<&'static str> {
+    option_env!("MYSTREAM_LINUX_REVISION")
+}
+
+fn github_update(revision: &str, action: &str) -> Result<String, String> {
+    let run = || -> std::io::Result<_> {
+        Command::new("/usr/bin/python3")
+            .args([
+                "-I",
+                "-S",
+                "-c",
+                include_str!("github_update.py"),
+                action,
+                revision,
+                option_env!("MYSTREAM_LINUX_BUILT").unwrap_or_default(),
+            ])
+            .arg(std::env::current_exe()?)
+            .output()
+    };
+    let result = run().map_err(|e| format!("start Python 3 for myStream updates: {e}"))?;
+    let value = String::from_utf8_lossy(&result.stdout).trim().to_owned();
+    if result.status.success() && value.len() == 12 && value.bytes().all(|c| c.is_ascii_hexdigit())
+    {
+        Ok(value)
+    } else {
+        Err("check the myStream GitHub release or its installation directory".into())
+    }
+}
+
+/// Update standalone GitHub builds in place or use the distribution's helper.
 ///
 /// Refuses every other kind: a flatpak updates only from outside the sandbox, and a client
 /// sysext / source build has no feed. Callers read [`Status::applier`] first.
 pub fn apply(current: &str) -> ApplyOutcome {
+    if let Some(revision) = github_revision() {
+        if check_disabled() || apply_disabled() {
+            return ApplyOutcome::failed("updates disabled");
+        }
+        return match github_update(revision, "apply") {
+            Ok(after) => ApplyOutcome {
+                ok: true,
+                changed: after != revision,
+                staged: false,
+                before: revision.into(),
+                after,
+                error: None,
+            },
+            Err(e) => ApplyOutcome::failed(e),
+        };
+    }
     let (kind, _) = detect_install(current);
     let caps = Caps::probe();
     let (_, applier) = apply_route(kind, caps);

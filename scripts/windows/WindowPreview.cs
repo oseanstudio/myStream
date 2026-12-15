@@ -178,6 +178,10 @@ internal sealed class PreviewForm : Form
     private bool launchingClient;
     private DateTime expires;
     private PreviewUpdate availableUpdate;
+    private PreviewUpdate stagedUpdate;
+    private readonly ToolStripMenuItem automatic;
+    private DateTime nextCheck = DateTime.MaxValue;
+    private const string Preferences = @"HKEY_CURRENT_USER\Software\myStream";
 
     internal PreviewForm(string directory, string config, Dictionary<string, string> messages,
         EventWaitHandle open, EventWaitHandle showUpdate)
@@ -245,6 +249,24 @@ internal sealed class PreviewForm : Form
             ShowControls();
             await RunUpdate(false);
         });
+        automatic = new ToolStripMenuItem(Message("auto_install")) {
+            CheckOnClick = true,
+            Checked = Equals(Microsoft.Win32.Registry.GetValue(Preferences, "AutoInstall", 0), 1)
+        };
+        automatic.Click += async delegate {
+            try {
+                Microsoft.Win32.Registry.SetValue(Preferences, "AutoInstall", automatic.Checked ? 1 : 0);
+            } catch (Exception error) {
+                if (!PreviewUpdate.ExpectedFailure(error) && !(error is System.Security.SecurityException)) throw;
+                automatic.Checked = !automatic.Checked;
+                ShowControls();
+                updateStatus.Text = Message("update_install_failed");
+                return;
+            }
+            if (automatic.Checked) await RunUpdate(false);
+            else stagedUpdate = null;
+        };
+        menu.Items.Add(automatic);
         menu.Items.Add(Message("menu_allow_lan"), null, AllowLan);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(Message("menu_quit"), null, delegate { Quit(); });
@@ -282,6 +304,7 @@ internal sealed class PreviewForm : Form
             timer.Start();
             if (!startInTray) OpenClient();
             await StartHost(armPin: !startInTray && !systemHost);
+            if (!IsDisposed && !quitting) await RunUpdate(false);
         }));
     }
 
@@ -378,19 +401,34 @@ internal sealed class PreviewForm : Form
     private async Task RunUpdate(bool install)
     {
         if (!update.Enabled) return;
+        nextCheck = DateTime.UtcNow.AddHours(6);
         update.Enabled = false;
         updateStatus.Text = Message(install ? "update_downloading" : "update_checking");
         try
         {
             if (install)
             {
-                await Task.Run((Action)availableUpdate.DownloadAndStartInstaller);
+                if (stagedUpdate != availableUpdate) await Task.Run((Action)availableUpdate.Download);
+                availableUpdate.StartInstaller(true);
+                stagedUpdate = null;
                 Quit();
                 return;
             }
 
             availableUpdate = null;
             availableUpdate = await Task.Run((Func<PreviewUpdate>)PreviewUpdate.Check);
+            if (availableUpdate != null && automatic.Checked)
+            {
+                if (stagedUpdate != null && stagedUpdate.SameRelease(availableUpdate))
+                    availableUpdate = stagedUpdate;
+                else
+                {
+                    stagedUpdate = null;
+                    await Task.Run((Action)availableUpdate.Download);
+                    if (automatic.Checked) stagedUpdate = availableUpdate;
+                }
+            }
+            else stagedUpdate = null;
             updateStatus.Text = Message(availableUpdate == null ? "update_latest" : "update_available");
         }
         catch (Exception error)
@@ -413,6 +451,11 @@ internal sealed class PreviewForm : Form
 
     private void Quit()
     {
+        if (stagedUpdate != null && automatic.Checked)
+        {
+            try { stagedUpdate.StartInstaller(false); }
+            catch (Exception error) { if (!PreviewUpdate.ExpectedFailure(error)) throw; }
+        }
         quitting = true;
         Close();
     }
@@ -756,6 +799,11 @@ internal sealed class PreviewForm : Form
     private async void UpdateSession(object sender, EventArgs args)
     {
         if (open.WaitOne(0)) OpenClient();
+        if (DateTime.UtcNow >= nextCheck && update.Enabled)
+        {
+            await RunUpdate(false);
+            return;
+        }
         if (showUpdate.WaitOne(0))
         {
             ShowControls();

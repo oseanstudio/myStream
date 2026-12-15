@@ -299,7 +299,11 @@ impl SimpleComponent for HostsPage {
         header.pack_start(&arrange);
         // Packed first so the menu stays rightmost (pack_end fills inward).
         header.pack_end(&crate::widgets::chrome::primary_menu());
-        header.pack_end(&update::button(&nav));
+        if pf_client_core::update::github_revision().is_some() {
+            header.pack_end(&update::github_menu());
+        } else {
+            header.pack_end(&update::button(&nav));
+        }
         if cfg!(feature = "console") {
             // The couch UI's front door, beside the page's other actions.
             let console_btn = crate::widgets::lucide::button("gamepad-2");

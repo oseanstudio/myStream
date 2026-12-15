@@ -34,7 +34,9 @@ private func install(_ args: [String]) async throws {
     _ = try files.replaceItemAt(installed, withItemAt: preview, backupItemName: backupName,
         options: [.usingNewMetadataOnly, .withoutDeletingBackupItem])
     do {
-        _ = try await NSWorkspace.shared.openApplication(at: installed, configuration: .init())
+        if args.count == 6 {
+            _ = try await NSWorkspace.shared.openApplication(at: installed, configuration: .init())
+        }
         try? files.removeItem(at: backup)
     } catch {
         _ = try? files.replaceItemAt(installed, withItemAt: backup)
@@ -66,10 +68,11 @@ private func run(_ path: String, _ arguments: [String]) throws {
 struct UpdaterMain {
     @MainActor static func main() async {
         let args = CommandLine.arguments
-        guard args.count == 6 else { return }
+        guard args.count == 6 || (args.count == 7 && args[6] == "--quiet") else { return }
         do {
             try await install(args)
         } catch {
+            guard args.count == 6 else { return }
             NSApplication.shared.setActivationPolicy(.accessory)
             NSApplication.shared.activate(ignoringOtherApps: true)
             let alert = NSAlert()

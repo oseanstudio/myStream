@@ -74,7 +74,14 @@ internal sealed class PreviewUpdate
         return asset == null ? null : new PreviewUpdate { asset = asset, tag = release.tag_name, published = published };
     }
 
-    internal void DownloadAndStartInstaller()
+    internal bool SameRelease(PreviewUpdate other)
+    {
+        return tag == other.tag && asset.digest == other.asset.digest;
+    }
+
+    private string staged;
+
+    internal void Download()
     {
         string staging = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "myStream", "Updates", Guid.NewGuid().ToString("N"));
@@ -96,10 +103,7 @@ internal sealed class PreviewUpdate
             }
             if (new FileInfo(path).Length != asset.size || Digest(path) != asset.digest)
                 throw new IOException("update digest");
-            string destination = Application.ExecutablePath;
-            var start = new ProcessStartInfo(path, "--apply-update " + Process.GetCurrentProcess().Id
-                + " \"" + destination + "\" " + asset.digest) { UseShellExecute = false };
-            using (Process.Start(start)) { }
+            staged = path;
         }
         catch
         {
@@ -109,9 +113,19 @@ internal sealed class PreviewUpdate
         }
     }
 
+    internal void StartInstaller(bool reopen)
+    {
+        if (staged == null || Digest(staged) != asset.digest) throw new IOException("update digest");
+        var start = new ProcessStartInfo(staged, "--apply-update " + Process.GetCurrentProcess().Id
+            + " \"" + Application.ExecutablePath + "\" " + asset.digest + (reopen ? "" : " --quiet"))
+            { UseShellExecute = false };
+        using (Process.Start(start)) { }
+    }
+
     internal static void Install(string[] args, Dictionary<string, string> messages)
     {
-        if (args.Length != 4 || args[0] != "--apply-update") return;
+        bool quiet = args.Length == 5 && args[4] == "--quiet";
+        if ((!quiet && args.Length != 4) || args[0] != "--apply-update") return;
         string source = Application.ExecutablePath;
         string destination = Path.GetFullPath(args[2]);
         string transaction = destination + "." + Guid.NewGuid().ToString("N");
@@ -133,7 +147,7 @@ internal sealed class PreviewUpdate
             }
             File.Replace(next, destination, backup);
             replaced = true;
-            Start(destination);
+            if (!quiet) Start(destination);
             TryDelete(backup);
         }
         catch (Exception ex)
@@ -145,6 +159,7 @@ internal sealed class PreviewUpdate
                 catch (Exception error) { if (!ExpectedFailure(error)) throw; }
             }
             TryDelete(next);
+            if (quiet) return;
             MessageBox.Show(messages["tools_window_preview_update_install_failed"], "myStream");
             try { Start(destination); }
             catch (Exception error) { if (!ExpectedFailure(error)) throw; }

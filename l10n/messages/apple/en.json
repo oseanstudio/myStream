@@ -8,6 +8,7 @@
 	"apple_stream_sources_failed": "Couldn't load the Windows apps. Check that myStream is open on the PC and try again.",
 	"apple_stream_sources_dock_failed": "Couldn't create the Dock icon. The stream can still open in its own window.",
 	"apple_stream_sources_window": "Windows app",
+	"apple_update_auto_install": "Automatically Install Updates on Quit",
 	"apple_update_check": "Check for Updates…",
 	"apple_update_latest": "myStream is up to date.",
 	"apple_update_available": "A new version of myStream is available.",

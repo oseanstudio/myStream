@@ -1,5 +1,9 @@
 {
 	"client_update_available": "Update available",
+	"client_update_none": "myStream is up to date.",
+	"client_update_error": "Couldn’t check GitHub for updates. Try again later.",
+	"client_update_write_error": "Couldn’t save the update. Check your folder permissions and try again.",
+	"client_update_auto_install": "Automatically install updates for the next launch",
 	"client_update_check": "Check for updates",
 	"player_stats_scale_pct": "Statistics size",
 	"player_stats_scale_pct_hint": "The overlay's size, on top of your display's scaling.",

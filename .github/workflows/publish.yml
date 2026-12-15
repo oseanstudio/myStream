@@ -36,8 +36,10 @@ jobs:
           - **Windows** - Install with `myStream-Setup.msi`. The home screen and myStream tray have **Check for updates**. The first install offers the signed host for remote sign-in. App updates keep your host configuration.
           - **macOS** - Move myStream to Applications. Use **Check for Updates** on the home screen or in the myStream menu. To stream one app, open it on Windows, select the PC marked **Choose what to stream** on Mac, and pick the app under **Open Windows apps**. Right-click its Dock icon and choose **Options > Keep in Dock**.
           - **iPhone and iPad** - Sideload `myStream-iOS.ipa` with your Apple account.
-          - **Linux** - Download the x64 client and host archives.
+          - **Linux** - Extract both x64 client files together in a folder owned by your user. Updates need Python 3 at `/usr/bin/python3`. Download the host separately.
           - **macOS host** - Download the Apple silicon host archive.
+
+          Desktop apps check this repository’s GitHub releases automatically, including previews. Automatic installation is optional. Choose **Automatically install updates on quit** in the Windows tray or Mac app menu. On Linux, open **Check for updates** and enable automatic installation for the next launch. Standalone hosts and the Windows system service are separate downloads.
 
           Devices paired for Windows app sharing can type, click, drag and scroll in shared apps by default. The first update from a view-only build enables control for existing permanent app pairings, including devices previously set to **View only**. To restrict a device, right-click myStream in the Windows tray, choose **App control**, select the device and choose **View only**. Reopen the stream. Apps that require raw input may ignore window messages.
 
