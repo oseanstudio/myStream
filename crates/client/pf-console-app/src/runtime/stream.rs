@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use pf_client_core::menu_nav::MenuEvent;
 use pf_client_core::overlay_actions::{OverlayConfig, RingPlatform, SlotId};
 use pf_client_core::ring::{RingCommand, RingFacts, RingInput};
-use pf_client_core::shortcuts::{resolve, Action, Device};
+use pf_client_core::shortcuts::{key_events, resolve, Action, Device, Phase};
 use pf_console_ui::theme;
 use pf_console_ui::widgets::{KeyMsg, Keyboard};
 use punktfunk_core::client::{NativeClient, PunktfunkEndReason, Redial};
@@ -26,7 +26,7 @@ use punktfunk_core::quic::v2::hello::{ScreenEcho, ScreenWish};
 use super::connect::{self, ConnectOutcome};
 use super::hud::{self, StatsOverlay};
 use super::motion::MotionRouter;
-use super::pads::{has_touchpad, key_event, resolve_kind, PadRouter, Routed, SLOTS};
+use super::pads::{has_touchpad, resolve_kind, PadRouter, Routed, SLOTS};
 use super::rich::RichPads;
 use super::rumble::Rumble;
 use super::testrun::Scenario;
@@ -633,8 +633,8 @@ fn stream(
     let mut launch_told = None;
     // Core samples for the whole session: the log takes a window every ten seconds.
     connected.set_hud_enabled(true);
-    let decoder = app.media.video.lane_name(client.codec);
-    let mut scale = overlay_scale(height);
+    let decoder = app.media.video.lane_name(client.codec.bit());
+    let mut scale = theme::scale_for(f64::from(height)) as f32;
     let period = Duration::from_nanos(app.display.refresh().period_ns());
     app.display.set_stream(true, Fit::Contain);
 
@@ -660,7 +660,7 @@ fn stream(
         if app.display.size() != fitted {
             fitted = app.display.size();
             (width, height) = app.display.ui_size();
-            scale = overlay_scale(height);
+            scale = theme::scale_for(f64::from(height)) as f32;
             let _ = input.to.send(ToInput::Output(fitted));
             follow_output(app, connected, settings, target);
         }
@@ -785,10 +785,10 @@ fn stream(
                 let Some(fonts) = &fonts else { return };
                 hud.draw(canvas, fonts, scale);
                 if let Some((text, _)) = &notice {
-                    hud::draw_notice(canvas, fonts, text, (width, height), scale);
+                    hud::draw_notice(canvas, &ui, fonts, text, (width, height), scale);
                 }
                 ring.render(canvas, &ui, width, height, scale, fonts, dt);
-                dial.seat = dial.keyboard.seat(dial.typing, dt);
+                dial.seat = dial.keyboard.seat(dial.typing, ui.reduce_motion, dt);
                 if dial.seat > 0.0 {
                     let (w, bottom) = (f64::from(width), f64::from(height));
                     dial.keyboard.render(
@@ -849,11 +849,6 @@ fn launch_line(
     *told = now;
     told.as_ref()
         .and_then(pf_client_core::host_text::launch_notice)
-}
-
-/// The overlay's size for a UI canvas `height` pixels tall.
-fn overlay_scale(height: u32) -> f32 {
-    (height as f32 / 800.0).clamp(0.75, 3.0)
 }
 
 /// Docked or undocked: a session on "Native" asks the host for the display's new mode, with the
@@ -1018,19 +1013,16 @@ fn next_on_dial(kind: GamepadType, own: &[GamepadType]) -> GamepadType {
     }
 }
 
-/// A dial shortcut, typed on the host: every key down in order, then up in reverse, as the
-/// desktop client does. A name this build does not know fires nothing.
+/// A dial shortcut, tapped on the host ([`key_events`]). A name this build does not know fires
+/// nothing.
 fn send_chord(client: &NativeClient, keys: &[String]) {
-    use punktfunk_core::input::key_vk;
-    let Some(vks) = keys.iter().map(|k| key_vk(k)).collect::<Option<Vec<u8>>>() else {
+    let events = key_events(keys, Phase::Tap);
+    if events.is_empty() {
         tracing::info!("dial: shortcut {keys:?} names a key this build does not know");
         return;
-    };
-    for &vk in &vks {
-        let _ = client.send_input(&key_event(InputKind::KeyDown, vk));
     }
-    for &vk in vks.iter().rev() {
-        let _ = client.send_input(&key_event(InputKind::KeyUp, vk));
+    for event in &events {
+        let _ = client.send_input(event);
     }
     tracing::info!("dial: shortcut {} sent", keys.join("+"));
 }

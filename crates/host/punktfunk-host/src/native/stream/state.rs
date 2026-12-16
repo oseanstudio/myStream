@@ -109,7 +109,8 @@ impl AuClock {
 }
 
 /// The escalation `adapt_to_cadence` makes when encode cannot hold cadence: the encoder's
-/// pipelined retrieve, wound back after a clean run.
+/// pipelined retrieve, wound back after a clean run. Where its queue delivers no more frames,
+/// it is held to one frame in flight until then.
 pub(super) struct Pipelining {
     /// `PUNKTFUNK_IDD_ADAPTIVE`: off, `adapt_to_cadence` does nothing.
     pub(super) adaptive: bool,
@@ -121,6 +122,32 @@ pub(super) struct Pipelining {
     pub(super) ahead_run: u32,
     pub(super) deescalate_not_before: Option<std::time::Instant>,
     pub(super) deescalate_backoff: std::time::Duration,
+    /// This tick's submit found two or more frames still in flight: the encoder is behind
+    /// the loop, and each frame waits for the ones before it.
+    pub(super) queued: bool,
+    /// The current run. While the retrieve queues, a run is every submit `queued`. Otherwise
+    /// it is the behind score above zero.
+    pub(super) run: Option<Run>,
+    /// The escalated encoder is held to one frame in flight (`Encoder::hold_to_one`).
+    pub(super) held_to_one: bool,
+    /// The fastest second of the queue before it was held to one frame, and when that was.
+    /// One frame in flight is judged against it.
+    pub(super) queued_fps: Option<(f64, std::time::Instant)>,
+    /// Frames per second of the form of retrieve the last verdict chose, queue or one frame.
+    /// The verdict holds while the rate stays near it.
+    pub(super) verdict_fps: Option<f64>,
+    /// The last queue bought no frames: the backoff step without another escalation, and when
+    /// encode was last behind since.
+    pub(super) no_gain: Option<(std::time::Duration, std::time::Instant)>,
+}
+
+/// A run of ticks in one state, with its fastest whole second. A hiccup slows a second, and
+/// no second outruns what the encoder sustains, so one slow second does not read as the rate.
+pub(super) struct Run {
+    pub(super) began: std::time::Instant,
+    /// The start of the second in progress, and the frames sent by then.
+    pub(super) mark: (std::time::Instant, u64),
+    pub(super) best_fps: f64,
 }
 
 impl Pipelining {
@@ -136,6 +163,12 @@ impl Pipelining {
             ahead_run: 0,
             deescalate_not_before: None,
             deescalate_backoff: super::encode::DEESCALATE_BACKOFF_START,
+            queued: false,
+            run: None,
+            held_to_one: false,
+            queued_fps: None,
+            verdict_fps: None,
+            no_gain: None,
         }
     }
 }
@@ -368,7 +401,7 @@ pub(in crate::native) fn video_format(
     chroma: crate::encode::ChromaFormat,
 ) -> punktfunk_core::quic::VideoFormat {
     punktfunk_core::quic::VideoFormat {
-        codec: crate::encode::codec_to_wire(codec),
+        codec,
         bit_depth,
         color,
         chroma_format: crate::encode::chroma_idc(chroma),
@@ -839,7 +872,7 @@ impl StreamState {
                 Flow::Continue => continue,
                 Flow::Break => break,
             }
-            self.adapt_to_cadence();
+            self.adapt_to_cadence(t_cap);
             if let Flow::Break = self.sleep_to_next(t_cap, repeat)? {
                 break;
             }
@@ -976,11 +1009,26 @@ fn display_request(
         isolation: ctx.isolation.clone(),
         #[cfg(not(target_os = "linux"))]
         isolation: None,
+        start_report: Some(start_report(&ctx.common.ends.start_tx)),
     };
     (
         (cursor_fwd, gamescope_composite, metadata_composite),
         params,
     )
+}
+
+/// The display's report of what it waits on before the first picture, sent on to the client.
+/// A repeat of the last report is not sent.
+fn start_report(
+    tx: &tokio::sync::mpsc::UnboundedSender<punktfunk_core::quic::StartStatus>,
+) -> crate::vdisplay::StartReport {
+    let (tx, said) = (tx.clone(), std::sync::Mutex::new(None));
+    std::sync::Arc::new(move |status| {
+        let mut said = said.lock().unwrap_or_else(|e| e.into_inner());
+        if said.replace(status) != Some(status) {
+            let _ = tx.send(status);
+        }
+    })
 }
 
 /// Whether AUs go out streamed, then sliced: the client accepts streamed AUs and the session's
@@ -1286,7 +1334,7 @@ fn start_send(
     let stats = SendStats {
         rec: facts.stats.clone(),
         mode: shared.live_mode.clone(),
-        codec: codec.label(),
+        codec: codec.as_str(),
         client: client_label.to_owned(),
         plane: facts.conn.plane(),
         bitrate_kbps: shared.live_bitrate.clone(),
@@ -1641,8 +1689,8 @@ pub(super) fn announce_gap_since(
 
 /// Where a lease looks for the game's window, as the compositor's row says: its own window
 /// list, staged on the streamed `head` when there is one; the focused-app atom for a Steam
-/// title (gamescope); or the Windows desktop. `None` when the atom has no Steam title to name.
-/// The stream and the desk launch both ask here.
+/// title (gamescope); or the Windows desktop, raising the window when `on_window` asks. `None`
+/// when the atom has no Steam title to name. The stream and the Linux desk launch ask here.
 pub(crate) fn window_source(
     #[cfg(target_os = "linux")] compositor: crate::vdisplay::Compositor,
     #[cfg(target_os = "linux")] head: Option<crate::session_status::StreamedHead>,
@@ -1667,8 +1715,10 @@ pub(crate) fn window_source(
     }
     #[cfg(windows)]
     {
-        let _ = (steam_appid, on_window);
-        Some(crate::gamelease::WindowSource::Desktop)
+        let _ = steam_appid;
+        Some(crate::gamelease::WindowSource::Desktop {
+            raise: on_window.wants_focus(),
+        })
     }
     #[cfg(not(any(target_os = "linux", windows)))]
     {
@@ -1874,6 +1924,7 @@ mod tests {
                 reconfig_result_tx: unbounded_channel().0,
                 retarget_tx: unbounded_channel().0,
                 gap_tx: unbounded_channel().0,
+                start_tx: unbounded_channel().0,
                 cursor_shape_tx: tokio::sync::watch::channel(None).0,
                 screens_rx: channel().1,
                 screen_tell_tx: unbounded_channel().0,

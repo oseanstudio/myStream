@@ -161,6 +161,13 @@ object NativeBridge {
     external fun nativeLaunchRefusal(handle: Long): String
 
     /**
+     * What the host waits on before the first picture: the stage in bits 0–7 ([StartStage]), the
+     * percent in bits 8–15, 255 when the host cannot tell. `0` until the host says, and from a
+     * host too old to. Poll it until the first frame. Cheap; safe on the UI thread.
+     */
+    external fun nativeStartStatus(handle: Long): Int
+
+    /**
      * Run the SPAKE2 PIN ceremony, presenting [certPem]/[keyPem] and offering the ML-DSA-87
      * identity [pqCertPem]/[pqKeyPem] when both are set. Returns the host's verified fingerprint
      * (64-hex) to persist + pin, then, when the host answered the offer, ` 1 ` (pending) or ` 2 `
@@ -814,6 +821,9 @@ object NativeBridge {
     /** One mouse-button transition. button: 1=left 2=middle 3=right 4=X1 5=X2. */
     external fun nativeSendPointerButton(handle: Long, button: Int, down: Boolean)
 
+    /** A click the client makes up: the press, then a release that core holds back (`TAP_HOLD`). */
+    external fun nativeSendPointerClick(handle: Long, button: Int)
+
     /**
      * One normalized scroll step (`InputKind::Scroll`). [axis]: 0=vertical 1=horizontal. [delta]:
      * signed Q24.8 in the source's unit — 120-per-detent for Wheel/Unknown, DIP for the rest.
@@ -854,8 +864,11 @@ object NativeBridge {
         surfaceHeight: Int,
     )
 
-    /** One key transition. vk: Windows VK (0 = dropped by Rust). mods: VK modifier mask (0 for now). */
-    external fun nativeSendKey(handle: Long, vk: Int, down: Boolean, mods: Int)
+    /** One key transition. vk: Windows VK (0 = dropped by Rust). flags: 0, or [TAP_RELEASE] on a made-up press's release. */
+    external fun nativeSendKey(handle: Long, vk: Int, down: Boolean, flags: Int)
+
+    /** `punktfunk_core::input::TAP_RELEASE`: the release of a press the client made up. */
+    const val TAP_RELEASE = 0x4000_0000
 
     /**
      * Whether the host advertised full-fidelity stylus injection (`HOST_CAP_PEN`) — the gate

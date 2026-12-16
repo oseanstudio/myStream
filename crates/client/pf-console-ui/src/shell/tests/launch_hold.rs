@@ -838,3 +838,51 @@ fn a_coverless_card_keeps_its_rounded_corners_in_the_hold() {
         assert_ne!(at(x, y), face, "the face fills the corner at {x}, {y}");
     }
 }
+
+/// A stream's end re-reads `/status` at once and every two seconds for half a minute: the host
+/// may still be closing the game, and its first answer still lists it.
+#[test]
+fn the_shelf_rereads_the_running_set_after_a_stream() {
+    let (mut s, library, bus) = on_shelf();
+    library.set_running(&running("steam:570", "running"));
+    s.session_ended(pf_client_core::connect::ConnectOutcome::Ended(None));
+    let asks = |s: &mut Shell, t: f64| {
+        at(s, t);
+        s.sync();
+        (bus.drain().iter())
+            .filter(|c| matches!(c, ConsoleCmd::RefreshRunning { mgmt: 47990, .. }))
+            .count()
+    };
+    assert_eq!(asks(&mut s, 100.0), 1, "the end asks at once");
+    assert_eq!(asks(&mut s, 101.0), 0, "not every frame");
+    assert_eq!(
+        asks(&mut s, 102.0),
+        1,
+        "and again while the host closes the game"
+    );
+    assert_eq!(asks(&mut s, 129.5), 1);
+    assert_eq!(asks(&mut s, 132.0), 0, "half a minute later it stops");
+}
+
+/// Under Reduce Motion the cover neither flies nor turns: it stands where it settles from the
+/// first frame and fades in with the hold.
+#[test]
+fn under_reduce_motion_the_cover_stands_and_fades_in() {
+    let (mut s, _library, _bus) = on_shelf();
+    s.settings.reduce_motion = true;
+    frame(&mut s);
+    s.start_connect(intent("steam:570"));
+    let fonts = crate::theme::build_fonts().unwrap();
+    let mut surface = skia_safe::surfaces::raster_n32_premul((1280, 800)).unwrap();
+    let card = crate::shell::overlays::hold_cover_for_test(1280.0, 800.0, 1.0);
+    let mut face = |s: &mut Shell| {
+        s.render(surface.canvas(), 1280, 800, &fonts, None, None, &[]);
+        let px = surface.peek_pixels().unwrap();
+        px.get_color(((card.left + 24.0) as i32, (card.top + 24.0) as i32))
+    };
+    let hidden = face(&mut s);
+    let hold = s.connect.launching_mut().expect("a hold");
+    assert_eq!(hold.flight.pos, 1.0, "the cover stands where it settles");
+    hold.appear = 1.0;
+    assert_ne!(face(&mut s), hidden, "the cover fades in where it stands");
+}

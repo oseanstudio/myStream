@@ -95,6 +95,16 @@ impl FieldValue for Vec<u8> {
     }
 }
 
+/// A codec's bit. A byte no codec has reads as HEVC ([`Codec::from_peer_bit`]).
+impl FieldValue for Codec {
+    fn put(&self, f: Fields, tag: u64) -> Fields {
+        f.u8(tag, self.bit())
+    }
+    fn get(v: &[u8]) -> Result<Self> {
+        u8_of(v).map(Codec::from_peer_bit)
+    }
+}
+
 impl FieldValue for [u8; 32] {
     fn put(&self, f: Fields, tag: u64) -> Fields {
         f.bytes(tag, self)
@@ -212,6 +222,28 @@ impl FieldValue for LaunchOutcomeKind {
     }
 }
 
+impl FieldValue for StartStage {
+    fn put(&self, f: Fields, tag: u64) -> Fields {
+        f.u8(tag, *self as u8)
+    }
+    fn get(v: &[u8]) -> Result<Self> {
+        Ok(StartStage::from_u8(u8_of(v)?))
+    }
+}
+
+/// A byte a message may leave out: `None` writes nothing.
+impl FieldValue for Option<u8> {
+    fn put(&self, f: Fields, tag: u64) -> Fields {
+        match self {
+            Some(b) => f.u8(tag, *b),
+            None => f,
+        }
+    }
+    fn get(v: &[u8]) -> Result<Self> {
+        u8_of(v).map(Some)
+    }
+}
+
 /// Name-value pairs as one value: a nested `{1 => name, 2 => value}` field per pair.
 impl FieldValue for Vec<(String, String)> {
     fn put(&self, f: Fields, tag: u64) -> Fields {
@@ -317,6 +349,8 @@ v2_message!(LaunchOutcome = reg::MSG_LAUNCH_OUTCOME,
     { 1 => kind, 2 => message, 3 => message_id, 4 => message_params },
     check |m| m.bounded());
 v2_message!(PadSlots = reg::MSG_PAD_SLOTS, { 1 => slots });
+v2_message!(StartStatus = reg::MSG_START_STATUS, { 1 => stage, 2 => percent },
+    check |m| m.percent.is_none_or(|p| p <= 100));
 v2_message!(ShardPayloadChanged = reg::MSG_SHARD_PAYLOAD_CHANGED, { 1 => shard_payload });
 v2_message!(ShardPayloadAck = reg::MSG_SHARD_PAYLOAD_ACK, { 1 => shard_payload });
 v2_message!(ClockProbe = reg::MSG_CLOCK_PROBE, { 1 => t1_ns });
@@ -695,8 +729,8 @@ pub struct StreamConfig {
     pub stream: u8,
     pub epoch: u8,
     pub mode: Mode,
-    /// One `CODEC_*` bit.
-    pub codec: u8,
+    /// A byte no codec has reads as [`Codec::H265`] ([`Codec::from_peer_bit`]).
+    pub codec: Codec,
     pub bit_depth: u8,
     /// CICP `[primaries, transfer, matrix, full_range]`.
     pub color: [u8; 4],
@@ -1068,6 +1102,7 @@ macro_rules! typed_v2_messages {
             $crate::quic::AudioState,
             $crate::quic::LaunchOutcome,
             $crate::quic::PadSlots,
+            $crate::quic::StartStatus,
             $crate::quic::ShardPayloadChanged,
             $crate::quic::ShardPayloadAck,
             $crate::quic::ClockProbe,
@@ -1135,6 +1170,18 @@ mod tests {
             let (ty, body, _) = split_frame(&wire, reg::max_body).unwrap().unwrap();
             assert!(decode::<PadIdentity>(ty, body).is_err());
         }
+    }
+
+    #[test]
+    fn a_start_status_past_whole_does_not_decode_and_a_new_stage_names_nothing() {
+        let past = StartStatus {
+            stage: StartStage::UpdatingSteam,
+            percent: Some(101),
+        };
+        let wire = past.encode_v2();
+        let (ty, body, _) = split_frame(&wire, reg::max_body).unwrap().unwrap();
+        assert!(decode::<StartStatus>(ty, body).is_err());
+        assert_eq!(StartStage::from_u8(200), StartStage::Starting);
     }
 
     #[test]
@@ -1299,6 +1346,14 @@ mod tests {
             "Gone in a second.",
         ));
         round_trip(PadSlots { slots: 0b101 });
+        round_trip(StartStatus {
+            stage: StartStage::UpdatingSteam,
+            percent: Some(37),
+        });
+        round_trip(StartStatus {
+            stage: StartStage::StartingSteam,
+            percent: None,
+        });
         round_trip(ClipControl {
             enabled: true,
             flags: CLIP_FLAG_FILES,
@@ -1334,7 +1389,7 @@ mod tests {
             stream: 0,
             epoch: 4,
             mode,
-            codec: CODEC_AV1,
+            codec: Codec::Av1,
             bit_depth: 10,
             color: [9, 16, 9, 0],
             chroma_format: CHROMA_IDC_420,
@@ -1581,6 +1636,19 @@ mod tests {
         };
         // Tag 4, four bytes of millihertz.
         assert_eq!(ask(exact).len(), ask(whole).len() + 6);
+    }
+
+    /// An epoch's codec byte that no codec has, two bits and none included, decodes as HEVC.
+    #[test]
+    fn an_unknown_epoch_codec_reads_as_hevc() {
+        let mode = Mode::exact(1920, 1080, 60_000);
+        for byte in [0x00, CODEC_H264 | CODEC_HEVC, 0x10, 0xFF] {
+            let body = mode.put(Fields::new(), 2).u8(3, byte).into_body();
+            let read = StreamConfig::from_body(&body).unwrap();
+            assert_eq!(read.codec, Codec::H265, "{byte:#04x}");
+        }
+        let body = mode.put(Fields::new(), 2).u8(3, CODEC_AV1).into_body();
+        assert_eq!(StreamConfig::from_body(&body).unwrap().codec, Codec::Av1);
     }
 
     /// A peer that predates the tag reads the whole rate; a rate that is not the mode's

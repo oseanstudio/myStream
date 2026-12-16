@@ -696,6 +696,9 @@ pub enum SessionEvent {
     Ready,
     /// `{"awaiting_approval":true}`: the host parked the dial for its operator.
     AwaitingApproval,
+    /// `{"start":{"stage":…,"percent":…}}`: what the host waits on before the first picture
+    /// ([`crate::connect::start_line`]).
+    Start(punktfunk_core::quic::StartStatus),
     /// One `stats-json:` window, once a second.
     Stats(Box<punktfunk_core::hud::StatsSnapshot>),
     Error(SessionError),
@@ -725,6 +728,17 @@ pub fn parse_session_line(line: &str) -> Option<SessionEvent> {
     }
     if v.get("awaiting_approval").and_then(|r| r.as_bool()) == Some(true) {
         return Some(SessionEvent::AwaitingApproval);
+    }
+    if let Some(start) = v.get("start") {
+        use punktfunk_core::quic::{StartStage, StartStatus};
+        let number = |k: &str| start.get(k).and_then(|n| n.as_u64());
+        let stage = number("stage").and_then(|s| u8::try_from(s).ok());
+        return Some(SessionEvent::Start(StartStatus {
+            stage: StartStage::from_u8(stage?),
+            percent: number("percent")
+                .and_then(|p| u8::try_from(p).ok())
+                .filter(|p| *p <= 100),
+        }));
     }
     if let Some(msg) = v.get("error").and_then(|m| m.as_str()) {
         return Some(SessionEvent::Error(SessionError {
@@ -817,6 +831,7 @@ pub fn read_unlock_from_stdin() -> std::io::Result<punktfunk_core::quic::v2::msg
 pub enum SessionLine<'a> {
     Ready,
     AwaitingApproval,
+    Start(punktfunk_core::quic::StartStatus),
     /// `trust_rejected: None` leaves the field out, which readers take as `false`.
     Error {
         msg: &'a str,
@@ -842,6 +857,9 @@ impl SessionLine<'_> {
         match self {
             SessionLine::Ready => json!({ "ready": true }).to_string(),
             SessionLine::AwaitingApproval => json!({ "awaiting_approval": true }).to_string(),
+            SessionLine::Start(s) => {
+                json!({ "start": { "stage": s.stage as u8, "percent": s.percent } }).to_string()
+            }
             SessionLine::Error {
                 msg,
                 trust_rejected,
@@ -1909,6 +1927,24 @@ mod tests {
             parse(SessionLine::AwaitingApproval),
             Some(SessionEvent::AwaitingApproval)
         );
+        use punktfunk_core::quic::{StartStage, StartStatus};
+        for s in [
+            StartStatus {
+                stage: StartStage::UpdatingSteam,
+                percent: Some(37),
+            },
+            StartStatus {
+                stage: StartStage::ClosingSteam,
+                percent: None,
+            },
+        ] {
+            assert_eq!(parse(SessionLine::Start(s)), Some(SessionEvent::Start(s)));
+        }
+        // A stage a newer session names reads as plain starting; a percent past 100 drops.
+        assert_eq!(
+            parse_session_line(r#"{"start":{"stage":99,"percent":250}}"#),
+            Some(SessionEvent::Start(StartStatus::default()))
+        );
         let pin = SessionLine::Error {
             msg: "pin \"x\"\n\tno",
             trust_rejected: Some(true),
@@ -2055,7 +2091,10 @@ mod tests {
             "the av1 ceiling, not H.264's"
         );
         assert_eq!(params.pyrowave_bpp_x100, 120);
-        assert_eq!(params.preferred_codec, punktfunk_core::quic::CODEC_AV1);
+        assert_eq!(
+            params.preferred_codec,
+            punktfunk_core::quic::CodecPreference::Known(punktfunk_core::quic::Codec::Av1)
+        );
         assert_ne!(plan.settings.codec, Settings::default().codec);
         assert_eq!(params.exclude_codecs, 0);
         assert_eq!(params.want_444, plan.settings.enable_444);

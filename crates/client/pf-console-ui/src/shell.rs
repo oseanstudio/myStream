@@ -178,8 +178,8 @@ pub(crate) enum ToastMark {
 impl ToastKind {
     pub(crate) fn look(self, ui: &crate::theme::Frame) -> (Color4f, ToastMark) {
         match self {
-            ToastKind::Info => (ui.fg(0.55), ToastMark::Dot),
-            ToastKind::Success => (ui.accent(1.0), ToastMark::Check),
+            ToastKind::Info => (ui.ink(crate::theme::Tone::THIRD), ToastMark::Dot),
+            ToastKind::Success => (ui.accent(crate::theme::ACCENT), ToastMark::Check),
             // Fixed RGB: the `emerald` accent is green, `copper` is orange — either
             // would paint a failure in the "this is fine" colour.
             ToastKind::Error => (crate::theme::FAILURE_RED, ToastMark::Bang),
@@ -195,9 +195,13 @@ struct Toast {
     seat: Spring,
 }
 
-/// Seconds between `/status` reads while a shelf tile shows a live download. Often enough
-/// that the percentage moves, rare enough that a long download is not a stream of requests.
-const DOWNLOADS_POLL: f64 = 2.0;
+/// Seconds between `/status` reads while the shelf polls. Often enough that a download's
+/// percentage moves, rare enough that a long download is not a stream of requests.
+const STATUS_POLL: f64 = 2.0;
+
+/// Seconds after a stream ends that the shelf keeps reading `/status`. The host may still
+/// be closing the game when the stream ends, and its first answer still lists it.
+const AFTER_STREAM: f64 = 30.0;
 
 /// Host-supplied construction options.
 pub struct ConsoleOptions {
@@ -319,8 +323,10 @@ pub(crate) struct Shell {
     motion: Motion,
     console: ConsoleShared,
     library: LibraryShared,
-    /// When [`Shell::tick_downloads`] last asked the host.
-    downloads_polled: f64,
+    /// When [`Shell::tick_status`] last asked the host.
+    status_polled: f64,
+    /// Until when [`Shell::tick_status`] polls after a stream ended.
+    status_until: f64,
     bus: ConsoleBus,
     actions: VecDeque<OverlayAction>,
     settings: trust::Settings,
@@ -334,6 +340,11 @@ pub(crate) struct Shell {
     /// The `host_sort` / `host_grouping` values `hosts` was last arranged by.
     hosts_order: (Option<serde_json::Value>, Option<serde_json::Value>),
     pub(crate) in_stream: bool,
+    /// The embedder reports each stream's first picture ([`Self::first_picture`]), so the
+    /// connect card stays up until it. Otherwise the card goes when the host answers.
+    pub(crate) pictures: bool,
+    /// What the host waits on before the first picture, as the connect card says it.
+    pub(super) start: Option<String>,
     /// Where the connect is, from the press to the stream. Input waits while it raises a
     /// takeover.
     connect: Connect,
@@ -447,7 +458,8 @@ impl Shell {
             motion: Motion::None,
             console,
             library,
-            downloads_polled: f64::NEG_INFINITY,
+            status_polled: f64::NEG_INFINITY,
+            status_until: f64::NEG_INFINITY,
             bus,
             actions: VecDeque::new(),
             settings,
@@ -458,6 +470,8 @@ impl Shell {
             hosts_order: (None, None),
             pad_testing: false,
             in_stream: false,
+            pictures: false,
+            start: None,
             connect: Connect::Idle,
             retry: false,
             prompts_unlock: opts.prompts_unlock,
@@ -542,8 +556,9 @@ impl Shell {
         self.touch = touch;
     }
 
-    /// A session's phase. A stream plays from its first frame until its end, which nudges the
-    /// binary. `Connecting` needs nothing: the shell showed the takeover when it raised Launch.
+    /// A session's phase. `Streaming` is the host's answer; the stream then plays until its
+    /// end, which nudges the binary. `Connecting` needs nothing: the shell showed the takeover
+    /// when it raised Launch.
     pub(crate) fn session_phase(&mut self, phase: pf_client_core::console::SessionPhase) {
         use pf_client_core::console::SessionPhase;
         match phase {
@@ -553,6 +568,7 @@ impl Shell {
             SessionPhase::Ended(_) => {
                 self.console.set_streaming(false);
                 self.bus.nudge();
+                self.start = None;
             }
             SessionPhase::Connecting
             | SessionPhase::AwaitingApproval
@@ -640,10 +656,16 @@ impl Shell {
         (ctx, self.stack.last_mut().expect("non-empty stack"))
     }
 
-    /// The console is covering a live stream — a launch hold — and wants the
-    /// pad as menu events, masked off the wire. A hold on this device covers none.
+    /// The console is covering a live stream — a launch hold, or the connect card before the
+    /// first picture — and wants the pad as menu events, masked off the wire. A hold on this
+    /// device covers none.
     pub(crate) fn holds_stream(&self) -> bool {
-        self.connect.launching().is_some_and(|l| !l.local)
+        self.connect.launching().is_some_and(|l| !l.local) || self.card_over_stream()
+    }
+
+    /// What the host waits on before the first picture: the connect card's line until then.
+    pub(crate) fn start_status(&mut self, status: punktfunk_core::quic::StartStatus) {
+        self.start = pf_client_core::connect::start_line(status);
     }
 
     /// A title plays on this device and the console has let go: no frame, no pad.
@@ -715,25 +737,27 @@ impl Shell {
         self.games_follow_pick();
         self.hold_once_listed();
         self.tick_launch();
-        self.tick_downloads();
+        self.tick_status();
         self.settle_focus();
     }
 
-    /// While the shelf on top shows a live download and no launch hold or watch polls already,
-    /// re-read `/status` every [`DOWNLOADS_POLL`] so its tile's percentage moves.
-    fn tick_downloads(&mut self) {
+    /// While the shelf on top shows a live download, or for [`AFTER_STREAM`] once a stream
+    /// ended, and no launch hold or watch polls already, re-read `/status` every
+    /// [`STATUS_POLL`]. A download's percentage moves, and a game the host has closed since
+    /// loses its Running badge.
+    fn tick_status(&mut self) {
         let t = self.t();
         let polls = matches!(self.connect, Connect::Launching(_) | Connect::Watching(_));
-        if polls || t - self.downloads_polled < DOWNLOADS_POLL {
+        if polls || t - self.status_polled < STATUS_POLL {
             return;
         }
-        if !self.library.any_live_download() {
+        if t >= self.status_until && !self.library.any_live_download() {
             return;
         }
         let Some(lib) = self.stack.last().and_then(Screen::shelf) else {
             return;
         };
-        self.downloads_polled = t;
+        self.status_polled = t;
         self.bus.send(ConsoleCmd::RefreshRunning {
             addr: lib.host_addr().to_string(),
             mgmt: lib.host_mgmt_port(),

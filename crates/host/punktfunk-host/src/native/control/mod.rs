@@ -217,8 +217,8 @@ impl ProbeSpacing {
     }
 }
 
-/// Named fields, not a 30-argument spawn: `client_codecs`, `preferred_codec` and
-/// `host_codecs` are all bare `u8`, so a positional swap would compile and fail at runtime.
+/// Named fields, not a 30-argument spawn: `client_codecs` and `host_codecs` are both bare
+/// `u8`, so a positional swap would compile and fail at runtime.
 pub(super) struct Task {
     pub(super) ctrl_send: super::link::CtlSend,
     pub(super) ctrl_recv: super::link::CtlReader,
@@ -243,7 +243,7 @@ pub(super) struct Task {
     /// The client's decodable codecs, its preference and what this source encodes: what a
     /// codec ask picks among.
     pub(super) client_codecs: u8,
-    pub(super) preferred_codec: u8,
+    pub(super) preferred_codec: punktfunk_core::quic::CodecPreference,
     pub(super) host_codecs: u8,
     /// The client rebuilds its decoder on a format epoch, and this session owns its capture.
     pub(super) format_change_ok: bool,
@@ -351,7 +351,7 @@ fn next_codec(
     current: crate::encode::Codec,
     left: u8,
     host: u8,
-    preferred: u8,
+    preferred: punktfunk_core::quic::CodecPreference,
 ) -> Option<crate::encode::Codec> {
     if current == crate::encode::Codec::PyroWave {
         return None;
@@ -361,8 +361,7 @@ fn next_codec(
     if left == 0 {
         return None;
     }
-    let bit = punktfunk_core::quic::resolve_codec(left, host, preferred)?;
-    Some(crate::encode::codec_from_wire(bit)).filter(|to| *to != current)
+    punktfunk_core::quic::resolve_codec(left, host, preferred).filter(|to| *to != current)
 }
 
 /// Backstop against Reconfigure spam. Data-plane drain-to-newest already coalesces a resize
@@ -409,6 +408,8 @@ struct Closed {
     access: bool,
     /// The clipboard coordinator is gone.
     clip_offer: bool,
+    /// The stream and the display's Steam watch hold the senders; the watch may outlive the stream.
+    start: bool,
 }
 
 /// One session's control task: the [`Task`] it was handed and what the `select!` keeps
@@ -505,6 +506,7 @@ pub(super) async fn run(task: Task) {
             outcome = c.task.launch_outcome_rx.recv(), if !c.closed.launch_outcome => {
                 c.on_launch_outcome(outcome).await
             }
+            start = c.task.ends.start_rx.recv(), if !c.closed.start => c.on_start_status(start).await,
             state = c.task.audio_rx.recv(), if !c.closed.audio => c.on_audio_state(state).await,
             cfg = c.task.audio_config_rx.recv(), if !c.closed.audio_config => {
                 c.on_audio_config(cfg).await
@@ -845,6 +847,20 @@ impl ControlTask {
         self.send(&outcome).await
     }
 
+    /// What the display waits on before the first picture, for the client's waiting screen.
+    async fn on_start_status(&mut self, status: Option<punktfunk_core::quic::StartStatus>) -> Step {
+        let Some(status) = status else {
+            self.closed.start = true;
+            return Ok(());
+        };
+        tracing::info!(
+            stage = status.stage.as_str(),
+            percent = status.percent,
+            "told the client what the display waits on"
+        );
+        self.send(&status).await
+    }
+
     /// The operator's mute, so the client can name the silence rather than conceal a gap.
     async fn on_audio_state(&mut self, state: Option<punktfunk_core::quic::AudioState>) -> Step {
         let Some(state) = state else {
@@ -978,7 +994,7 @@ impl ControlTask {
         let d = delivered.ok_or(Ended)?;
         (self.held, self.asked_at) = held_after(self.held, self.asked_at, &d);
         self.told_epoch = d.epoch;
-        self.task.codec = crate::encode::codec_from_wire(d.format.codec);
+        self.task.codec = d.format.codec;
         if self.pyrowave_pin.automatic {
             (self.pyrowave_pin.floor, self.pyrowave_pin.kbps) =
                 self.task.pyrowave_bounds(&d.picture);
@@ -1504,7 +1520,7 @@ pub(crate) mod tests {
     #[test]
     fn a_new_format_is_a_config() {
         use super::super::wiring::Delivered;
-        use punktfunk_core::quic::{VideoFormat, CODEC_H264, CODEC_HEVC};
+        use punktfunk_core::quic::{Codec, VideoFormat};
         let d = |codec| Delivered {
             intent: asked(Default::default(), None),
             delivered: Default::default(),
@@ -1518,14 +1534,14 @@ pub(crate) mod tests {
         };
         let mut held = Some(v2msg::StreamConfig {
             epoch: 3,
-            codec: CODEC_HEVC,
+            codec: Codec::H265,
             ..Default::default()
         });
-        let Some(Tell::Config(cfg)) = tell(&mut held, &d(CODEC_H264)) else {
+        let Some(Tell::Config(cfg)) = tell(&mut held, &d(Codec::H264)) else {
             panic!("a new format is configured")
         };
-        assert_eq!(cfg.codec, CODEC_H264);
-        assert_eq!(tell(&mut held, &d(CODEC_H264)), None, "already held");
+        assert_eq!(cfg.codec, Codec::H264);
+        assert_eq!(tell(&mut held, &d(Codec::H264)), None, "already held");
     }
 
     /// A codec ask takes the client's preference among what it has left, never PyroWave, and
@@ -1533,38 +1549,40 @@ pub(crate) mod tests {
     #[test]
     fn a_codec_ask_moves_to_the_preferred_codec_left() {
         use crate::encode::Codec;
+        use punktfunk_core::quic::CodecPreference::{self, Known};
         use punktfunk_core::quic::{CODEC_AV1, CODEC_H264, CODEC_HEVC, CODEC_PYROWAVE};
         let all = CODEC_H264 | CODEC_HEVC | CODEC_AV1 | CODEC_PYROWAVE;
         let left = CODEC_H264 | CODEC_HEVC | CODEC_PYROWAVE;
+        let none = CodecPreference::None;
         assert_eq!(
-            next_codec(Codec::Av1, left, all, CODEC_HEVC),
+            next_codec(Codec::Av1, left, all, Known(Codec::H265)),
             Some(Codec::H265)
         );
         assert_eq!(
-            next_codec(Codec::Av1, left, all, CODEC_PYROWAVE),
+            next_codec(Codec::Av1, left, all, Known(Codec::PyroWave)),
             Some(Codec::H265),
             "a PyroWave preference is skipped"
         );
         assert_eq!(
-            next_codec(Codec::H265, CODEC_H264, all, 0),
+            next_codec(Codec::H265, CODEC_H264, all, none),
             Some(Codec::H264)
         );
         assert_eq!(
-            next_codec(Codec::H264, CODEC_H264, all, 0),
+            next_codec(Codec::H264, CODEC_H264, all, none),
             None,
             "nothing new left"
         );
         assert_eq!(
-            next_codec(Codec::H264, 0, all, 0),
+            next_codec(Codec::H264, 0, all, none),
             None,
             "nothing left at all"
         );
         assert_eq!(
-            next_codec(Codec::H265, CODEC_AV1, CODEC_H264, 0),
+            next_codec(Codec::H265, CODEC_AV1, CODEC_H264, none),
             None,
             "host can't"
         );
-        assert_eq!(next_codec(Codec::PyroWave, CODEC_H264, all, 0), None);
+        assert_eq!(next_codec(Codec::PyroWave, CODEC_H264, all, none), None);
     }
 
     const ON: ClipControl = ClipControl {
@@ -1605,7 +1623,7 @@ pub(crate) mod tests {
                     ceiling_cap_kbps: None,
                     stream_cap_kbps: 200_000,
                     refresh_hz: 60,
-                    codec: punktfunk_core::quic::CODEC_HEVC,
+                    codec: punktfunk_core::quic::Codec::H265,
                     bit_depth: 8,
                     chroma_format: punktfunk_core::quic::CHROMA_IDC_420,
                     audio_reserved_kbps: 256,

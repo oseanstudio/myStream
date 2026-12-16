@@ -250,6 +250,14 @@ jobs:
           python3 scripts/unsafe-census.py --self-test
           python3 scripts/unsafe-census.py . --baseline scripts/ci/unsafe-census-baseline.json
 
+      # A wildcard arm on a codec enum answers the next codec in silence, and a match on a codec
+      # byte skips the type. Per file the count must equal the committed baseline: a rise fails,
+      # and so does a baseline above today's count. Pure text, no cargo.
+      - name: Codec census
+        run: |
+          python3 scripts/ci/codec-census.py --self-test
+          python3 scripts/ci/codec-census.py . --baseline scripts/ci/codec-census-baseline.json
+
       # A line outside a compositor's row that names a compositor counts per file and may only
       # fall. Ask a column of the row instead of comparing a variant. Pure text, no cargo.
       - name: Compositor census
@@ -796,6 +804,10 @@ jobs:
         run: |
           python3 scripts/l10n-census-test.py
           python3 scripts/l10n-census.py . --check
+      # Sizes, inks, outlines, fade times and colours typed in the console UI instead of taken
+      # from its tokens: a count may fall, never rise.
+      - name: Console token census ratchet
+        run: python3 scripts/console-token-census.py . --check
       # Touched Rust and Swift comments fail at 6 (`//`) / 24 (`//!`/`///`). Self-test plants
       # those failures before the live tree is checked.
       - name: Writing-style gates

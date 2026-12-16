@@ -22,10 +22,11 @@ use crate::touch::{
     view_dmm, Abs, Act, FingerPhase, FrameMode, Gestures, SurfaceUpdate, TouchScrollPhase,
     FRAME_CONTACTS,
 };
+use pf_client_core::shortcuts::{key_events, Phase};
 use pf_client_core::trust::{MouseMode, TouchMode};
 use punktfunk_core::client::{NativeClient, SurfaceTouch};
 use punktfunk_core::input::scroll::{ScrollAccumulator, ScrollEvent, ScrollPhase, ScrollSource};
-use punktfunk_core::input::{InputEvent, InputKind, MOUSE_MOVE_COUNTS};
+use punktfunk_core::input::{InputEvent, InputKind, MOUSE_MOVE_COUNTS, TAP_RELEASE};
 use punktfunk_core::quic::{GRANT_KEYBOARD, GRANT_POINTER, HOST_CAP_TEXT_INPUT};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -61,6 +62,7 @@ impl Act {
                 Some((ev.kind, ev.code, ev.x, ev.y, ev.flags))
             }
             Act::Button { .. }
+            | Act::Click { .. }
             | Act::CycleStats
             | Act::Dial { .. }
             | Act::DialCommit
@@ -680,23 +682,11 @@ impl Capture {
         self.follow_touch_mode();
     }
 
-    /// Down in order, up in reverse so modifiers stay held until the last key.
-    pub fn send_chord(&mut self, vks: &[u8]) {
-        self.send_keys(vks, true);
-        self.send_keys(vks, false);
-    }
-
-    /// Half of [`Self::send_chord`]: every down in order, or every up in reverse. A held key
-    /// combination goes down on one call and up on a later one.
-    pub fn send_keys(&mut self, vks: &[u8], down: bool) {
-        if down {
-            for &vk in vks {
-                send(&self.connector, InputKind::KeyDown, u32::from(vk), 0, 0, 0);
-            }
-        } else {
-            for &vk in vks.iter().rev() {
-                send(&self.connector, InputKind::KeyUp, u32::from(vk), 0, 0, 0);
-            }
+    /// A key combination on the host: tapped, or held from `Down` until a later `Up`
+    /// ([`key_events`]).
+    pub fn send_keys(&mut self, keys: &[String], phase: Phase) {
+        for event in key_events(keys, phase) {
+            let _ = self.connector.send_input(&event);
         }
     }
 
@@ -711,10 +701,11 @@ impl Capture {
         }
     }
 
-    /// Track button holds in `held_buttons` so capture release flushes a
-    /// tap-drag. Returns [`Act::CycleStats`] and dial intents to the run loop;
-    /// under [`TouchMode::Off`] every other act is dropped, and in frame mode
-    /// whatever [`FrameMode::sends`] refuses.
+    /// Track button holds in `held_buttons` so capture release flushes a tap-drag. A tap's
+    /// click is a press and a tap release ([`TAP_RELEASE`]) and never enters `held_buttons`:
+    /// the core holds it. Returns [`Act::CycleStats`] and dial intents to the run loop; under
+    /// [`TouchMode::Off`] every other act is dropped, and in frame mode whatever
+    /// [`FrameMode::sends`] refuses.
     fn apply_touch_act(&mut self, act: Act) -> Option<Act> {
         match act {
             Act::CycleStats | Act::Dial { .. } | Act::DialCommit | Act::DialCancel => {
@@ -730,6 +721,18 @@ impl Capture {
                     self.flush_motion();
                     send(&self.connector, InputKind::MouseButtonUp, gs, 0, 0, 0);
                 }
+            }
+            Act::Click { gs } => {
+                self.flush_motion();
+                send(&self.connector, InputKind::MouseButtonDown, gs, 0, 0, 0);
+                send(
+                    &self.connector,
+                    InputKind::MouseButtonUp,
+                    gs,
+                    0,
+                    0,
+                    TAP_RELEASE,
+                );
             }
             other => {
                 if let Some((kind, code, x, y, flags)) = other.wire() {

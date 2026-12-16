@@ -462,12 +462,32 @@ impl Shell {
         }
     }
 
+    /// The connect card is up over a stream the host answered, before its first picture.
+    pub(super) fn card_over_stream(&self) -> bool {
+        self.connect.card().is_some() && self.dialed.as_ref().is_some_and(|d| d.streamed)
+    }
+
+    /// The stream's first picture is up: the connect card goes. A launch hold stays over the
+    /// stream until its game is up.
+    pub(crate) fn first_picture(&mut self) {
+        self.start = None;
+        if self.pictures && self.connect.card().is_some() {
+            self.connect.drop_card();
+            self.in_stream = true;
+        }
+    }
+
+    /// The host answered. The connect card goes, or with [`Shell::pictures`] stays until the
+    /// first picture; a launch hold stays over the stream until its game is up.
     pub(crate) fn session_streaming(&mut self) {
-        self.connect.drop_card();
         if let Some(d) = &mut self.dialed {
             d.attempt.on_ready();
             d.streamed = true;
         }
+        if self.pictures && self.connect.card().is_some() {
+            return;
+        }
+        self.connect.drop_card();
         let t = self.t();
         let reads = self.library.status_gen();
         let Some(l) = self.connect.launching_mut() else {
@@ -800,19 +820,14 @@ impl Shell {
         }
     }
 
+    /// The stream ended without a failure. The shelf re-reads the running set now and for
+    /// [`super::AFTER_STREAM`] after, because the host may still be closing the title they
+    /// quit. The catalog is left alone: a re-fetch would swap the shelf for a spinner.
     fn session_over(&mut self, reason: Option<&str>) {
         self.connect.end_dial();
         self.in_stream = false;
-        // Stack survives a stream, so nothing else refreshes the running set:
-        // without this the Resume badge still names the title they just quit.
-        // Catalog is left alone — a re-fetch would swap the shelf for a spinner.
-        if let Some(lib) = self.stack.last().and_then(Screen::shelf) {
-            self.bus.send(ConsoleCmd::RefreshRunning {
-                addr: lib.host_addr().to_string(),
-                mgmt: lib.host_mgmt_port(),
-                fp_hex: lib.host_fp_hex().to_string(),
-            });
-        }
+        self.status_polled = f64::NEG_INFINITY;
+        self.status_until = self.t() + super::AFTER_STREAM;
         if let Some(reason) = reason {
             self.show_toast(pf_l10n::client::ended_with_reason(reason));
         }
@@ -1035,9 +1050,9 @@ impl Shell {
             return;
         }
         for (url, bytes) in self.console.take_avatars() {
-            crate::screens::profiles::offer_picture(url, bytes);
+            crate::widgets::avatar::offer_picture(url, bytes);
         }
-        crate::screens::profiles::adopt_pictures();
+        crate::widgets::avatar::adopt_pictures();
         for h in self.hosts.iter().filter(|h| h.paired) {
             for url in self.profiles.pictures_to_ask(h) {
                 self.bus.send(ConsoleCmd::FetchAvatar {
