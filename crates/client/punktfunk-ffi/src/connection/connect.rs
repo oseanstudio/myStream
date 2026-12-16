@@ -171,9 +171,10 @@ pub unsafe extern "C" fn punktfunk_connect_ex3(
     unsafe { connect_ex_impl(&o, observed_sha256_out, std::ptr::null_mut()) }
 }
 
-/// [`punktfunk_connect_ex3`] plus a library title. `launch_id` is a store-qualified
-/// id (`steam:<appid>` / `custom:<id>`); the host resolves it against its own
-/// library. `NULL` / empty / unknown ⇒ default session, no game.
+/// [`punktfunk_connect_ex3`] plus a library title. `launch_id` is any id from the host's
+/// library, such as `steam:<appid>`; the host resolves it against its own library. `NULL` /
+/// empty ⇒ default session, no game. An id the host can't start gives the default session and
+/// a refused launch outcome.
 ///
 /// # Safety
 /// Same as [`punktfunk_connect`]; non-NULL `launch_id` is a NUL-terminated C string.
@@ -673,25 +674,6 @@ pub const PUNKTFUNK_VIDEO_FIT_CROP: u8 = 1;
 /// [`PunktfunkConnectOpts::video_fit`]: fill the view, scale each axis alone.
 pub const PUNKTFUNK_VIDEO_FIT_STRETCH: u8 = 2;
 
-/// [`punktfunk_connect_ex9`] `client_caps` bit: render the host cursor locally
-/// (`design/remote-desktop-sweep.md`).
-pub const PUNKTFUNK_CLIENT_CAP_CURSOR: u8 = 0x01;
-
-/// [`punktfunk_connect_ex9`] `client_caps` bit: pad-audio plane (0xD1 — DualSense
-/// voice-coil + speaker). Drain [`punktfunk_connection_next_pad_audio`] and declare
-/// pads via [`punktfunk_connection_set_pad_audio_caps`]. Host emits only with
-/// [`PUNKTFUNK_HOST_CAP_PAD_AUDIO`].
-pub const PUNKTFUNK_CLIENT_CAP_PAD_AUDIO: u8 = 0x08;
-
-/// Ask for lossless `0xD3`. Usually derived from a non-zero `audio_rate_hz`/
-/// `audio_bits` on [`punktfunk_connect_ex11`]. Set by hand only for 48 kHz/16-bit
-/// lossless (indistinguishable from an unspecified ask).
-pub const PUNKTFUNK_CLIENT_CAP_AUDIO_HIRES: u8 = 0x10;
-
-/// Keep host speakers live this session (do not park the mix). Request-only;
-/// hosts that do not know the bit ignore it.
-pub const PUNKTFUNK_CLIENT_CAP_KEEP_HOST_AUDIO: u8 = 0x20;
-
 /// Cut a device name to [`HELLO_NAME_MAX`] bytes on a character boundary.
 /// Truncate, don't reject: a too-long label must not fail connect.
 #[cfg(feature = "quic")]
@@ -797,8 +779,9 @@ pub struct PunktfunkConnectOpts {
     /// Always `0`. Fills what would otherwise be padding.
     pub reserved4: [u8; 5],
     /// Called once, on the connecting thread, when the host answers that its operator is
-    /// deciding about this device: show "waiting for approval". The connect then waits for the
-    /// host's verdict, up to ten minutes, not `timeout_ms`. Null: `timeout_ms` stands.
+    /// deciding about this device: show "waiting for approval". The connect then waits three
+    /// minutes for the host's verdict, the host's own wait, then `timeout_ms` for a session
+    /// slot. Null: `timeout_ms` stands.
     pub on_pending: Option<unsafe extern "C" fn(ctx: *mut std::os::raw::c_void)>,
     /// Handed back to `on_pending` untouched.
     pub on_pending_ctx: *mut std::os::raw::c_void,
@@ -1248,7 +1231,7 @@ impl PendingHook {
 fn legacy_opts() -> PunktfunkConnectOpts {
     PunktfunkConnectOpts {
         audio_channels: 2,
-        video_codecs: PUNKTFUNK_CODEC_HEVC,
+        video_codecs: punktfunk_core::quic::CODEC_HEVC,
         ..Default::default()
     }
 }

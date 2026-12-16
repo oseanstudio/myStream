@@ -1,6 +1,6 @@
 # CI for punktfunk (Gitea Actions). Linux jobs run on the `ubuntu-24.04` fleet label; the
 # Rust job runs inside the prebuilt builder image (ci/rust-ci.Dockerfile — PipeWire, GL/GBM,
-# libcuda link stub, pinned-channel rustup) so the workspace links the
+# pinned-channel rustup) so the workspace links the
 # same libs as the dev boxes. Builder images come from the LAN registry on home-ci-core
 # (content-keyed, docker.yml) — never the WAN. Apple client CI lives in apple.yml (macOS
 # runner). The report-only benchmarks live in bench.yml (nightly + dispatch) so they do not
@@ -257,6 +257,13 @@ jobs:
         run: |
           python3 scripts/ci/codec-census.py --self-test
           python3 scripts/ci/codec-census.py . --baseline scripts/ci/codec-census-baseline.json
+
+      # The same ratchet on `GamepadPref`: a wildcard arm gives the next pad kind its answer in
+      # silence. Each arm left has its reason. Pure text, no cargo.
+      - name: Pad census
+        run: |
+          python3 scripts/ci/codec-census.py --self-test --pad
+          python3 scripts/ci/codec-census.py . --pad --baseline scripts/ci/pad-census-baseline.json
 
       # A line outside a compositor's row that names a compositor counts per file and may only
       # fall. Ask a column of the row instead of comparing a variant. Pure text, no cargo.
