@@ -3,6 +3,7 @@ import AppKit
 @MainActor
 final class Launcher: NSObject, NSApplicationDelegate {
     private var openingStream = false
+    private var lastOpen: ContinuousClock.Instant?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if let url = Bundle.main.url(forResource: "WindowsApp", withExtension: "icns"),
@@ -21,8 +22,10 @@ final class Launcher: NSObject, NSApplicationDelegate {
         return true
     }
 
+    /// Launch, activation and reopen can all describe one Dock click.
     private func openStream() {
         guard !openingStream else { return }
+        if let lastOpen, lastOpen.duration(to: .now) < .milliseconds(750) { return }
         guard let text = Bundle.main.object(forInfoDictionaryKey: "StreamURL") as? String,
               let url = URL(string: text), url.scheme == "punktfunk",
               let app = myStream()
@@ -30,6 +33,7 @@ final class Launcher: NSObject, NSApplicationDelegate {
             NSApplication.shared.terminate(nil)
             return
         }
+        lastOpen = .now
         openingStream = true
         NSWorkspace.shared.open([url], withApplicationAt: app, configuration: .init()) { [weak self] _, _ in
             Task { @MainActor in self?.openingStream = false }

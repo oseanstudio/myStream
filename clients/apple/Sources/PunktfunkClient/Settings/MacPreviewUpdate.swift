@@ -16,22 +16,6 @@ struct MacUpdateCommands: Commands {
     }
 }
 
-private final class DownloadProgress: NSObject, URLSessionDownloadDelegate {
-    let progress: UpdateProgress
-
-    init(_ progress: UpdateProgress) { self.progress = progress }
-
-    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
-                    didFinishDownloadingTo location: URL) {}
-
-    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
-                    didWriteData bytesWritten: Int64, totalBytesWritten: Int64,
-                    totalBytesExpectedToWrite size: Int64) {
-        guard size > 0 else { return }
-        Task { @MainActor in progress.downloaded(Double(totalBytesWritten) / Double(size)) }
-    }
-}
-
 @MainActor
 final class MacPreviewUpdate: ObservableObject {
     static let shared = MacPreviewUpdate()
@@ -134,13 +118,46 @@ final class MacPreviewUpdate: ObservableObject {
         guard FileManager.default.isExecutableFile(atPath: helper
             .appendingPathComponent("Contents/MacOS/myStreamUpdater").path)
         else { throw CocoaError(.fileNoSuchFile) }
-        let (temp, response) = try await URLSession.shared.download(
-            from: update.downloadURL, delegate: progress.map(DownloadProgress.init))
-        progress?.show(String(localized: L10n.appleUpdateVerifying))
-        defer { try? FileManager.default.removeItem(at: temp) }
-        guard (response as? HTTPURLResponse)?.statusCode == 200,
-              try temp.resourceValues(forKeys: [.fileSizeKey]).fileSize == update.size
-        else { throw URLError(.badServerResponse) }
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).zip")
+        do {
+            try await fetch(update, to: temp, progress: progress)
+            progress?.show(String(localized: L10n.appleUpdateVerifying))
+            try await verify(temp, digest: update.digest)
+            return temp
+        } catch {
+            try? FileManager.default.removeItem(at: temp)
+            throw error
+        }
+    }
+
+    /// Keep the temporary download before the completion handler returns.
+    private static func fetch(_ update: PreviewReleaseFeed.Update, to archive: URL, progress: UpdateProgress?) async throws {
+        var observation: NSKeyValueObservation?
+        defer { observation?.invalidate() }
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            let task = URLSession.shared.downloadTask(with: update.downloadURL) { file, response, error in
+                do {
+                    if let error { throw error }
+                    guard let file, (response as? HTTPURLResponse)?.statusCode == 200,
+                          try file.resourceValues(forKeys: [.fileSizeKey]).fileSize == update.size
+                    else { throw URLError(.badServerResponse) }
+                    try FileManager.default.moveItem(at: file, to: archive)
+                    continuation.resume()
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+            if let progress {
+                observation = task.observe(\.countOfBytesReceived, options: [.new]) { _, change in
+                    guard let bytes = change.newValue else { return }
+                    Task { @MainActor in progress.downloaded(Double(bytes) / Double(update.size)) }
+                }
+            }
+            task.resume()
+        }
+    }
+
+    private static func verify(_ temp: URL, digest expected: String) async throws {
         let valid = try await Task.detached {
             let file = try FileHandle(forReadingFrom: temp)
             defer { try? file.close() }
@@ -149,12 +166,9 @@ final class MacPreviewUpdate: ObservableObject {
                 digest.update(data: bytes)
             }
             let hex = digest.finalize().map { String(format: "%02x", $0) }.joined()
-            return "sha256:" + hex == update.digest
+            return "sha256:" + hex == expected
         }.value
         guard valid else { throw CocoaError(.fileReadCorruptFile) }
-        let archive = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).zip")
-        try FileManager.default.moveItem(at: temp, to: archive)
-        return archive
     }
 
     private static func handoff(_ update: PreviewReleaseFeed.Update, archive: URL, reopen: Bool) async throws {
