@@ -180,7 +180,6 @@
 	"screen_wish_monitors_held": "Notice once at stream start: another device's session already decided whether the host's monitors are on.",
 	"screen_wish_unavailable": "Notice once at stream start: the monitor the preset asked for is off, taken or missing. role is the monitor's connector (HDMI-A-1).",
 	"screen_wish_no_monitors": "Notice once at stream start: the session runs on a desktop with no monitors, such as a seat. role is a screen role's name (Second screen) or a monitor's connector.",
-	"hostcard_resume": "Button that connects to a host where a game is already running.",
 	"hostcard_send_logs": "Menu item that uploads this device's log to the host for a bug report.",
 	"hostcard_sending_logs": "Notice while the log upload runs. {host} is the host's name.",
 	"hostcard_logs_sent_body": "Notice after the log upload succeeded. {host} is the host's name. 'Logs' is the name of the web console's page.",
@@ -899,5 +898,8 @@
 	"notice_falling_behind": "Toast once per stream after five seconds of skipped frames. width, height = the stream's size in pixels.",
 	"notice_decoder_stuck": "Toast once per stream when the device's own video decoder stops answering. Only restarting the TV box, phone or tablet clears it.",
 	"notice_size_too_large": "Toast once per stream when the stream's size shows no picture: the device's video decoder refused it, or no hardware decoder on this device takes that size. width, height = the stream's size in pixels.",
-	"hosts_error_name_empty": "Toast when the host page's Name row is applied empty."
+	"hosts_error_name_empty": "Toast when the host page's Name row is applied empty.",
+	"pad_sc2_capture_needed": "Hint under Controller type on Apple while it is set to Steam Controller 2 and the passthrough switch (player_sc2_capture) is off. Quote that switch's label as translated.",
+	"pad_bluetooth_access_off": "Line under the Steam Controller 2 passthrough switch on Apple when the switch is on and the system refuses this app Bluetooth. Settings = the Settings app, by the name Apple gives it in this language.",
+	"pad_bluetooth_open_settings": "Button beside pad_bluetooth_access_off on iPhone and iPad: opens this app's page in the Settings app."
 }

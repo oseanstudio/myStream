@@ -199,7 +199,8 @@ fn plane_rules(
     }
     if gamestream {
         rules.push((FW_GAMESTREAM_RULE, "TCP", "47984,47989,48010".into()));
-        rules.push((FW_GAMESTREAM_RULE, "UDP", "47998-48010".into()));
+        // Video, control, audio: `gamestream::{VIDEO,CONTROL,AUDIO}_PORT`.
+        rules.push((FW_GAMESTREAM_RULE, "UDP", "47998-48000".into()));
     }
     rules
 }
@@ -271,10 +272,10 @@ pub(super) fn warn_if_public_network() {
     }
     if active_network_is_public() == Some(true) {
         tracing::warn!(
-            "this machine's network is classified Public, so the firewall blocks punktfunk's streaming \
-             ports and clients on it can't reach the host — set the network to Private (Windows \
-             Settings > Network > properties), or for a network you trust, reinstall with \
-             'Public-network firewall rules' on"
+            "this machine's network is classified Public, so the firewall blocks Punktfunk's streaming \
+             ports and clients on it can't reach the host — set the network to Private (Settings > \
+             Network & internet > your connection > Network profile type), or on a network you \
+             trust run `punktfunk-host service install --allow-public-network=on`"
         );
     }
 }

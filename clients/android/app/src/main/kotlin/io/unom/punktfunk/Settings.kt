@@ -109,9 +109,10 @@ data class Settings(
      * happened is on the stats HUD, and in logcat's `audio: plane codec=… rate=…` line.
      */
     val audioFormat: String = AUDIO_FORMAT_OPUS,
-    /** Preferred video codec: `"auto"` (host decides), `"hevc"`, `"h264"`, or `"av1"`. A soft
-     * preference — the host emits it when it can, else falls back. AMediaCodec decodes whichever
-     * the host resolves (AV1 is only advertised/offered when the device has a real AV1 decoder). */
+    /** Preferred video codec: `"auto"` (host decides), `"hevc"`, `"h264"`, `"av1"` or
+     * `"pyrowave"`. A soft preference — the host emits it when it can, else falls back.
+     * AMediaCodec decodes whichever the host resolves, except PyroWave, which the GPU decodes.
+     * AV1 and PyroWave are offered only when the device can decode them ([codecOptionsFor]). */
     val codec: String = "auto",
     /**
      * A second, smaller screen — a dual-screen handheld's lower panel, a foldable half open —
@@ -1280,7 +1281,7 @@ val COMPOSITOR_OPTIONS: List<Pair<Int, OptionLabel>> = listOf(
     7 to OptionLabel.Name("niri"),
     8 to OptionLabel.Name("Umbriel"),
     9 to OptionLabel.Name("mango"),
-    2 to OptionLabel.Name("wlroots (Sway, River)"),
+    2 to OptionLabel.Name("wlroots (Sway)"),
     4 to OptionLabel.Name("gamescope"),
 )
 

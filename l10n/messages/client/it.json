@@ -250,7 +250,6 @@
 	"screen_wish_monitors_held": "I monitor dell’host non sono stati modificati perché un altro dispositivo era già in streaming.",
 	"screen_wish_unavailable": "Impossibile usare {role} — al momento quel monitor non può essere trasmesso",
 	"screen_wish_no_monitors": "Impossibile usare {role} — il desktop in streaming non ha monitor",
-	"hostcard_resume": "Riprendi",
 	"hostcard_send_logs": "Invia log all’host",
 	"hostcard_send_logs_hint": "Carica sull’host il log recente di questo dispositivo, per una segnalazione di bug.",
 	"hostcard_sending_logs": "Invio dei log a {host}…",
@@ -961,7 +960,7 @@
 	"player_codec_av1_unsupported_hint": "Questo dispositivo non ha un decoder AV1 hardware, quindi lo streaming usa HEVC.",
 	"player_codec_pyrowave_unsupported_hint": "Questo dispositivo non può decodificare PyroWave, che richiede una GPU Vulkan 1.3. Lo streaming usa invece HEVC.",
 	"player_enable_444": "Crominanza completa (4:4:4)",
-	"player_enable_444_hint": "Testo e linee sottili più nitidi, ma con più dati da trasmettere. Richiede PyroWave, oppure HEVC con un host NVIDIA.",
+	"player_enable_444_hint": "Testo e linee sottili più nitidi, ma con più dati da trasmettere. Richiede PyroWave, oppure HEVC con un host NVIDIA o Mac.",
 	"player_ten_bit_sdr": "SDR a 10 bit",
 	"player_ten_bit_sdr_hint": "Rende più morbide le sfumature di colore su qualsiasi schermo, con un bitrate un po’ più alto.",
 	"player_vsync_hint": "Elimina il tearing, ma può aggiungere un ritardo fino a un aggiornamento dello schermo.",
@@ -1273,5 +1272,8 @@
 	"notice_decoder_stuck": "Il decoder video di questo dispositivo ha smesso di rispondere. Riavvia il dispositivo, poi avvia di nuovo lo streaming.",
 	"notice_size_too_large": "Questo dispositivo non riesce a decodificare uno streaming a {width}×{height}. Scegli una risoluzione più bassa.",
 	"hosts_error_name_empty": "Inserisci un nome per l’host.",
-	"dial_session_not_started": "Lo streaming non si è avviato. Controlla il log dell’app."
+	"dial_session_not_started": "Lo streaming non si è avviato. Controlla il log dell’app.",
+	"pad_sc2_capture_needed": "Uno Steam Controller compare solo con “Passthrough di Steam Controller 2” attivo.",
+	"pad_bluetooth_access_off": "L’accesso Bluetooth è disattivato: consentilo a Punktfunk in Impostazioni.",
+	"pad_bluetooth_open_settings": "Apri Impostazioni"
 }

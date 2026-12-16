@@ -128,7 +128,8 @@ public enum ConsoleJSON {
         saved: [StoredHost], discovered: [DiscoveredHost], online: Set<StoredHost.ID>,
         presets: [StreamPreset], autoWake: Bool = true,
         actions hostActions: [String: [HostAction]] = [:],
-        running: [String: String] = [:], screens: [String: DisplayTargets] = [:]
+        running: [String: String] = [:], resume: [String: RunningGame] = [:],
+        screens: [String: DisplayTargets] = [:]
     ) -> String {
         var out: [[String: Any]] = []
         let same = { (d: DiscoveredHost, host: StoredHost) in
@@ -140,6 +141,9 @@ public enum ConsoleJSON {
             let advert = discovered.first { same($0, host) }
             var base = row(host, advert: advert, online: online.contains(host.id),
                            presets: presets, hostActions: hostActions, running: running)
+            base["resume"] = resume[fingerprint(host)].flatMap { g in
+                g.appID.map { ["id": $0, "title": g.title] }
+            } ?? NSNull()
             base["screens"] = screensJSON(screens, host)
             base["auto_wake_off"] = !autoWake
             out.append(base)
@@ -289,9 +293,11 @@ public enum ConsoleJSON {
     }
 
     /// The pads push: the legend's pad and its glyph family, then every pad, then the inputs
-    /// that are not pads (`kind` is `keyboard`, `mouse` or `remote`).
+    /// that are not pads (`kind` is `keyboard`, `mouse` or `remote`), and whether this app's
+    /// Bluetooth access is refused.
     public static func pads(
-        _ pads: [Pad], active: Pad?, others: [(name: String, kind: String)] = []
+        _ pads: [Pad], active: Pad?, others: [(name: String, kind: String)] = [],
+        bluetoothOff: Bool = false
     ) -> String {
         var doc: [String: Any] = [
             "pads": pads.map { pad -> [String: Any] in
@@ -305,6 +311,7 @@ public enum ConsoleJSON {
             }
         ]
         doc["others"] = others.map { ["name": $0.name, "kind": $0.kind] }
+        if bluetoothOff { doc["bluetooth_off"] = true }
         if let active {
             doc["label"] = active.name
             doc["pref"] = active.pref
@@ -543,7 +550,7 @@ public enum ConsoleJSON {
                 guard let id = g.appID else { return nil }
                 return [
                     "app_id": id, "state": g.state, "awaiting_window": g.awaitingWindow ?? false,
-                    "endable": g.endable ?? false,
+                    "endable": g.endable ?? false, "plane": g.plane ?? "",
                 ]
             })
     }
