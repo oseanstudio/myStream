@@ -10,8 +10,12 @@ updater="$helpers/myStreamUpdater.app"
 mkdir -p "$updater/Contents/MacOS"
 
 build_universal() {
+    local sources=("$source/$1.swift")
+    if [[ "$1" == myStreamUpdater ]]; then
+        sources+=("$source/../../clients/apple/Sources/PunktfunkClient/Settings/MacPreviewHelper.swift")
+    fi
     for arch in arm64 x86_64; do
-        xcrun --sdk macosx swiftc -parse-as-library -O -target "$arch-apple-macos14.0" "$source/$1.swift" -o "$build/$arch"
+        xcrun --sdk macosx swiftc -parse-as-library -O -target "$arch-apple-macos14.0" "${sources[@]}" -o "$build/$arch"
     done
     xcrun lipo -create "$build/arm64" "$build/x86_64" -output "$2"
 }
@@ -30,6 +34,13 @@ cat > "$updater/Contents/Info.plist" <<'PLIST'
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleVersion</key><string>1</string>
     <key>LSUIElement</key><true/>
+    <key>CFBundleDocumentTypes</key>
+    <array><dict>
+        <key>CFBundleTypeName</key><string>myStream Request</string>
+        <key>CFBundleTypeRole</key><string>Viewer</string>
+        <key>LSHandlerRank</key><string>Alternate</string>
+        <key>CFBundleTypeExtensions</key><array><string>mystreamrequest</string></array>
+    </dict></array>
 </dict>
 </plist>
 PLIST

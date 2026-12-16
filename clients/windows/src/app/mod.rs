@@ -273,7 +273,7 @@ pub(crate) enum Msg {
     /// A status line that reports no failure, cleared after [`NOTE_LIFE`].
     Note((String, InfoBarSeverity)),
     Hosts(Adverts),
-    PreviewUpdateAvailable,
+    Preview(PreviewState),
     Probed(Presence),
     Hud(Box<stream::HudSample>),
     Speed(SpeedState),
@@ -384,7 +384,7 @@ pub(crate) struct Shell {
     /// Clears a note. Any later status write drops it, which cancels the clear.
     note_timer: Option<ComponentTimer>,
     hosts: Adverts,
-    preview_update_available: bool,
+    preview: PreviewState,
     /// Who answered the last probe sweep as themselves.
     probed: Presence,
     hud: stream::HudSample,
@@ -490,7 +490,7 @@ impl Component for Shell {
             status_severity: InfoBarSeverity::Error,
             note_timer: None,
             hosts: Adverts::default(),
-            preview_update_available: false,
+            preview: PreviewState::default(),
             probed: Presence::default(),
             hud: stream::HudSample::default(),
             speed: SpeedState::Running,
@@ -549,7 +549,7 @@ impl Component for Shell {
         open_start_screen(&shell.svc());
         forward_links(shell.set(Msg::Link));
         browse_hosts(&ctx, shell.set(Msg::Hosts), shell.set(|()| Msg::HostsBump));
-        check_preview_update(shell.set(|()| Msg::PreviewUpdateAvailable));
+        watch_preview(shell.queue.clone());
         let set_pads = shell.set(Msg::Pads);
         ctx.gamepad
             .on_pads_changed(Some(Box::new(move |n| set_pads.call(n))));
@@ -594,7 +594,7 @@ impl Component for Shell {
                 self.note_timer = Some(cx.set_timeout(NOTE_LIFE, Msg::Status(String::new())));
             }
             Msg::Hosts(h) => self.hosts = h,
-            Msg::PreviewUpdateAvailable => self.preview_update_available = true,
+            Msg::Preview(state) => self.preview = state,
             Msg::Probed(p) => self.probed = p,
             Msg::Hud(h) => self.hud = *h,
             Msg::Speed(s) => self.speed = s,
@@ -1177,18 +1177,35 @@ fn preview_launcher() -> Option<std::path::PathBuf> {
         .filter(|path| path.is_absolute())
 }
 
-/// Ask the launcher whether its release channel has an update.
-fn check_preview_update(available: AsyncSetState<()>) {
-    let Some(launcher) = preview_launcher() else {
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct PreviewState {
+    hosting: bool,
+    stopped: bool,
+    update: bool,
+}
+
+/// The tray owns the host and the release check. Each launch gets its own status file.
+fn watch_preview(queue: ComponentCompletion<Msg>) {
+    let Some(path) = std::env::var_os("MYSTREAM_PREVIEW_STATUS") else {
         return;
     };
     std::thread::spawn(move || {
-        if std::process::Command::new(&launcher)
-            .arg("--preview-update-available")
-            .status()
-            .is_ok_and(|status| status.success())
-        {
-            available.call(());
+        let mut last = PreviewState::default();
+        loop {
+            if let Ok(status) = std::fs::read_to_string(&path) {
+                let state = PreviewState {
+                    hosting: status.starts_with("ready|"),
+                    stopped: status.starts_with("off|"),
+                    update: status.ends_with("|update"),
+                };
+                if state != last {
+                    if !queue.clone().complete(Msg::Preview(state)) {
+                        break;
+                    }
+                    last = state;
+                }
+            }
+            std::thread::sleep(Duration::from_secs(1));
         }
     });
 }

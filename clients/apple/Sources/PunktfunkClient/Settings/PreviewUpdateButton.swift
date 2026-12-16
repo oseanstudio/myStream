@@ -12,15 +12,17 @@ struct PreviewUpdateButton: View {
 
     var body: some View {
         #if os(macOS)
-        row {
+        Group {
             if updater.hasUpdate {
                 Button { Task { await updater.confirmUpdate() } } label: { label }
-                    .buttonStyle(.borderedProminent)
+                    .labelStyle(.titleAndIcon)
+                    .help(L10n.clientUpdateAvailable)
             } else {
                 Button { Task { await updater.check() } } label: {
-                    Label(L10n.appleUpdateCheck, systemImage: "arrow.clockwise")
+                    Label(L10n.appleUpdateCheck, systemImage: "arrow.down.circle")
                 }
-                .buttonStyle(.bordered)
+                .labelStyle(.iconOnly)
+                .help(L10n.appleUpdateCheck)
             }
         }
         .disabled(updater.isBusy)
@@ -28,7 +30,7 @@ struct PreviewUpdateButton: View {
         #else
         Group {
             if let release {
-                row { Link(destination: release) { label }.buttonStyle(.borderedProminent) }
+                Link(destination: release) { label }
             }
         }
         .task {
@@ -41,16 +43,6 @@ struct PreviewUpdateButton: View {
 
     private var label: some View {
         Label(L10n.clientUpdateAvailable, systemImage: "arrow.down.circle")
-    }
-
-    private func row<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        HStack {
-            Spacer()
-            content()
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 6)
-        .background(.bar)
     }
 }
 #endif

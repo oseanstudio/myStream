@@ -1,4 +1,8 @@
 {
+	"apple_update_downloading": "Downloading myStream…",
+	"apple_update_verifying": "Verifying the update…",
+	"apple_update_installing": "Installing myStream…",
+	"apple_update_reopening": "Reopening myStream…",
 	"apple_dial_already_streaming_here": "{host} is already streaming in another window.",
 	"apple_dial_failed_title": "Connection failed",
 	"apple_stream_sources_title": "Choose what to stream",

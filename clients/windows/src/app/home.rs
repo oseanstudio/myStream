@@ -85,6 +85,7 @@ pub(super) fn home(shell: &Shell, cx: &mut ViewContext<Shell>) -> View {
                 svc: svc.clone(),
                 hosts: shell.hosts.clone(),
                 probed: shell.probed.clone(),
+                preview: shell.preview,
                 show_add: shell.show_add,
                 add_anim: shell.sheet_enter.eased(),
                 hosts_rev: shell.hosts_rev,
@@ -119,29 +120,6 @@ pub(super) fn home(shell: &Shell, cx: &mut ViewContext<Shell>) -> View {
             .into(),
     };
 
-    let update: View = match super::preview_launcher() {
-        Some(launcher) => {
-            let button = if shell.preview_update_available {
-                icon_button("download", client::client_update_available())
-                    .style(ButtonStyle::Accent)
-            } else {
-                icon_button("download", client::client_update_check())
-            };
-            Border::new()
-                .content(
-                    button
-                        .horizontal_alignment(HorizontalAlignment::Right)
-                        .on_click(move || {
-                            let _ = std::process::Command::new(&launcher)
-                                .arg("--preview-show-update")
-                                .spawn();
-                        }),
-                )
-                .margin(edges(GUTTER, 8.0, GUTTER, 0.0))
-                .into()
-        }
-        None => Border::new().into(),
-    };
     let (mode, open) = match rules::pane(shell.width, shell.pane_choice, shell.pane_over) {
         rules::Pane::Over(open) => (NavigationViewPaneDisplayMode::LeftMinimal, open),
         rules::Pane::Beside(open) => (NavigationViewPaneDisplayMode::Left, open),
@@ -163,7 +141,7 @@ pub(super) fn home(shell: &Shell, cx: &mut ViewContext<Shell>) -> View {
         .on_is_pane_open_changed(cx.callback(Msg::PaneOver))
         .content(
             Grid::new()
-                .children((vstack((update, status)), page))
+                .children((status, page))
                 .rows([GridLength::Auto, GridLength::STAR]),
         )
         .into()

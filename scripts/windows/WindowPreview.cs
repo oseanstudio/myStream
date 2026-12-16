@@ -47,19 +47,21 @@ internal static class WindowPreview
         bool startInTray = args.Length == 1 && args[0] == "--start-in-tray";
         using (var open = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\myStream.Open"))
         using (var update = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\myStream.Update"))
+        using (var install = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\myStream.Install"))
         using (var instance = new Mutex(true, @"Local\myStream.Windows", out first))
         {
             if (!first)
             {
                 if (args.Length == 1 && args[0] == "--preview-show-update") update.Set();
+                else if (args.Length == 1 && args[0] == "--preview-install-update") install.Set();
                 else if (!startInTray) open.Set();
                 return;
             }
-            Run(open, update, messages, startInTray);
+            Run(open, update, install, messages, startInTray);
         }
     }
 
-    private static void Run(EventWaitHandle open, EventWaitHandle update, Dictionary<string, string> messages,
+    private static void Run(EventWaitHandle open, EventWaitHandle update, EventWaitHandle install, Dictionary<string, string> messages,
         bool startInTray)
     {
         string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "myStream");
@@ -80,7 +82,7 @@ internal static class WindowPreview
         }
 
         // The tray owns the message loop. The controls open on demand.
-        using (var controls = new PreviewForm(directory, Path.Combine(root, "WindowPreview"), messages, open, update))
+        using (var controls = new PreviewForm(directory, Path.Combine(root, "WindowPreview"), messages, open, update, install))
         {
             controls.FormClosed += delegate { Application.ExitThread(); };
             controls.StartInTray(startInTray);
@@ -95,7 +97,7 @@ internal static class WindowPreview
         {
             var catalog = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(reader.ReadToEnd());
             return catalog.Where(entry => entry.Key.StartsWith("tools_window_preview_", StringComparison.Ordinal)
-                || entry.Key == "tray_approve_pairing" || entry.Key == "tray_mac_pending_approve")
+                || entry.Key == "tray_approve_pairing" || entry.Key == "tray_mac_pending_approve" || entry.Key == "tray_mac_pending_deny")
                           .ToDictionary(entry => entry.Key, entry => (string)entry.Value);
         }
     }
@@ -155,12 +157,19 @@ internal sealed class PreviewForm : Form
     private readonly Dictionary<string, string> messages;
     private readonly EventWaitHandle open;
     private readonly EventWaitHandle showUpdate;
+    private readonly EventWaitHandle installUpdate;
+    private readonly string statePath;
+    private string hostState = "starting";
     private readonly bool systemHost = SystemHostInstalled();
     private readonly NotifyIcon tray;
     private readonly ToolStripMenuItem approvePairing;
     private readonly ToolStripMenuItem appSharing;
     private readonly ToolStripMenuItem pairPin;
-    private HashSet<uint> pendingPairings = new HashSet<uint>();
+    private PairingNotice notice;
+    private bool deciding;
+    private DateTime nextPendingCheck;
+    private bool readingPending;
+    private readonly HashSet<uint> dismissed = new HashSet<uint>();
     private Process pairingWatch;
     private bool watchingPairings;
     private DateTime nextPairingWatch;
@@ -184,13 +193,15 @@ internal sealed class PreviewForm : Form
     private const string Preferences = @"HKEY_CURRENT_USER\Software\myStream";
 
     internal PreviewForm(string directory, string config, Dictionary<string, string> messages,
-        EventWaitHandle open, EventWaitHandle showUpdate)
+        EventWaitHandle open, EventWaitHandle showUpdate, EventWaitHandle installUpdate)
     {
         this.directory = directory;
         this.config = config;
         this.messages = messages;
         this.open = open;
         this.showUpdate = showUpdate;
+        this.installUpdate = installUpdate;
+        statePath = Path.Combine(Path.GetDirectoryName(config), "preview-" + Process.GetCurrentProcess().Id + ".state");
         Text = "myStream";
         StartPosition = FormStartPosition.CenterScreen;
         ClientSize = new Size(500, 224);
@@ -272,7 +283,6 @@ internal sealed class PreviewForm : Form
         menu.Items.Add(Message("menu_quit"), null, delegate { Quit(); });
         tray = new NotifyIcon { Icon = Icon, Text = "myStream", ContextMenuStrip = menu, Visible = true };
         tray.DoubleClick += delegate { OpenClient(); };
-        tray.BalloonTipClicked += delegate { ApprovePairing(approvePairing, EventArgs.Empty); };
         FormClosing += delegate(object sender, FormClosingEventArgs args) {
             if (!quitting && args.CloseReason == CloseReason.UserClosing)
             {
@@ -281,6 +291,7 @@ internal sealed class PreviewForm : Form
             }
         };
         FormClosed += delegate {
+            quitting = true;
             tray.Dispose();
             menu.Dispose();
             timer.Stop();
@@ -292,6 +303,9 @@ internal sealed class PreviewForm : Form
                 client.Dispose();
             }
             StopHost();
+            try { File.Delete(statePath); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
         };
         timer.Interval = 350;
         timer.Tick += UpdateSession;
@@ -364,8 +378,26 @@ internal sealed class PreviewForm : Form
         await StartHost(armPin: true);
     }
 
+    // Publish readiness only after the host accepts a management request.
+    private void PublishState()
+    {
+        if (quitting) return;
+        var state = hostState + (availableUpdate == null ? "|current" : "|update");
+        var temp = statePath + ".new";
+        try
+        {
+            File.WriteAllText(temp, state);
+            if (File.Exists(statePath)) File.Replace(temp, statePath, null);
+            else File.Move(temp, statePath);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
     private async Task StartHost(bool armPin)
     {
+        hostState = "starting";
+        PublishState();
         var start = HostCommand("serve --native-port " + NativePort + " --mgmt-bind 127.0.0.1:" + ManagementPort);
         start.EnvironmentVariables["PUNKTFUNK_SINGLE_WINDOW"] = "remote";
         if (systemHost)
@@ -409,13 +441,15 @@ internal sealed class PreviewForm : Form
             if (install)
             {
                 if (stagedUpdate != availableUpdate) await Task.Run((Action)availableUpdate.Download);
+                if (quitting || IsDisposed) return;
+                updateStatus.Text = Message("installing");
+                updateStatus.Refresh();
                 availableUpdate.StartInstaller(true);
                 stagedUpdate = null;
                 Quit();
                 return;
             }
 
-            availableUpdate = null;
             availableUpdate = await Task.Run((Func<PreviewUpdate>)PreviewUpdate.Check);
             if (availableUpdate != null && automatic.Checked)
             {
@@ -438,6 +472,7 @@ internal sealed class PreviewForm : Form
         }
         update.Text = Message(availableUpdate == null ? "update_check" : "update_install");
         update.Enabled = true;
+        PublishState();
     }
 
     private async void ShowControls()
@@ -531,6 +566,7 @@ internal sealed class PreviewForm : Form
                 WorkingDirectory = directory, UseShellExecute = false
             };
             start.EnvironmentVariables["MYSTREAM_PREVIEW_LAUNCHER"] = Application.ExecutablePath;
+            start.EnvironmentVariables["MYSTREAM_PREVIEW_STATUS"] = statePath;
             client = Process.Start(start);
         }
         catch (Exception error)
@@ -623,7 +659,7 @@ internal sealed class PreviewForm : Form
                 ShowControlResult("control_empty");
                 return;
             }
-            var chosen = PairingRequest.Choose(this, devices, messages, true);
+            var chosen = PairingRequest.Choose(this, devices, messages);
             if (chosen == null || IsDisposed || quitting || host != expected || expected.HasExited) return;
             var result = await Task.Run(() => ReadHostData(chosen.AccessCommand));
             if (!IsDisposed && !quitting)
@@ -643,48 +679,43 @@ internal sealed class PreviewForm : Form
 
     private async void ApprovePairing(object sender, EventArgs args)
     {
-        var item = (ToolStripItem)sender;
-        Process expected = host;
-        if (!item.Enabled || quitting) return;
-        item.Enabled = false;
+        if (host == null || deciding || quitting) return;
+        dismissed.Clear();
+        if (notice != null && !notice.IsDisposed) notice.BringToFront();
+        else await CheckPairingRequests(host, true);
+    }
+
+    private void CloseNotice()
+    {
+        if (notice == null) return;
+        if (!notice.IsDisposed) notice.Close();
+        notice = null;
+    }
+
+    // A request id belongs to one running host. Recheck the device before acting.
+    private async void Decide(Process expected, PairingRequest chosen, bool approve)
+    {
+        if (deciding || quitting || host != expected || expected.HasExited) return;
+        deciding = true;
+        CloseNotice();
         try
         {
-            if (expected == null)
-            {
-                ShowPairingResult("pending_failed");
-                return;
-            }
-
             var rows = await Task.Run(() => ReadHostData("ctl pending --json")) as IList;
-            if (IsDisposed || quitting) return;
-            if (rows == null || expected != host || expected.HasExited)
+            if (quitting || expected != host || expected.HasExited) return;
+            if (rows == null || !LocalPairingRequests(rows).Any(chosen.Matches))
             {
                 ShowPairingResult("pending_failed");
                 return;
             }
-
-            var requests = LocalPairingRequests(rows);
-            if (requests.Length == 0)
-            {
-                ShowPairingResult(rows.Count == 0 ? "pending_empty" : "pending_pin_only");
-                return;
-            }
-
-            var chosen = PairingRequest.Choose(this, requests, messages);
-            if (chosen == null || IsDisposed || quitting) return;
-            if (expected != host || expected.HasExited)
-            {
-                ShowPairingResult("approve_failed");
-                return;
-            }
-
-            var result = await Task.Run(() => ReadHostData(chosen.ApprovalCommand));
-            if (!IsDisposed && !quitting)
-                ShowPairingResult(result != null ? "approve_done" : "approve_failed");
+            var command = approve ? chosen.ApprovalCommand : chosen.DenialCommand;
+            bool success = await Task.Run(() => ReadHostData(command, true) != null);
+            if (!success && !quitting && expected == host)
+                ShowPairingResult(approve ? "approve_failed" : "deny_failed");
         }
         finally
         {
-            if (!IsDisposed) item.Enabled = host != null;
+            deciding = false;
+            nextPendingCheck = DateTime.MinValue;
         }
     }
 
@@ -735,17 +766,53 @@ internal sealed class PreviewForm : Form
         }
     }
 
-    private async Task CheckPairingRequests(Process expected)
+    // Reconcile on events and periodically so an expired or missed request cannot linger.
+    private async Task CheckPairingRequests(Process expected, bool interactive = false)
     {
-        var rows = await Task.Run(() => ReadHostData("ctl pending --json")) as IList;
-        if (rows == null || quitting || IsDisposed || expected != host || expected.HasExited)
-            return;
-
-        var current = new HashSet<uint>(LocalPairingRequests(rows).Select(request => request.Id));
-        bool hasNewRequest = !current.IsSubsetOf(pendingPairings);
-        pendingPairings = current;
-        if (hasNewRequest)
-            tray.ShowBalloonTip(10000, "myStream", Message("pending_notice"), ToolTipIcon.Info);
+        if (readingPending || deciding) return;
+        readingPending = true;
+        try
+        {
+            var rows = await Task.Run(() => ReadHostData("ctl pending --json")) as IList;
+            if (quitting || IsDisposed || expected != host || expected.HasExited || deciding) return;
+            if (rows == null)
+            {
+                if (hostState == "ready")
+                {
+                    hostState = "starting";
+                    PublishState();
+                }
+                if (interactive) ShowPairingResult("pending_failed");
+                return;
+            }
+            if (hostState != "ready")
+            {
+                hostState = "ready";
+                PublishState();
+            }
+            var requests = LocalPairingRequests(rows);
+            dismissed.IntersectWith(requests.Select(request => request.Id));
+            if (notice != null && !notice.IsDisposed && requests.Any(notice.Request.Matches)) return;
+            CloseNotice();
+            var next = requests.FirstOrDefault(request => !dismissed.Contains(request.Id));
+            if (next == null)
+            {
+                if (interactive) ShowPairingResult(rows.Count == 0 ? "pending_empty" : "pending_pin_only");
+                return;
+            }
+            notice = new PairingNotice(next, messages,
+                approve => Decide(expected, next, approve), delegate {
+                    dismissed.Add(next.Id);
+                    CloseNotice();
+                    nextPendingCheck = DateTime.MinValue;
+                });
+            notice.Show();
+        }
+        finally
+        {
+            readingPending = false;
+            nextPendingCheck = DateTime.UtcNow.AddSeconds(hostState == "ready" && notice == null ? 10 : 2);
+        }
     }
 
     private void ShowPairingResult(string message)
@@ -769,7 +836,7 @@ internal sealed class PreviewForm : Form
         catch (KeyNotFoundException) { return null; }
     }
 
-    private object ReadHostData(string arguments)
+    private object ReadHostData(string arguments, bool acceptEmpty = false)
     {
         var start = HostCommand(arguments);
         start.RedirectStandardOutput = true;
@@ -787,7 +854,9 @@ internal sealed class PreviewForm : Form
                 var json = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(
                     output.GetAwaiter().GetResult());
                 object data;
-                return json != null && json.TryGetValue("data", out data) ? data : null;
+                if (json == null || !json.TryGetValue("data", out data)) return null;
+                // Denial succeeds with HTTP 204, represented by a null data field.
+                return acceptEmpty && data == null ? (object)true : data;
             }
         }
         catch (System.ComponentModel.Win32Exception) { return null; }
@@ -804,7 +873,13 @@ internal sealed class PreviewForm : Form
             await RunUpdate(false);
             return;
         }
-        if (showUpdate.WaitOne(0))
+        if (update.Enabled && installUpdate.WaitOne(0))
+        {
+            ShowControls();
+            await RunUpdate(availableUpdate != null);
+            if (IsDisposed || quitting) return;
+        }
+        if (update.Enabled && showUpdate.WaitOne(0))
         {
             ShowControls();
             await RunUpdate(false);
@@ -821,12 +896,16 @@ internal sealed class PreviewForm : Form
             pin.Clear();
             status.Text = Message("expired");
         }
+        if (host != null && !readingPending && !deciding && DateTime.UtcNow >= nextPendingCheck)
+            await CheckPairingRequests(host);
         if (host != null && !watchingPairings && DateTime.UtcNow >= nextPairingWatch)
             await WatchPairingRequests(host);
     }
 
     private void SetIdle(string reason)
     {
+        hostState = "off";
+        PublishState();
         renew.Enabled = false;
         pin.Clear();
         status.Text = Message(reason);
@@ -843,7 +922,9 @@ internal sealed class PreviewForm : Form
             host = null;
         }
         arming = false;
-        pendingPairings.Clear();
+        dismissed.Clear();
+        CloseNotice();
+        nextPendingCheck = DateTime.MinValue;
         appSharing.Text = Message("menu_share_apps");
         approvePairing.Enabled = false;
         pairPin.Enabled = false;

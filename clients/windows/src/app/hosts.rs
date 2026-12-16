@@ -79,6 +79,7 @@ pub(crate) struct HostsProps {
     /// host (Tailscale/VPN) that never advertises reads Online here, and a sleeping one whose
     /// advert has not aged out yet reads Offline.
     pub(crate) probed: crate::trust::Presence,
+    pub(crate) preview: super::PreviewState,
     pub(crate) show_add: bool,
     /// The Add host sheet's entrance (0 → 1): opacity and rise.
     pub(crate) add_anim: f64,
@@ -95,6 +96,7 @@ impl PartialEq for HostsProps {
         self.svc == other.svc
             && self.hosts == other.hosts
             && self.probed == other.probed
+            && self.preview == other.preview
             && self.show_add == other.show_add
             && self.add_anim == other.add_anim
             && self.hosts_rev == other.hosts_rev
@@ -1032,6 +1034,7 @@ fn visible_entries(
         .collect()
 }
 
+/// The host reports readiness separately from the list of other computers.
 fn hosts_page(page: &HostsPage, props: &HostsProps, refuse: Callback<String>) -> View {
     let (svc, pal) = (&props.svc, &props.svc.pal);
     let known = KnownHosts::load();
@@ -1063,12 +1066,62 @@ fn hosts_page(page: &HostsPage, props: &HostsProps, refuse: Callback<String>) ->
     if saved_count > 1 {
         actions.push(arrange_button(props, &settings));
     }
+    let preview = super::preview_launcher();
+    if let Some(launcher) = preview.clone() {
+        let available = props.preview.update;
+        let label = if available {
+            client::client_update_available()
+        } else {
+            client::client_update_check()
+        };
+        let update = if available && props.width >= 590.0 {
+            icon_button("download", label)
+        } else {
+            mark_button("download", label)
+        };
+        let update = update.on_click(move || {
+            let action = if available {
+                "--preview-install-update"
+            } else {
+                "--preview-show-update"
+            };
+            if let Err(error) = std::process::Command::new(&launcher).arg(action).spawn() {
+                tracing::warn!(%error, "update launcher did not start");
+            }
+        });
+        actions.insert(
+            0,
+            restyled(update, ButtonStyle::Accent, available).tooltip(label),
+        );
+    }
     let header = page_header(client::hosts_tab(), actions);
 
     if entries.is_empty() {
+        let (headline, detail) = if preview.is_none() {
+            (client::hosts_empty_title(), client::hosts_empty_body())
+        } else if props.preview.hosting {
+            (
+                desktop::desktop_hosting_title(),
+                desktop::desktop_hosting_body(),
+            )
+        } else if props.preview.stopped {
+            (
+                desktop::desktop_hosting_stopped(),
+                desktop::desktop_hosting_stopped_body(),
+            )
+        } else {
+            (
+                desktop::desktop_hosting_starting(),
+                desktop::desktop_hosting_starting_body(),
+            )
+        };
         let lead = lucide::mark("monitor")
             .font_size(40.0)
-            .foreground(pal.get(Token::SecondaryText))
+            .foreground(pal.get(if props.preview.hosting {
+                Token::SystemSuccess
+            } else {
+                Token::SecondaryText
+            }))
             .horizontal_alignment(HorizontalAlignment::Center);
         let add = icon_button("plus", client::hosts_add())
             .style(ButtonStyle::Accent)
@@ -1083,8 +1136,8 @@ fn hosts_page(page: &HostsPage, props: &HostsProps, refuse: Callback<String>) ->
         let empty = notice_page(
             pal,
             Some(lead.into()),
-            client::hosts_empty_title(),
-            client::hosts_empty_body(),
+            headline,
+            detail,
             vec![hstack((add, scan))
                 .spacing(8.0)
                 .horizontal_alignment(HorizontalAlignment::Center)
@@ -1107,6 +1160,13 @@ fn hosts_page(page: &HostsPage, props: &HostsProps, refuse: Callback<String>) ->
     let content_w = (props.width - 2.0 * GUTTER).max(CARD_MIN_WIDTH);
     let cols = (((content_w + CARD_GAP) / (CARD_MIN_WIDTH + CARD_GAP)).floor() as usize).max(1);
     let mut body: Vec<View> = vec![header];
+    if props.preview.hosting {
+        body.push(
+            text(desktop::desktop_hosting_title())
+                .foreground(pal.get(Token::SystemSuccess))
+                .into(),
+        );
+    }
 
     // Saved hosts — reachable even when mDNS isn't, in the order and bands the device's host
     // sort asks for.

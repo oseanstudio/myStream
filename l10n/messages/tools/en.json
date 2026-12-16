@@ -1,4 +1,8 @@
 {
+	"tools_window_preview_request": "Pairing request",
+	"tools_window_preview_request_hint": "Check the device code before allowing keyboard and mouse control.",
+	"tools_window_preview_deny_failed": "Couldn’t deny the request. Check the pending devices and try again.",
+	"tools_window_preview_installing": "Installing myStream…",
 	"tools_window_preview_app": "App to share",
 	"tools_window_preview_refresh": "Refresh apps",
 	"tools_window_preview_start": "Share app",

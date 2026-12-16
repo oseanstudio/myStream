@@ -201,11 +201,15 @@ struct HomeView: View {
                     if #available(iOS 26, *) { ToolbarSpacer(.fixed, placement: .topBarTrailing) }
                     #endif
                 }
+                #if os(iOS)
+                ToolbarItem(placement: .topBarTrailing) { PreviewUpdateButton() }
+                #endif
                 ToolbarItem(placement: .topBarTrailing) { addHostButton }
                 #if os(visionOS)
                 ToolbarItem(placement: .topBarTrailing) { NewWindowButton() }
                 #endif
                 #else
+                ToolbarItem(placement: .primaryAction) { PreviewUpdateButton() }
                 if showsArrangeMenu {
                     ToolbarItem(placement: .primaryAction) {
                         arrangeMenu

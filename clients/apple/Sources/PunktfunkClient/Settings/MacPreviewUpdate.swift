@@ -16,6 +16,22 @@ struct MacUpdateCommands: Commands {
     }
 }
 
+private final class DownloadProgress: NSObject, URLSessionDownloadDelegate {
+    let progress: UpdateProgress
+
+    init(_ progress: UpdateProgress) { self.progress = progress }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
+                    didFinishDownloadingTo location: URL) {}
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
+                    didWriteData bytesWritten: Int64, totalBytesWritten: Int64,
+                    totalBytesExpectedToWrite size: Int64) {
+        guard size > 0 else { return }
+        Task { @MainActor in progress.downloaded(Double(totalBytesWritten) / Double(size)) }
+    }
+}
+
 @MainActor
 final class MacPreviewUpdate: ObservableObject {
     static let shared = MacPreviewUpdate()
@@ -92,28 +108,35 @@ final class MacPreviewUpdate: ObservableObject {
         alert.addButton(withTitle: String(localized: L10n.appleUpdateInstall))
         alert.addButton(withTitle: String(localized: L10n.commonCancel))
         guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let progress = UpdateProgress()
+        defer { progress.close() }
         do {
             let archive: URL
             if let staged, staged.0.digest == update.digest {
                 archive = staged.1
                 self.staged = nil
             } else {
-                archive = try await Self.download(update)
+                progress.show(String(localized: L10n.appleUpdateDownloading))
+                archive = try await Self.download(update, progress: progress)
             }
+            progress.show(String(localized: L10n.appleUpdateVerifying))
             try await Self.handoff(update, archive: archive, reopen: true)
             NSApplication.shared.terminate(nil)
         } catch {
+            progress.close()
             Self.notice(String(localized: L10n.appleUpdateInstallFailed))
         }
     }
 
-    private static func download(_ update: PreviewReleaseFeed.Update) async throws -> URL {
+    private static func download(_ update: PreviewReleaseFeed.Update, progress: UpdateProgress? = nil) async throws -> URL {
         let bundle = Bundle.main.bundleURL
         let helper = bundle.appendingPathComponent("Contents/Helpers/myStreamUpdater.app", isDirectory: true)
         guard FileManager.default.isExecutableFile(atPath: helper
             .appendingPathComponent("Contents/MacOS/myStreamUpdater").path)
         else { throw CocoaError(.fileNoSuchFile) }
-        let (temp, response) = try await URLSession.shared.download(from: update.downloadURL)
+        let (temp, response) = try await URLSession.shared.download(
+            from: update.downloadURL, delegate: progress.map(DownloadProgress.init))
+        progress?.show(String(localized: L10n.appleUpdateVerifying))
         defer { try? FileManager.default.removeItem(at: temp) }
         guard (response as? HTTPURLResponse)?.statusCode == 200,
               try temp.resourceValues(forKeys: [.fileSizeKey]).fileSize == update.size
@@ -135,17 +158,13 @@ final class MacPreviewUpdate: ObservableObject {
     }
 
     private static func handoff(_ update: PreviewReleaseFeed.Update, archive: URL, reopen: Bool) async throws {
-        let bundle = Bundle.main.bundleURL
-        let helper = bundle.appendingPathComponent("Contents/Helpers/myStreamUpdater.app", isDirectory: true)
+        let job = PreviewRequest.Update(
+            digest: update.digest, reopen: reopen,
+            installing: String(localized: L10n.appleUpdateInstalling),
+            reopening: String(localized: L10n.appleUpdateReopening),
+            failure: String(localized: L10n.appleUpdateInstallFailed))
         do {
-            let configuration = NSWorkspace.OpenConfiguration()
-            configuration.activates = false
-            configuration.arguments = [
-                archive.path, bundle.path, String(ProcessInfo.processInfo.processIdentifier),
-                update.digest, String(localized: L10n.appleUpdateInstallFailed)
-            ]
-            if !reopen { configuration.arguments.append("--quiet") }
-            _ = try await NSWorkspace.shared.openApplication(at: helper, configuration: configuration)
+            try await PreviewRequest(.update(job)).send(archive: archive)
         } catch {
             try? FileManager.default.removeItem(at: archive)
             throw error

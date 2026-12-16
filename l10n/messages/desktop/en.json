@@ -1,4 +1,10 @@
 {
+	"desktop_hosting_title": "Hosting on this PC",
+	"desktop_hosting_body": "Choose this PC in myStream on another device to stream the desktop or an open app.",
+	"desktop_hosting_stopped": "Hosting is off",
+	"desktop_hosting_stopped_body": "Start sharing Windows apps from the myStream tray menu.",
+	"desktop_hosting_starting": "Starting the host…",
+	"desktop_hosting_starting_body": "This PC will appear on your network when it’s ready.",
 	"desktop_client_update_version": "Version {version} is ready to install.",
 	"desktop_client_update_command": "Run this command to install the update.",
 	"desktop_client_update_install": "Install update",
