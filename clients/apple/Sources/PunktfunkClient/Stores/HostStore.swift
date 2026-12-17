@@ -406,7 +406,11 @@ final class HostStore: ObservableObject {
     }
 
 
+    /// The library owns saved hosts. A renderer only has the snapshot from its launch.
     private func persist() {
+        #if os(macOS)
+        if MacStreamTarget.launched != nil { return }
+        #endif
         #if DEBUG
         // The screenshot harness fills a store with mock hosts (ShotMock) purely to render a
         // scene. On a dev Mac that store is the SAME App-Group suite the real app reads, so

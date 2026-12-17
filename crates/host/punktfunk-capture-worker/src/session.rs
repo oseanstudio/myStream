@@ -84,7 +84,7 @@ impl SessionThread for EncodeThread {
     }
 }
 
-/// The thread body: open, build the pool, report, then drive until stopped.
+/// Validate the live capture before opening the encoder at the fitted output size.
 fn run(stop: RawHandle, ctx: ThreadCtx) {
     // MMCSS, as the driver's encode thread: the session must keep its cadence under a game
     // that takes every core. Best-effort, and the task ends with the thread.
@@ -97,7 +97,21 @@ fn run(stop: RawHandle, ctx: ThreadCtx) {
     let fail = |status, f| {
         let _ = ctx.opened.send(fail_reply(status, f));
     };
-    let opened = open_listed(&session.request, &source.adapter, &source.device, &knob);
+    let Some(framing) = session.request.framing() else {
+        return fail(wire::SET_ENCODE_POOL, (-4, "framing"));
+    };
+    if framing.source != source.size()
+        || framing.encode.0 > framing.source.0
+        || framing.encode.1 > framing.source.1
+    {
+        return fail(wire::SET_ENCODE_POOL, (-4, "size"));
+    }
+    let request = wire::SetEncodeRequest {
+        width: framing.encode.0,
+        height: framing.encode.1,
+        ..session.request
+    };
+    let opened = open_listed(&request, &source.adapter, &source.device, &knob);
     let (mut enc, spec, reply) = match opened {
         Ok(x) => x,
         Err(reply) => {
@@ -110,15 +124,14 @@ fn run(stop: RawHandle, ctx: ThreadCtx) {
     if source_format(spec.kind) != source.format {
         return fail(wire::SET_ENCODE_POOL, (-4, "fmt"));
     }
-    let size = (spec.width, spec.height);
-    if source.size() != size {
+    if (spec.width, spec.height) != framing.encode {
         return fail(wire::SET_ENCODE_POOL, (-4, "size"));
     }
     let pool = match Pool::build(
         &source.device,
         &source.context,
         spec.kind,
-        size,
+        framing,
         spec.full_range,
     ) {
         Ok(p) => Arc::new(p),
@@ -135,6 +148,7 @@ fn run(stop: RawHandle, ctx: ThreadCtx) {
     // A slot the encoder holds stays out of the arrival handler's reach until its access unit
     // is published, so a backend may encode an input texture where it lies.
     enc.set_input_ring_depth(MAX_INFLIGHT);
+    section.store_u32(offset_of!(AuHeader, frames_input), 1);
     section.store_u32(offset_of!(AuHeader, driver_status), wire::DRV_STATUS_OPENED);
     section.store_u32(
         offset_of!(AuHeader, driver_status_detail),

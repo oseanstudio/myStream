@@ -29,6 +29,11 @@ struct PunktfunkClientApp: App {
         // Put Geist on the navigation titles before any bar is built.
         BrandTheme.apply()
         #endif
+        #if os(macOS)
+        if MacStreamTarget.launched != nil {
+            NSApplication.shared.setActivationPolicy(.accessory)
+        }
+        #endif
         Self.warmAtLaunch()
     }
 
@@ -51,23 +56,33 @@ struct PunktfunkClientApp: App {
         }
     }
 
+    @ViewBuilder private var libraryWindow: some View {
+        #if DEBUG
+        if let scene = ScreenshotMode.requestedScene {
+            ScreenshotHostView(scene: scene)
+        } else {
+            ContentView()
+        }
+        #else
+        ContentView()
+        #endif
+    }
+
     var body: some Scene {
         WindowGroup("myStream", id: Self.mainSceneID) {
             // Pin the whole app's tint to the brand purple explicitly — the asset-catalog accent
             // resolution is environment/timing-sensitive and can fall back to system blue. Wraps the
             // screenshot harness too, so captured screens are on-brand.
             Group {
-                #if DEBUG
-                // PUNKTFUNK_SHOT_SCENE=<name> → show that single mock-populated screen full-bleed for
-                // the App Store screenshot capture (tools/screenshots.sh). Normal launch otherwise;
-                // the whole path is absent from Release builds.
-                if let scene = ScreenshotMode.requestedScene {
-                    ScreenshotHostView(scene: scene)
+                #if os(macOS)
+                if let target = MacStreamTarget.launched {
+                    ContentView(remoteStream: target)
+                        .navigationTitle(target.title)
                 } else {
-                    ContentView()
+                    libraryWindow
                 }
                 #else
-                ContentView()
+                libraryWindow
                 #endif
             }
             // NOT on tvOS: under the tvOS 26 glass button style a tinted UNFOCUSED control fills
@@ -147,17 +162,24 @@ struct PunktfunkClientApp: App {
 #if os(macOS)
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // `swift run` launches an unbundled binary; promote it to a regular app so the
-        // window fronts and receives keyboard/mouse focus (GameController needs focus).
-        NSApp.setActivationPolicy(.regular)
+        NSApp.setActivationPolicy(MacStreamTarget.launched == nil ? .regular : .accessory)
         NSApp.activate(ignoringOtherApps: true)
         // A second window opened over a fullscreen one would join it as a tab: hidden behind
         // the first stream, and AppKit throws when that tab enters fullscreen on its own.
         NSWindow.allowsAutomaticWindowTabbing = false
     }
 
+    func applicationDidBecomeActive(_ notification: Notification) {
+        guard MacStreamTarget.launched != nil else { return }
+        if let window = NSApp.windows.first(where: { $0.canBecomeMain && $0.isMiniaturized }) {
+            window.deminiaturize(nil)
+            window.makeKeyAndOrderFront(nil)
+        }
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        MacPreviewUpdate.shared.installOnQuit(sender)
+        guard MacStreamTarget.launched == nil else { return .terminateNow }
+        return MacPreviewUpdate.shared.installOnQuit(sender)
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -167,7 +189,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Without this a quit reads to the host as a dropped link, and it lingers the display.
     func applicationWillTerminate(_ notification: Notification) {
         SessionModel.quitAll()
-        PresetStore.shared.flush()
+        if MacStreamTarget.launched == nil { PresetStore.shared.flush() }
     }
 }
 #elseif os(iOS)

@@ -74,7 +74,7 @@ pub(crate) fn select(
     }
 }
 
-/// Return only source names and stable IDs to an authenticated preview client.
+/// Only paired clients see app names, stable IDs and visible frame sizes.
 pub(crate) async fn list(
     axum::Extension(lane): axum::Extension<crate::mgmt::auth::AuthLane>,
 ) -> axum::response::Response {

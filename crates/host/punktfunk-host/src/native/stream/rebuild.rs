@@ -906,16 +906,18 @@ impl StreamState {
         }
     }
 
-    /// The client's latest accepted mode and view: in place on Windows IDD-push, else a full
-    /// rebuild; a new view alone reopens the encoder; the mode and view the session already runs
-    /// rebuild nothing. A failed rebuild stays on what runs and tells the client so. PyroWave
-    /// re-resolves its pin for the new picture. The size the ask's picture has on the glass
-    /// goes to the display first, so the rebuild scales the desktop for it.
+    /// Apply the latest request. A window stream has no display to rescale.
     pub(super) fn on_mode_switch(&mut self) {
         let Some(asked) = self.ends.reconfig.try_iter().last() else {
             return;
         };
-        if let Some(mm) = self.ends.display_mm.try_iter().last() {
+        if let Some(mm) = self
+            .ends
+            .display_mm
+            .try_iter()
+            .last()
+            .filter(|_| !self.plan.app_window)
+        {
             self.display.vd_params.display_mm = mm;
             self.display.vd.set_display_mm(mm);
         }

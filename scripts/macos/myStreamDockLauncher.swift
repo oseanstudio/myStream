@@ -2,42 +2,55 @@ import AppKit
 
 @MainActor
 final class Launcher: NSObject, NSApplicationDelegate {
-    private var openingStream = false
-    private var lastOpen: ContinuousClock.Instant?
+    private var renderer: Process?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if let url = Bundle.main.url(forResource: "WindowsApp", withExtension: "icns"),
            let icon = NSImage(contentsOf: url) {
             NSApp.applicationIconImage = icon
         }
-        openStream()
+        guard let text = Bundle.main.object(forInfoDictionaryKey: "StreamURL") as? String,
+              let url = URL(string: text), url.scheme == "punktfunk",
+              let app = myStream(), let executable = Bundle(url: app)?.executableURL else {
+            NSApp.terminate(nil)
+            return
+        }
+
+        // The signed client keeps its own sandbox and identity. Only this tile owns its lifetime.
+        let child = Process()
+        child.executableURL = executable
+        child.arguments = ["--mystream-window", text]
+        child.terminationHandler = { _ in
+            DispatchQueue.main.async { NSApp.terminate(nil) }
+        }
+        renderer = child
+        do {
+            try child.run()
+        } catch {
+            NSApp.terminate(nil)
+        }
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
-        openStream()
+        focusStream()
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        openStream()
-        return true
+        focusStream()
+        return false
     }
 
-    /// Launch, activation and reopen can all describe one Dock click.
-    private func openStream() {
-        guard !openingStream else { return }
-        if let lastOpen, lastOpen.duration(to: .now) < .milliseconds(750) { return }
-        guard let text = Bundle.main.object(forInfoDictionaryKey: "StreamURL") as? String,
-              let url = URL(string: text), url.scheme == "punktfunk",
-              let app = myStream()
-        else {
-            NSApplication.shared.terminate(nil)
-            return
-        }
-        lastOpen = .now
-        openingStream = true
-        NSWorkspace.shared.open([url], withApplicationAt: app, configuration: .init()) { [weak self] _, _ in
-            Task { @MainActor in self?.openingStream = false }
-        }
+    func applicationWillTerminate(_ notification: Notification) {
+        guard let renderer, renderer.isRunning else { return }
+        NSRunningApplication(processIdentifier: renderer.processIdentifier)?.terminate()
+    }
+
+    private func focusStream() {
+        guard let renderer, renderer.isRunning,
+              let client = NSRunningApplication(processIdentifier: renderer.processIdentifier)
+        else { return }
+        client.unhide()
+        client.activate(options: [.activateAllWindows])
     }
 
     private func myStream() -> URL? {

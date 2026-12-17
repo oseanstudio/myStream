@@ -89,11 +89,7 @@ struct ConnectFlow {
         var console: ConsoleDial?
     }
 
-    /// `preset` is this connect's one-off pick ("Connect with ▸", a pinned card, a link's
-    /// `preset=`). `.inherit` — the default, and what a plain card tap passes — falls through to
-    /// the host's binding. A one-off NEVER rebinds the host: rebinding is always an explicit act
-    /// in the edit sheet (design §5.2). `fromLink`: a pairing on the way resumes this connect.
-    /// `ConnectPlan.door` picks the way in.
+    /// Send a first device tap straight to host approval. Links keep their confirmation.
     func connect(
         _ host: StoredHost, launchID: String? = nil,
         preset: PresetSelection = .inherit, allowTofu: Bool? = nil,
@@ -106,18 +102,19 @@ struct ConnectFlow {
             advertisedFingerprint: advertisedFingerprint(for: host), fromLink: fromLink,
             isDemo: DemoMode.isDemo(host))
         switch door {
-        case .approvalChoice(let fingerprint, let resumes):
-            var then: (@MainActor (StoredHost) -> Void)?
-            if resumes {
-                let flow = self
-                then = { pinned in
-                    flow.connect(
-                        pinned, launchID: launchID, preset: preset,
-                        fromLibrary: fromLibrary, profile: profile)
-                }
+        case .approvalChoice(let fingerprint, _):
+            let flow = self
+            let then: @MainActor (StoredHost) -> Void = { pinned in
+                flow.connect(
+                    pinned, launchID: launchID, preset: preset,
+                    fromLibrary: fromLibrary, profile: profile)
             }
-            approvalChoice = ApprovalRequest(
-                host: host, advertisedFingerprint: fingerprint, thenConnect: then)
+            let request = ApprovalRequest(host: host, advertisedFingerprint: fingerprint, thenConnect: then)
+            if !fromLink, fingerprint != nil, canRequestApproval(host) {
+                requestAccess(request)
+            } else {
+                approvalChoice = request
+            }
         case .dial(let allowTofu, let asksProfile):
             // Before the profile list, so a sleeping host boots while it is asked.
             sendAutoWake(host)
@@ -407,6 +404,11 @@ struct ConnectFlow {
             if launchID.map(StreamSource.isApp) == true {
                 effective.fullscreenWhileStreaming = false
                 effective.screens = SettingDefault.screens
+                effective.matchWindow = true
+                effective.videoFit = SettingDefault.videoFit
+                effective.renderScale = 1
+                effective.width = 0
+                effective.height = 0
             }
             #endif
             if let hdr = overrides?.hdr { effective.hdrEnabled = hdr }
@@ -522,17 +524,18 @@ struct ConnectFlow {
             host.wakeMacs, autoWake: autoWake, probedOnline: store.probedOnline.contains(host.id))
     }
 
+    private func canRequestApproval(_ host: StoredHost) -> Bool {
+        host.pinnedSHA256 == nil && !store.hosts.contains {
+            $0.address == host.address && $0.port == host.port && $0.pinnedSHA256 != nil
+        }
+    }
+
     #if os(macOS)
-    /// Offer host approval for an unpaired target with a discovery fingerprint.
-    /// A previously pinned address uses PIN pairing for any repair.
+    /// An existing pin at this address requires explicit repair.
     func pairSheetApproval(
         for host: StoredHost, thenConnect: (@MainActor (StoredHost) -> Void)?
     ) -> ApprovalRequest? {
-        guard host.pinnedSHA256 == nil,
-              !store.hosts.contains(where: {
-                  $0.address == host.address && $0.port == host.port && $0.pinnedSHA256 != nil
-              }),
-              let fingerprint = advertisedFingerprint(for: host) else { return nil }
+        guard canRequestApproval(host), let fingerprint = advertisedFingerprint(for: host) else { return nil }
         return ApprovalRequest(host: host, advertisedFingerprint: fingerprint, thenConnect: thenConnect)
     }
     #endif
@@ -597,22 +600,11 @@ struct ConnectFlow {
             isOnline: { await store.isReachable(host, discovery: discovery) }, onOnline: onOnline)
     }
 
-    /// Tap a discovered host: save it (so the session has a stored identity and the trust pin
-    /// persists), then connect or pair per the host's advertised policy. The host is the policy
-    /// authority — TOFU is offered ONLY when it explicitly advertised `pair=optional`; a
-    /// `pair=required` host, or one with no/unknown `pair` field, gets the approval choice
-    /// (request access / pair with PIN). (A pinned discovered host connects silently inside
-    /// `connect`.)
+    /// Reuse a saved record so another tap never discards a pin or adds a duplicate.
     func connectDiscovered(_ d: DiscoveredHost) {
-        guard !model.isBusy, life.asking == nil else { return }
-        let host = save(d)
-        if d.allowsTofu {
-            connect(host, allowTofu: true)
-        } else {
-            // pair=required / unknown policy: offer no-PIN delegated approval or PIN.
-            approvalChoice = ApprovalRequest(
-                host: host, advertisedFingerprint: pinFingerprint(d.fingerprintHex))
-        }
+        guard !model.isBusy, life.asking == nil, awaitingApproval == nil else { return }
+        let host = store.hosts.first(where: { $0.matches(d) }) ?? save(d)
+        connect(host, allowTofu: d.allowsTofu ? true : nil)
     }
 
     /// A discovered host as a saved record, so a session has a stored identity to pin.

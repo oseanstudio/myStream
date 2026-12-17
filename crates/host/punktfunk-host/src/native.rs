@@ -1686,6 +1686,9 @@ async fn negotiate_session(
             tenure.mirrors(),
         )
     };
+    // A Windows app resize reopens only its encoder on the same captured window.
+    #[cfg(windows)]
+    let live_reconfig_ok = live_reconfig_ok || (n.terms.window.is_some() && tenure.mirrors());
     let exact_rate_ok = handshake::runs_exact_rate(n.terms.compositor, tenure.mirrors());
     let format_change_ok = tenure.may_change_format();
     let codec = crate::encode::codec_from_wire(n.welcome.codec);

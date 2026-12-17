@@ -34,11 +34,9 @@ public enum StatsVerbosity: String, CaseIterable, Sendable {
         }
     }
 
-    /// The persisted tier. `EffectiveSettings.storedStatsVerbosity` decides it, migrating the
-    /// legacy `hudEnabled` bool of the pre-tiered clients: explicit false → `.off`, otherwise
-    /// `SettingDefault.statsVerbosity`.
+    /// Honor the saved tier or the older overlay switch.
     public static var current: StatsVerbosity {
-        StatsVerbosity(rawValue: EffectiveSettings.storedStatsVerbosity(.standard)) ?? .normal
+        StatsVerbosity(rawValue: EffectiveSettings.storedStatsVerbosity(.standard)) ?? .off
     }
 
     /// Ask `connection`'s session to advance its overlay one tier. nil asks every session, for

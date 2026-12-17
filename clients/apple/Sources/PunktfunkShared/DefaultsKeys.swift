@@ -395,7 +395,7 @@ public enum SettingDefault {
     public static let sc2Capture = false
     public static let systemButtons = "auto"
     public static let guideGesture = "auto"
-    public static let statsVerbosity = "normal"
+    public static let statsVerbosity = "off"
     public static let fullscreenWhileStreaming = true
     public static let enable444 = false
     public static let tenBitSdr = false

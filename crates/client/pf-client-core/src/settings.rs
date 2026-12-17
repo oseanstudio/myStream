@@ -861,7 +861,7 @@ impl Default for Settings {
             smooth_buffer: 0,
             vsync: true,
             allow_vrr: true,
-            show_stats: true,
+            show_stats: false,
             stats_verbosity: None,
             advanced_stats: false,
             hud_placement: String::new(),
@@ -1489,11 +1489,13 @@ mod tests {
         assert!(placed.extra.is_empty(), "{:?}", placed.extra);
     }
 
-    /// Pre-tier store falls back to `show_stats`; setting a tier keeps the legacy bool in sync.
+    /// Start hidden and respect both legacy choices until the user sets a tier.
     #[test]
     fn stats_verbosity_migrates_and_round_trips() {
         let mut s: Settings = serde_json::from_str("{}").unwrap();
-        assert_eq!(s.stats_verbosity(), StatsVerbosity::Normal);
+        assert_eq!(s.stats_verbosity(), StatsVerbosity::Off);
+        let on: Settings = serde_json::from_str(r#"{"show_stats":true}"#).unwrap();
+        assert_eq!(on.stats_verbosity(), StatsVerbosity::Normal);
         let off: Settings = serde_json::from_str(r#"{"show_stats":false}"#).unwrap();
         assert_eq!(off.stats_verbosity(), StatsVerbosity::Off);
 

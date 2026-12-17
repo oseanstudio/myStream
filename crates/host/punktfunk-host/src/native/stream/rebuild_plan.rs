@@ -195,10 +195,7 @@ pub(super) struct RebuildPlan {
     pub(super) rollback: Rollback,
 }
 
-/// The rebuild `ask` needs, or `None`: a switch to the compositor that runs, the live mode and
-/// view asked again (S5-6), on a shared display a size it already frames, a new mode on
-/// gamescope, a topology generation already followed or no IDD-push to follow. A joiner alone
-/// on its display builds its own.
+/// A window always keeps its display. Other captures follow the display's ownership.
 pub(super) fn plan(ask: &RebuildAsk, f: &RebuildFacts) -> Option<RebuildPlan> {
     let live = f.intent;
     // PyroWave pins each intent's picture at the session's bits per pixel, and an Automatic
@@ -242,6 +239,27 @@ pub(super) fn plan(ask: &RebuildAsk, f: &RebuildFacts) -> Option<RebuildPlan> {
             },
             ..at_live
         },
+        RebuildAsk::Mode(ask) if f.plan.app_window => {
+            let fitted = Intent::at_hello(ask.mode(), None, &f.tenure, f.plan.codec);
+            if fitted == live {
+                return None;
+            }
+            RebuildPlan {
+                build: Build::Encoder,
+                intent: fitted,
+                rate_kbps: priced(&fitted),
+                trace: Some("resize"),
+                epilogue: Epilogue {
+                    tell: Some(Tell::Mode),
+                    ..PIPELINE
+                },
+                rollback: Rollback {
+                    tell: Some(Tell::Mode),
+                    ..KEPT
+                },
+                ..at_live
+            }
+        }
         // Another session is on the display, so its mode stays: the encoder alone frames the
         // asked size, and the client, which holds the mode it asked for, hears the one that runs.
         RebuildAsk::Mode(ask) if f.hold != Hold::Alone && ask.mode() != live.mode() => {
@@ -448,6 +466,30 @@ mod tests {
         refresh_hz: 60,
         refresh_mhz: 0,
     };
+
+    #[test]
+    fn window_resize_changes_only_the_encoder() {
+        let mut f = facts();
+        f.windows = true;
+        f.plan.app_window = true;
+        f.plan.mirrored = true;
+        f.tenure = Tenure::of(None, true);
+        for mode in [SMALL, BIG] {
+            let ask = RebuildAsk::Mode(Intent::of(mode, None));
+            let next = plan(&ask, &f).unwrap();
+            assert_eq!(next.build, Build::Encoder);
+            assert!(next.display.is_none() && !next.in_place);
+            assert_eq!(
+                next.intent.framing(),
+                Some((
+                    punktfunk_core::video_fit::VideoFit::Fit,
+                    (mode.width, mode.height)
+                ))
+            );
+            f.intent = next.intent;
+            assert!(plan(&ask, &f).is_none());
+        }
+    }
 
     /// Another session joined the session's display.
     fn shared(f: &mut RebuildFacts) {

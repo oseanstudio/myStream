@@ -149,13 +149,11 @@ public struct EffectiveSettings: Equatable, Sendable {
         spatialAudio = bool(DefaultsKey.spatialAudio, spatialAudio)
     }
 
-    /// The stats tier as stored, migrating the pre-tier `hudEnabled` bool: written once, here,
-    /// because the tier and the resolved settings disagreeing about a legacy install is a bug
-    /// nobody would see until an old device upgraded.
+    /// An explicit tier takes priority over the legacy overlay switch.
     public static func storedStatsVerbosity(_ defaults: UserDefaults) -> String {
         if let raw = defaults.string(forKey: DefaultsKey.statsVerbosity) { return raw }
-        if let legacy = defaults.object(forKey: DefaultsKey.hudEnabled) as? Bool, !legacy {
-            return "off"
+        if let legacy = defaults.object(forKey: DefaultsKey.hudEnabled) as? Bool {
+            return legacy ? "normal" : "off"
         }
         return SettingDefault.statsVerbosity
     }

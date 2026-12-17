@@ -65,7 +65,8 @@ private func install(_ job: PreviewRequest.Update, request: URL, parent: NSRunni
     }
 }
 
-private func shortcut(_ job: PreviewRequest.Shortcut, container: URL) throws -> URL {
+/// Keep the pinned path and icon when refreshing a launcher from its saved URL.
+private func shortcut(_ job: PreviewRequest.Shortcut, container: URL) throws -> (URL, String?) {
     guard job.source.range(of: #"^win-app:[0-9a-f]{64}$"#, options: .regularExpression) != nil
     else { throw InstallError() }
     let key = "\(job.host.uuidString):\(job.source)"
@@ -79,6 +80,10 @@ private func shortcut(_ job: PreviewRequest.Shortcut, container: URL) throws -> 
     let existing = try files.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil,
                                                   options: .skipsHiddenFiles).first { $0.pathExtension == "app" }
     let bundle = existing ?? folder.appendingPathComponent("\(title).app")
+    let identifier = "io.unom.punktfunk.stream.\(digest)"
+    let oldInfo = try? Data(contentsOf: bundle.appendingPathComponent("Contents/Info.plist"))
+    let previous = oldInfo.flatMap { try? PropertyListDecoder().decode([String: String].self, from: $0) }
+    let legacy = previous?["CFBundleIdentifier"] == identifier && previous?["CFBundleVersion"] == "2"
     let temporary = folder.appendingPathComponent(".\(UUID().uuidString).app")
     let contents = temporary.appendingPathComponent("Contents")
     let executable = contents.appendingPathComponent("MacOS/myStreamDockLauncher")
@@ -95,13 +100,14 @@ private func shortcut(_ job: PreviewRequest.Shortcut, container: URL) throws -> 
     link.queryItems = [URLQueryItem(name: "launch", value: job.source), URLQueryItem(name: "name", value: title)]
     guard let stream = link.string else { throw InstallError() }
     var info = [
-        "CFBundleIdentifier": "io.unom.punktfunk.stream.\(digest)",
+        "CFBundleIdentifier": identifier,
         "CFBundleExecutable": "myStreamDockLauncher",
         "CFBundleName": title, "CFBundleDisplayName": title,
-        "CFBundlePackageType": "APPL", "CFBundleVersion": "2",
+        "CFBundlePackageType": "APPL", "CFBundleVersion": "3",
         "MyStreamApplicationPath": installed.path, "StreamURL": stream
     ]
-    if let icon = job.icon {
+    let savedIcon = bundle.appendingPathComponent("Contents/Resources/WindowsApp.icns")
+    if let icon = job.icon ?? (try? Data(contentsOf: savedIcon)) {
         let resources = contents.appendingPathComponent("Resources")
         try files.createDirectory(at: resources, withIntermediateDirectories: true)
         try icon.write(to: resources.appendingPathComponent("WindowsApp.icns"))
@@ -117,7 +123,7 @@ private func shortcut(_ job: PreviewRequest.Shortcut, container: URL) throws -> 
     } else {
         try files.moveItem(at: temporary, to: bundle)
     }
-    return bundle
+    return (bundle, legacy ? identifier : nil)
 }
 
 private func checksum(_ archive: URL) throws -> String {
@@ -177,7 +183,16 @@ private final class RequestHandler: NSObject, NSApplicationDelegate {
         case .update(let update):
             try await install(update, request: request, parent: parent)
         case .shortcut(let details):
-            let bundle = try await Task.detached { try shortcut(details, container: container) }.value
+            let (bundle, legacy) = try await Task.detached { try shortcut(details, container: container) }.value
+            // A running URL forwarder would send the same click back to the library.
+            if let legacy {
+                for tile in NSRunningApplication.runningApplications(withBundleIdentifier: legacy)
+                    where tile.bundleURL?.resolvingSymlinksInPath().path == bundle.resolvingSymlinksInPath().path {
+                    guard tile.terminate() || tile.isTerminated else { throw InstallError() }
+                    for _ in 0..<30 where !tile.isTerminated { try await Task.sleep(for: .milliseconds(100)) }
+                    guard tile.isTerminated else { throw InstallError() }
+                }
+            }
             let config = NSWorkspace.OpenConfiguration()
             config.promptsUserIfNeeded = false
             _ = try await NSWorkspace.shared.openApplication(at: bundle, configuration: config)

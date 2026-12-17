@@ -211,7 +211,7 @@ final class SessionModel: ObservableObject {
     /// The stats-overlay tier for this session: the resolved one at connect, then whatever the
     /// live cycle surfaces (⌃⌥⇧S, the three-finger tap) move it to. Separate from the @AppStorage
     /// global so a preset that overrides the tier actually gets it, without the cycle breaking.
-    @Published var statsVerbosity: StatsVerbosity = .normal
+    @Published var statsVerbosity: StatsVerbosity = .off
     @Published var errorMessage: String?
     /// The stats overlay's lines for the live tier and vocabulary: formatted by the core each
     /// second and on every tier change (`renderHud`).
@@ -241,7 +241,7 @@ final class SessionModel: ObservableObject {
     private var resizeIndicator = ResizeIndicator()
     /// The last decoded picture's size: smaller than the host's mode when the host encodes the
     /// view. nil until the first frame.
-    private var picture: (width: UInt32, height: UInt32)?
+    private(set) var picture: (width: UInt32, height: UInt32)?
     /// `picture` as the Live Activity names it, `1920×1080`; empty until the first frame.
     @Published private(set) var pictureText = ""
 
@@ -465,7 +465,7 @@ final class SessionModel: ObservableObject {
         errorMessage = nil
         settings = effective
         hostOverrides = overrides.map { !$0.isEmpty } ?? false
-        statsVerbosity = StatsVerbosity(rawValue: effective.statsVerbosity) ?? .normal
+        statsVerbosity = StatsVerbosity(rawValue: effective.statsVerbosity) ?? .off
         #if os(iOS)
         // An attached monitor shows the picture (StreamViewController), so Native is its mode.
         let native = ExternalDisplay.nativeMode ?? NativeDisplay.mode
@@ -1112,11 +1112,11 @@ final class SessionModel: ObservableObject {
         }
     }
 
-    /// Resize overlay START (main actor — from the Match-window follower's `onResizeTarget`): the
-    /// window began differing from the live mode, so a `Reconfigure` toward `(width, height)`,
-    /// shown at `view`, is imminent. Show the blur+spinner immediately, before the debounced
-    /// request even leaves.
+    /// A remote app keeps its last clear frame while the encoder changes size.
     func resizeTargeted(width: UInt32, height: UInt32, view: (width: UInt32, height: UInt32)?) {
+        #if os(macOS)
+        if launchedTitleID.map(StreamSource.isApp) == true { return }
+        #endif
         resizeIndicator.steering(
             width: width, height: height, view: view, now: ProcessInfo.processInfo.systemUptime)
         resizing = resizeIndicator.active

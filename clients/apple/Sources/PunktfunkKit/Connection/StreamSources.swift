@@ -3,6 +3,13 @@ import Foundation
 public struct StreamSource: Decodable, Identifiable, Sendable {
     public let id: String
     public let title: String
+    public let geometry: Geometry?
+
+    public struct Geometry: Decodable, Sendable {
+        public let width: Int
+        public let height: Int
+        public let dpi: Int
+    }
 
     public static func isApp(_ id: String) -> Bool {
         let prefix = "win-app:"

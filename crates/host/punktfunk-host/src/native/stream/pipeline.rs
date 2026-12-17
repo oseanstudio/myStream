@@ -115,6 +115,10 @@ pub(super) fn plan_for(
         terms.slices,
     )
     .mirroring(tenure.mirrors());
+    #[cfg(windows)]
+    {
+        plan.app_window = terms.window.is_some() && tenure.mirrors();
+    }
     // After resolve: a self-painting gamescope node would otherwise get a second XFixes pointer.
     plan.gamescope_cursor = crate::session_plan::gamescope_cursor_for(
         compositor == pf_vdisplay::Compositor::Gamescope,
@@ -521,14 +525,7 @@ fn report_achieved_hz(
     }
 }
 
-/// Open the session's encoder for `frame` on `encoder`, the session's resolution, framed as the
-/// intent's `framing` says (`session_plan::open_encoder_fitted`), with the plan's chunking, slice
-/// ceiling and the capturer's ring depth applied, and return the framing it encodes.
-/// `bitrate_bps` prices each framing it opens; depth and HDR are what the source composes now
-/// (`session_plan::live_depth`). A remote-encoder source gets the driver's or worker's encoder
-/// instead, framed only for a view on the driver, its wire-index domain continuing at
-/// `wire_seq_base` (the loop's `au_seq`). Both stream loops open here: GameStream's plan carries
-/// the client's own slice count.
+/// Fit the picture on the selected backend. Remote encoders continue at `wire_seq_base`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn open_session_encoder(
     encoder: &crate::encode::Resolved,
@@ -586,12 +583,11 @@ pub(super) fn open_session_encoder_with(
     let plan = &plan.captured_by(capturer);
     let captured = (frame.width, frame.height);
     if plan.capture.encodes_remotely() {
-        // Only the display driver frames on the far side, and only a view: a mirrored head and a
-        // capture worker's joiner encode at their own size.
+        // The window worker scales its own surfaces. A full monitor mirror stays native.
         let driver = plan.capture == crate::session_plan::CaptureBackend::IddPush;
         return crate::session_plan::open_encoder_fitted(
             captured,
-            framing.filter(|_| driver && !plan.mirrored),
+            framing.filter(|_| (driver && !plan.mirrored) || plan.app_window),
             |framing| {
                 crate::windows::idd::open_driver_encoder(
                     plan,
@@ -913,6 +909,7 @@ mod tests {
             sdr10_native: false,
             slices,
             mirrored: false,
+            app_window: false,
             rgb_full_range: crate::encode::RgbFullRange::BOTH,
             studio_asked: crate::session_plan::StudioAsk::default(),
         }

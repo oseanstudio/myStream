@@ -17,6 +17,18 @@ struct MacStreamTarget: Codable, Hashable {
     let sourceID: String
     let title: String
 
+    /// Dedicated renderers accept only saved host IDs and Windows app IDs.
+    static let launched: Self? = {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard arguments.count == 3, arguments[1] == "--mystream-window",
+              let url = URL(string: arguments[2]), let link = try? DeepLink(url: url),
+              link.route == .connect, link.fp == nil, link.pq == nil, link.host == nil,
+              let host = UUID(uuidString: link.hostRef),
+              let source = link.launch, StreamSource.isApp(source) else { return nil }
+        return Self(hostID: host, sourceID: source,
+                    title: link.name ?? String(localized: L10n.appleStreamSourcesWindow))
+    }()
+
     static func == (a: Self, b: Self) -> Bool {
         a.hostID == b.hostID && a.sourceID == b.sourceID
     }
@@ -24,6 +36,53 @@ struct MacStreamTarget: Codable, Hashable {
     func hash(into hasher: inout Hasher) {
         hasher.combine(hostID)
         hasher.combine(sourceID)
+    }
+}
+
+/// Window placement uses Windows logical pixels. The encoder follows Mac display pixels.
+struct MacStreamWindow: NSViewRepresentable {
+    let title: String
+    let geometry: StreamSource.Geometry?
+    let decoded: CGSize?
+
+    final class Coordinator {
+        var aspect: CGFloat?
+        var receivedGeometry = false
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeNSView(context: Context) -> NSView { NSView() }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        let state = context.coordinator
+        DispatchQueue.main.async {
+            guard let window = view.window, let screen = window.screen ?? NSScreen.main else { return }
+            window.title = title
+            window.isRestorable = false
+            guard !window.inLiveResize, !window.styleMask.contains(.fullScreen) else { return }
+            var logical: CGSize?
+            if let geometry, (1...65535).contains(geometry.width), (1...65535).contains(geometry.height),
+               (48...960).contains(geometry.dpi) {
+                let scale = 96 / CGFloat(geometry.dpi)
+                logical = CGSize(width: CGFloat(geometry.width) * scale, height: CGFloat(geometry.height) * scale)
+            }
+            guard let image = decoded ?? logical, image.width > 0, image.height > 0 else { return }
+            let ratio = image.width / image.height
+            let initial = state.aspect == nil || (logical != nil && !state.receivedGeometry)
+            // Ignore even-pixel encoder rounding as the user drags the window.
+            if !initial, let old = state.aspect, abs(ratio / old - 1) < 0.01 { return }
+            state.aspect = ratio
+            state.receivedGeometry = logical != nil
+            let visible = screen.visibleFrame
+            let width = initial ? (logical?.width ?? image.width) : window.contentLayoutRect.width
+            let size = AppWindowSizing.fit(width: width, aspect: ratio, available: visible.size)
+            window.contentAspectRatio = image
+            let content = NSRect(origin: .zero, size: size)
+            var frame = window.frameRect(forContentRect: content)
+            frame.origin.x = initial ? visible.midX - frame.width / 2 : window.frame.minX
+            frame.origin.y = initial ? visible.midY - frame.height / 2 : window.frame.maxY - frame.height
+            window.setFrame(window.constrainFrameRect(frame, to: screen), display: true)
+        }
     }
 }
 

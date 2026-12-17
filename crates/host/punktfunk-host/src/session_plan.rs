@@ -135,6 +135,8 @@ pub struct SessionPlan {
     /// The session streams a host monitor, not a display of its own: the device's screen as the
     /// handshake resolved it. Set only through [`Self::mirroring`], which picks the capture.
     pub mirrored: bool,
+    /// A selected window has its own encoder and never owns a display mode.
+    pub app_window: bool,
     /// The colours the encoder's own RGB conversion writes at full range
     /// ([`crate::encode::Resolved::rgb_full_range`]). Read through [`Self::full_range`].
     pub rgb_full_range: crate::encode::RgbFullRange,
@@ -260,6 +262,7 @@ impl SessionPlan {
             sdr10_native: false,
             slices,
             mirrored: false,
+            app_window: false,
         }
     }
 

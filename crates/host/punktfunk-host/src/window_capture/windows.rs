@@ -4,11 +4,14 @@ use pf_driver_proto::worker::WindowTarget;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use windows::core::{BOOL, PWSTR};
-use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM};
-use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT};
+use windows::Win32::Graphics::Dwm::{
+    DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
+};
 use windows::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetShellWindow, GetWindow, GetWindowTextW, GetWindowThreadProcessId,
     IsWindowVisible, GW_OWNER,
@@ -18,8 +21,45 @@ use windows::Win32::UI::WindowsAndMessaging::{
 pub(super) struct App {
     pub(super) id: String,
     title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    geometry: Option<Geometry>,
     #[serde(skip)]
     pub(super) target: WindowTarget,
+}
+
+#[derive(serde::Serialize)]
+struct Geometry {
+    width: u32,
+    height: u32,
+    dpi: u32,
+}
+
+/// Use the visible DWM frame in physical pixels, without invisible resize margins.
+fn geometry(target: WindowTarget) -> Option<Geometry> {
+    let hwnd = HWND(target.hwnd as *mut _);
+    let mut bounds = RECT::default();
+    let mut pid = 0;
+    // SAFETY: Win32 checks the handle and fills the two stack values synchronously.
+    let dpi = unsafe {
+        if GetWindowThreadProcessId(hwnd, Some(&mut pid)) == 0 || pid != target.pid {
+            return None;
+        }
+        DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_EXTENDED_FRAME_BOUNDS,
+            (&mut bounds as *mut RECT).cast(),
+            size_of::<RECT>() as u32,
+        )
+        .ok()?;
+        GetDpiForWindow(hwnd)
+    };
+    let width = bounds.right.checked_sub(bounds.left)?;
+    let height = bounds.bottom.checked_sub(bounds.top)?;
+    (width > 0 && height > 0 && dpi > 0).then_some(Geometry {
+        width: width as u32,
+        height: height as u32,
+        dpi,
+    })
 }
 
 struct Window {
@@ -28,7 +68,7 @@ struct Window {
     target: WindowTarget,
 }
 
-/// Keep one window per executable. The ID survives window and process restarts.
+/// The first window for each executable supplies both the stream and the initial size.
 pub(super) fn catalog() -> Vec<App> {
     let mut apps = BTreeMap::new();
     for Window {
@@ -38,7 +78,12 @@ pub(super) fn catalog() -> Vec<App> {
     } in open_windows()
     {
         let id = app_id(&image);
-        apps.entry(id.clone()).or_insert(App { id, title, target });
+        apps.entry(id.clone()).or_insert_with(|| App {
+            id,
+            title,
+            geometry: geometry(target),
+            target,
+        });
     }
     let mut apps: Vec<_> = apps.into_values().collect();
     apps.sort_by_cached_key(|app| app.title.to_lowercase());

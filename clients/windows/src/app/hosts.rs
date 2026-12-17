@@ -191,15 +191,32 @@ pub(super) fn rescan(svc: &Svc) {
     svc.note(client::hosts_scanning().to_string());
 }
 
-/// A click on a saved host: a wake packet first when the probe did not reach it and it has a
-/// MAC, then the dial at once. Looking unreachable is not unreachable (a routed host answers
-/// a dial it never advertised for); only a failed dial falls into the "Waking…" wait. This
-/// device's own host has nothing to stream: the click opens its library.
+/// Only a fresh advert can ask for approval without a PIN.
+fn connect_card(svc: &Svc, target: ConnectRequest, online: bool) {
+    use pf_client_core::orchestrate::{Connect, Gate};
+    let attempt = Connect::start(target.clone(), !online, false);
+    if online
+        && matches!(
+            attempt.gate(&KnownHosts::load()),
+            Gate::Pair {
+                changed: false,
+                request: true
+            }
+        )
+    {
+        *svc.ctx.shared.connect.lock().unwrap() = None;
+        super::connect::request_access(svc, &target);
+    } else {
+        initiate(&svc.ctx, target, !online, &svc.set_screen, &svc.set_status);
+    }
+}
+
+/// A local card opens the library. Remote cards keep the usual wake policy.
 pub(super) fn connect_saved(svc: &Svc, target: ConnectRequest, online: bool) {
     if is_here(&target.host) {
         open_library(svc, target);
     } else {
-        initiate(&svc.ctx, target, !online, &svc.set_screen, &svc.set_status);
+        connect_card(svc, target, online);
     }
 }
 
@@ -991,15 +1008,7 @@ fn discovered_card(props: &HostsProps, e: &HostEntry) -> View {
     };
     let click = {
         let svc = svc.clone();
-        move || {
-            initiate(
-                &svc.ctx,
-                target.clone(),
-                false,
-                &svc.set_screen,
-                &svc.set_status,
-            )
-        }
+        move || connect_card(&svc, target.clone(), true)
     };
     host_card(pal, face, click, None, None)
 }

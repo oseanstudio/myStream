@@ -18,6 +18,7 @@ struct ContentView: View {
     @State private var pairSheetApproval: ApprovalRequest?
     @State private var streamPreset: PresetSelection = .inherit
     @State private var remoteStreamStarted = false
+    @State private var appGeometry: StreamSource.Geometry?
 
     init(remoteStream: MacStreamTarget? = nil) {
         self.remoteStream = remoteStream
@@ -47,7 +48,7 @@ struct ContentView: View {
     private var statsVerbosity: StatsVerbosity {
         model.connection != nil
             ? model.statsVerbosity
-            : (StatsVerbosity(rawValue: statsVerbosityRaw) ?? .normal)
+            : (StatsVerbosity(rawValue: statsVerbosityRaw) ?? .off)
     }
     /// Fullscreen-while-streaming is presetable (a Game preset goes fullscreen, a Work one
     /// doesn't), so a live session obeys ITS value and the host list obeys the global.
@@ -358,7 +359,11 @@ struct ContentView: View {
             if owner.showsHome {
                 #if os(macOS)
                 if let remoteStream {
-                    Button(L10n.commonConnect) { dialWindowsApp(remoteStream) }
+                    if model.isBusy {
+                        ProgressView()
+                    } else {
+                        Button(L10n.commonConnect) { dialWindowsApp(remoteStream) }
+                    }
                 } else {
                     home
                 }
@@ -420,7 +425,7 @@ struct ContentView: View {
         .onOpenURL { handleDeepLink($0) }
         // A Settings change to the stored tier moves a live session too.
         .onChange(of: statsVerbosityRaw) { _, raw in
-            model.setStatsVerbosity(StatsVerbosity(rawValue: raw) ?? .normal)
+            model.setStatsVerbosity(StatsVerbosity(rawValue: raw) ?? .off)
         }
         // The in-stream cycle (⌃⌥⇧S, the three-finger tap, a pad chord) moves only the session
         // it names, never the stored tier.
@@ -603,10 +608,19 @@ struct ContentView: View {
         // Fullscreen from launch under Always, else only while a session is up (incl. the trust
         // prompt over the blurred stream). The session's mode picks native or panel fullscreen
         // and hides the title bar.
+        .background {
+            if let remoteStream {
+                MacStreamWindow(
+                    title: remoteStream.title, geometry: appGeometry,
+                    decoded: model.picture.map { CGSize(width: Int($0.width), height: Int($0.height)) })
+                    .task(id: remoteStream) { await loadAppGeometry(remoteStream) }
+            }
+        }
         .background(FullscreenController(
             active: remoteStream == nil
                 && (fullscreenAlways || (fullscreenForSession && model.connection != nil)),
-            stream: model.connection.map { CGSize(width: Int($0.width), height: Int($0.height)) },
+            stream: remoteStream == nil
+                ? model.connection.map { CGSize(width: Int($0.width), height: Int($0.height)) } : nil,
             captured: model.mouseCaptured,
             spansDisplays: model.connection?.showsScreens == true,
             isFullscreen: $isFullscreen, appDriven: $appDrivenFullscreen, edge: fullscreenEdge))
@@ -864,17 +878,7 @@ struct ContentView: View {
             activeHostName: model.activeHost?.displayName)
     }
 
-    /// Route a `punktfunk://` deep link into the existing connect path — the whole §2 grammar
-    /// (design/client-deep-links.md): a stable id, a unique host name or an `addr[:port]`, with
-    /// `fp`/`host` recovery parameters and a one-off `preset`.
-    ///
-    /// The security posture is the parser's plus four rules that live here, and none of them
-    /// bends: a URL never pairs and never trusts on its own (an unknown host becomes a
-    /// confirmation, not a connect), never dials on a GUESSABLE reference (only the stable record
-    /// id connects unattended — a label or an address becomes a confirmation), never preempts a
-    /// live session (same host → focus, different host → say so; NEVER tear one down on a
-    /// background tap), and carries only references — a preset it can't honor refuses with a
-    /// notice rather than streaming with the wrong settings.
+    /// Only an existing stable ID connects unattended. A link never grants trust.
     private func handleDeepLink(_ url: URL) {
         #if os(macOS)
         guard remoteStream == nil else { return }
@@ -901,9 +905,10 @@ struct ContentView: View {
                let id = UUID(uuidString: link.hostRef),
                let host = store.hosts.first(where: { $0.id == id && $0.pinnedSHA256 != nil }),
                link.fp == nil, link.pq == nil {
-                openStreamWindow(id: MacStreamTarget.sceneID, value: MacStreamTarget(
-                    hostID: host.id, sourceID: app,
-                    title: link.name ?? String(localized: L10n.appleStreamSourcesWindow)))
+                // Refresh a pinned URL launcher in place on its first click.
+                let target = MacStreamTarget(hostID: host.id, sourceID: app,
+                                             title: link.name ?? String(localized: L10n.appleStreamSourcesWindow))
+                openWindowsApp(target, host: host, source: nil)
                 return
             }
             #endif
@@ -1207,11 +1212,9 @@ struct ContentView: View {
             .animation(.easeOut(duration: 0.2), value: pendingFingerprint != nil)
         }
         #if os(macOS)
-        .frame(minWidth: 640, minHeight: 360)
+        .frame(minWidth: remoteStream == nil ? 640 : 1, minHeight: remoteStream == nil ? 360 : 1)
         .background(Color.black)
-        // Edge-to-edge: FullscreenController hides the title bar for a session, and the panel
-        // fullscreen covers the camera housing on purpose (a thin top-centre strip occluded).
-        .ignoresSafeArea()
+        .ignoresSafeArea(.container, edges: remoteStream == nil ? .all : [])
         #elseif os(iOS) || os(visionOS)
         // Streaming is immersive: edge-to-edge under the status bar and home
         // indicator, both hidden for the session (they return with the hosts grid).
@@ -1250,13 +1253,18 @@ struct ContentView: View {
         if host.pinnedSHA256 != nil {
             streamPicker = host
         } else {
-            pairThen = { pinned in
+            let showPicker: @MainActor (StoredHost) -> Void = { pinned in
                 Task { @MainActor in
                     await Task.yield()
                     streamPicker = pinned
                 }
             }
-            pairingTarget = host
+            if let request = flow.pairSheetApproval(for: host, thenConnect: showPicker) {
+                flow.requestAccess(request)
+            } else {
+                pairThen = showPicker
+                pairingTarget = host
+            }
         }
     }
 
@@ -1281,10 +1289,14 @@ struct ContentView: View {
             return
         }
         let target = MacStreamTarget(hostID: host.id, sourceID: source.id, title: source.title)
+        openWindowsApp(target, host: host, source: source)
+    }
+
+    private func openWindowsApp(_ target: MacStreamTarget, host: StoredHost, source: StreamSource?) {
         Task { @MainActor in
             do {
                 let management = try? MgmtTarget.make(host: host).get()
-                let icon = if let management { try? await source.icon(to: management) } else { nil as Data? }
+                let icon = if let management, let source { try? await source.icon(to: management) } else { nil as Data? }
                 try await MacStreamDock.open(target, icon: icon)
             } catch {
                 deepLinkNotice = String(localized: L10n.appleStreamSourcesDockFailed)
@@ -1293,9 +1305,19 @@ struct ContentView: View {
         }
     }
 
+    /// A pinned shortcut can outlive the original Windows window.
+    private func loadAppGeometry(_ target: MacStreamTarget) async {
+        guard let host = store.hosts.first(where: { $0.id == target.hostID && $0.pinnedSHA256 != nil }),
+              let management = try? MgmtTarget.make(host: host).get(),
+              let sources = try? await StreamSource.list(management), !Task.isCancelled else { return }
+        appGeometry = sources.first { $0.id == target.sourceID }?.geometry
+    }
+
     private func dialWindowsApp(_ target: MacStreamTarget) {
-        guard let host = store.hosts.first(where: { $0.id == target.hostID && $0.pinnedSHA256 != nil })
-        else { return }
+        guard let host = store.hosts.first(where: { $0.id == target.hostID && $0.pinnedSHA256 != nil }) else {
+            deepLinkNotice = String(localized: L10n.appleStreamSourcesFailed)
+            return
+        }
         flow.connect(host, launchID: target.sourceID, profile: .send(nil))
     }
     #endif

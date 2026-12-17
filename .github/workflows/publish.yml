@@ -27,19 +27,19 @@ jobs:
           REVISION: ${{ inputs.revision }}
         run: |
           cd "$RUNNER_TEMP/preview"
-          assets=(myStream-Setup.msi myStream.exe myStream-macOS.zip myStream-iOS.ipa
-                  myStream-host-macos-arm64.tar.gz myStream-host-linux-x64.tar.gz
-                  myStream-client-linux-x64.tar.gz)
+          # Keep the filenames the installed updaters look for.
+          assets=(myStream.exe myStream-macOS.zip myStream-iOS.ipa myStream-client-linux-x64.tar.gz)
           for asset in "${assets[@]}"; do test -s "$asset"; done
           notes="$RUNNER_TEMP/preview-notes.md"
           cat > "$notes" <<'EOF'
-          - **Windows** - Install with `myStream-Setup.msi`. The home screen and myStream tray have **Check for updates**. The first install offers the signed host for remote sign-in. App updates keep your host configuration.
+          - **Windows** — Save **myStream.exe** in a folder you can write to and open it. The app includes the Windows host.
           - **macOS** - Move myStream to Applications. Use **Check for Updates** on the home screen or in the myStream menu. To stream one app, open it on Windows, select the PC marked **Choose what to stream** on Mac, and pick the app under **Open Windows apps**. Right-click its Dock icon and choose **Options > Keep in Dock**.
           - **iPhone and iPad** - Sideload `myStream-iOS.ipa` with your Apple account.
-          - **Linux** - Extract both x64 client files together in a folder owned by your user. Updates need Python 3 at `/usr/bin/python3`. Download the host separately.
-          - **macOS host** - Download the Apple silicon host archive.
+          - **Linux** — Extract both x64 files together into a folder you own. Updates use Python 3 at `/usr/bin/python3`.
 
-          Desktop apps check this repository’s GitHub releases automatically, including previews. Automatic installation is optional. Choose **Automatically install updates on quit** in the Windows tray or Mac app menu. On Linux, open **Check for updates** and enable automatic installation for the next launch. Standalone hosts and the Windows system service are separate downloads.
+          The [build artifacts](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}) also include the Windows MSI and standalone Linux and Apple silicon hosts.
+
+          Desktop apps check this repository’s GitHub releases automatically, including previews. Automatic installation is optional. Choose **Automatically install updates on quit** in the Windows tray or Mac app menu. On Linux, open **Check for updates** and enable automatic installation for the next launch.
 
           Devices paired for Windows app sharing can type, click, drag and scroll in shared apps by default. The first update from a view-only build enables control for existing permanent app pairings, including devices previously set to **View only**. To restrict a device, right-click myStream in the Windows tray, choose **App control**, select the device and choose **View only**. Reopen the stream. Apps that require raw input may ignore window messages.
 
