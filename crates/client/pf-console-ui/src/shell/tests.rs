@@ -32,6 +32,7 @@ use punktfunk_core::config::GamepadPref;
 mod shots;
 
 mod board;
+mod consoles;
 mod dial_end;
 mod launch_hold;
 mod legend;
@@ -3198,7 +3199,7 @@ fn the_controller_chip_gives_way_to_the_tabs() {
         let Some(r) = runs.iter().find(|r| r.text == tab.name()) else {
             continue;
         };
-        let shown = r.clip.map_or(r.x1, |(_, right)| r.x1.min(right));
+        let shown = r.clip.map_or(r.x1, |c| r.x1.min(c.right));
         assert!(
             shown <= chip_left,
             "{r:?} runs under the chip at {chip_left}"

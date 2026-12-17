@@ -282,16 +282,19 @@ pub const DEFAULT_GPU_CACHE_BYTES: usize = 160 << 20;
 /// It is a ceiling, not an allocation.
 pub const MIN_GPU_CACHE_BYTES: usize = 96 << 20;
 
-/// The desktop overlay's budget for a surface drawn at `k`: `base` through 1080p (`k` 1.35),
-/// then growing with the surface's area, as covers and offscreens do, to 4× at 4K (`k` 2.7).
-/// A taller surface gets no more.
+/// The desktop overlay's budget for consoles drawn at `ks`, one `k` each. One console gets
+/// `base` through 1080p (`k` 1.35), then more with the surface's area, as covers and
+/// offscreens grow, to 4× at 4K (`k` 2.7); a taller surface gets no more. Consoles that share
+/// the window add their budgets: each keeps its own screen of covers.
 #[cfg(any(
     test,
     all(any(target_os = "linux", windows), feature = "vulkan-overlay")
 ))]
-pub(crate) fn gpu_cache_budget(base: usize, k: f64) -> usize {
-    let grow = (k / 1.35).powi(2).clamp(1.0, 4.0);
-    (base as f64 * grow) as usize
+pub(crate) fn gpu_cache_budget(base: usize, ks: impl IntoIterator<Item = f64>) -> usize {
+    let grow = |k: f64| (k / 1.35).powi(2).clamp(1.0, 4.0);
+    ks.into_iter()
+        .map(|k| (base as f64 * grow(k)) as usize)
+        .sum()
 }
 
 /// The full-screen card that owns input: the connect's phase, else the wake card, else the
@@ -395,6 +398,17 @@ pub(crate) struct Shell {
     /// pad, or the platform's key device.
     input_source: Option<crate::console::InputSource>,
     chip: Option<String>,
+    /// The chip as last drawn, safe-area px. A click or a touch on it asks for the map.
+    chip_rect: Option<Rect>,
+    /// The sides, once the host splits the screen ([`Self::set_sides`]): the hint tray offers
+    /// the map and the board groups by side. `None` is a host with no sides.
+    split: Option<crate::screens::map::Split>,
+    /// The map, open over this console for the person who asked.
+    map: Option<crate::screens::map::Map>,
+    /// What the map asked for, oldest first, for the run loop ([`Self::take_map_action`]).
+    map_actions: VecDeque<crate::screens::map::MapAction>,
+    /// A click or a touch asked for the map, for the run loop ([`Self::map_asked`]).
+    map_asked: bool,
     pads: Vec<PadInfo>,
     /// The notices the controller list gives.
     pad_watch: crate::screens::players::Watch,
@@ -504,6 +518,11 @@ impl Shell {
             glyphs: GlyphStyle::Keyboard,
             input_source: None,
             chip: None,
+            chip_rect: None,
+            split: None,
+            map: None,
+            map_actions: VecDeque::new(),
+            map_asked: false,
             pads: Vec::new(),
             pad_watch: Default::default(),
             hint_rects: Vec::new(),
@@ -669,6 +688,7 @@ impl Shell {
             device: &self.device,
             t,
             profiles: &self.profiles,
+            split: self.split.as_ref(),
             ui: &self.ui,
         };
         (ctx, self.stack.last_mut().expect("non-empty stack"))
@@ -1382,6 +1402,15 @@ impl Shell {
     fn menu_event(&mut self, ev: MenuEvent) -> Option<MenuPulse> {
         self.last_input = Instant::now();
         self.sync();
+        if let Some(map) = &mut self.map {
+            let action = map.menu(ev);
+            self.map_did(action);
+            return match (action, ev) {
+                (Some(_), _) => Some(MenuPulse::Confirm),
+                (None, MenuEvent::Move(_)) => Some(MenuPulse::Move),
+                (None, _) => None,
+            };
+        }
         if let Some(t) = self.takeover() {
             return self.takeover_menu(t, ev);
         }
@@ -1450,6 +1479,7 @@ impl Shell {
                     fp_hex: p.hold.host.fp_hex.clone(),
                     app_id: p.hold.host.id.clone(),
                     title: p.hold.title.clone(),
+                    profile: None,
                 };
                 self.bus.send(end);
             }
@@ -1506,6 +1536,11 @@ impl Shell {
             y: p.y - f64::from(self.last_insets.1),
             kind: p.kind,
         };
+        if let Some(map) = &mut self.map {
+            let action = map.pointer(p);
+            self.map_did(action);
+            return true;
+        }
         // A takeover swallows every pointer event: clicking through a connect card onto
         // the library would start a second session. The right button is its B; a press sends
         // the legend entry under it, else what the card takes anywhere.
@@ -1549,10 +1584,16 @@ impl Shell {
             _ => {}
         }
         if p.press() {
-            if let Some((key, _)) = self.hint_rects.iter().find(|(_, r)| p.hits(*r)) {
-                if let Some(ev) = hint_event(*key) {
+            if let Some(&(key, _)) = self.hint_rects.iter().find(|(_, r)| p.hits(*r)) {
+                if let Some(ev) = hint_event(key) {
                     self.handle_menu(ev);
                 }
+                self.map_asked |= key == crate::glyphs::HintKey::Menu;
+                return true;
+            }
+            let on_chip = self.chip_rect.is_some_and(|r| p.hits(r));
+            if on_chip && self.split.is_some() {
+                self.map_asked = true;
                 return true;
             }
         }
@@ -1607,10 +1648,11 @@ impl Shell {
         use crate::input::Key as S;
         self.last_input = Instant::now();
         self.input_source = Some(crate::console::InputSource::Keys);
-        if self.editing() && !self.preedit.is_empty() {
+        let editing = self.editing() && self.map.is_none();
+        if editing && !self.preedit.is_empty() {
             return true;
         }
-        if self.editing() {
+        if editing {
             let (mut ctx, top) = self.ctx_and_top();
             if top.view_mut().edit_key(key, &mut ctx) {
                 return true;
@@ -1640,6 +1682,63 @@ impl Shell {
         true
     }
 
+    /// The sides changed, or the host splits the screen: the hint tray offers the map, the
+    /// board groups by side, and an open map follows. `this` is the side this console draws,
+    /// `plays` what each side streams.
+    pub(crate) fn set_sides(
+        &mut self,
+        sides: &pf_client_core::sides::Sides,
+        this: pf_client_core::sides::SideId,
+        plays: impl Fn(pf_client_core::sides::SideId) -> Option<crate::screens::map::Plays>,
+    ) {
+        let split = crate::screens::map::Split::of(sides, this, plays);
+        if let Some(map) = &mut self.map {
+            map.update(sides, &split);
+        }
+        self.split = Some(split);
+    }
+
+    /// Opens the map over this console for `who`, on the likeliest move. Until it closes it
+    /// takes every menu event, key and pointer this console hears: the run loop sends it only
+    /// the events of `who`. Nothing opens before [`Self::set_sides`].
+    pub(crate) fn open_map(
+        &mut self,
+        sides: &pf_client_core::sides::Sides,
+        who: pf_client_core::sides::Who,
+    ) {
+        if let Some(split) = &self.split {
+            self.map = Some(crate::screens::map::Map::open(sides, split, who));
+        }
+    }
+
+    /// Who the open map is for; `None` while it is closed.
+    pub(crate) fn map_open(&self) -> Option<pf_client_core::sides::Who> {
+        self.map.as_ref().map(crate::screens::map::Map::who)
+    }
+
+    /// The next thing the map asked of the run loop.
+    pub(crate) fn take_map_action(&mut self) -> Option<crate::screens::map::MapAction> {
+        self.map_actions.pop_front()
+    }
+
+    /// A click or a touch on the chip, or on the hint tray's ☰, asked for the map: the run
+    /// loop opens it for the keyboard.
+    pub(crate) fn map_asked(&mut self) -> bool {
+        std::mem::take(&mut self.map_asked)
+    }
+
+    /// The map answered a press: its action waits for the run loop, and any but a stack closes
+    /// it.
+    fn map_did(&mut self, action: Option<crate::screens::map::MapAction>) {
+        let Some(action) = action else {
+            return;
+        };
+        if action != crate::screens::map::MapAction::Stack {
+            self.map = None;
+        }
+        self.map_actions.push_back(action);
+    }
+
     /// Committed text for the open field. It replaces any text in progress, and goes nowhere
     /// while no field is [`Self::editing`].
     pub(crate) fn text_input(&mut self, text: &str) {
@@ -1664,8 +1763,18 @@ impl Shell {
     }
 
     /// Send `cmd`, first opening the slot its answer lands in: an answer can come back before
-    /// the next line runs. A `FetchLibrary`, `Wake` or `SpeedTest` must come through here.
-    pub(crate) fn send_cmd(&mut self, cmd: ConsoleCmd) {
+    /// the next line runs. A `FetchLibrary`, `Wake` or `SpeedTest` must come through here. A
+    /// call for a host's seat names this side's profile there while the screen is split.
+    pub(crate) fn send_cmd(&mut self, mut cmd: ConsoleCmd) {
+        if let ConsoleCmd::EndGame {
+            fp_hex, profile, ..
+        }
+        | ConsoleCmd::SetScreen {
+            fp_hex, profile, ..
+        } = &mut cmd
+        {
+            *profile = self.seat_profile(fp_hex);
+        }
         match &cmd {
             ConsoleCmd::FetchLibrary { req, .. } => self.library.begin(req),
             // The card is up in the same press: the first status is ~100 ms–1 s away, and

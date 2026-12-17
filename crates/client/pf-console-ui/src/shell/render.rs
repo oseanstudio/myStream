@@ -13,6 +13,11 @@ use crate::widgets::{
     tag, text_tab, tray, Lead, Look, Mark, Pill, Size, Tag, Toward, Trail, TAG_ON_CARD,
 };
 use pf_client_core::menu_nav::{PadBattery, PadInfo};
+#[cfg(any(
+    test,
+    all(any(target_os = "linux", windows), feature = "vulkan-overlay")
+))]
+use pf_client_core::sides::Rect as Part;
 use pf_client_core::trust;
 use skia_safe::{Canvas, Picture, PictureRecorder, Rect};
 use std::time::Instant;
@@ -62,10 +67,114 @@ impl Shell {
         );
     }
 
-    /// One frame. Backdrop paints the whole surface; chrome and content lay out
-    /// inside the insets by one canvas translate — screens never see insets.
-    /// `k` is `viewport.scale`, else the couch formula on full height.
+    /// One frame of the only console on `canvas`: the paragraph clock ticks, then
+    /// [`Self::draw_in`] draws.
     pub(crate) fn render_in(
+        &mut self,
+        canvas: &Canvas,
+        viewport: &crate::console::Viewport,
+        fonts: &Fonts,
+        pad: Option<&str>,
+        pad_pref: Option<punktfunk_core::config::GamepadPref>,
+        pads: &[PadInfo],
+    ) {
+        fonts.begin_frame();
+        self.draw_in(canvas, viewport, fonts, pad, pad_pref, pads);
+    }
+
+    /// One frame of this console into `part` of the window's one picture, moved and clipped
+    /// to it, at the `k` of its height: at least [`crate::theme::SIDE_FLOOR`] where the part is
+    /// shorter than the window. Hit boxes and pointers are in the part's own pixels. The caller
+    /// ticks `fonts.begin_frame` once per window frame, before the first console: consoles that
+    /// share the fonts then keep each other's paragraphs. A part that is the whole canvas draws
+    /// exactly as [`Self::render_in`] does.
+    #[allow(clippy::too_many_arguments)]
+    #[cfg(any(
+        test,
+        all(any(target_os = "linux", windows), feature = "vulkan-overlay")
+    ))]
+    pub(crate) fn render_part(
+        &mut self,
+        canvas: &Canvas,
+        part: Part,
+        fonts: &Fonts,
+        pad: Option<&str>,
+        pad_pref: Option<punktfunk_core::config::GamepadPref>,
+        pads: &[PadInfo],
+    ) {
+        let size = canvas.base_layer_size();
+        let whole = (part.x, part.y) == (0, 0)
+            && (part.w, part.h) == (size.width as u32, size.height as u32);
+        if !whole {
+            canvas.save();
+            canvas.clip_rect(
+                skia_safe::Rect::from_xywh(
+                    part.x as f32,
+                    part.y as f32,
+                    part.w as f32,
+                    part.h as f32,
+                ),
+                None,
+                false,
+            );
+            canvas.translate((part.x as f32, part.y as f32));
+        }
+        let mut viewport = crate::console::Viewport::plain(part.w, part.h);
+        if (part.h as i32) < size.height {
+            viewport.scale = Some(scale_for(f64::from(part.h)).max(crate::theme::SIDE_FLOOR));
+        }
+        self.draw_in(canvas, &viewport, fonts, pad, pad_pref, pads);
+        if !whole {
+            canvas.restore();
+        }
+    }
+
+    /// The compact map over the whole `w` × `h` window, at the scale of its height.
+    pub(crate) fn draw_map(
+        &mut self,
+        canvas: &Canvas,
+        map: &mut crate::Map,
+        w: u32,
+        h: u32,
+        fonts: &Fonts,
+        pads: &[PadInfo],
+    ) {
+        let k = scale_for(f64::from(h));
+        let area = Rect::from_wh(w as f32, h as f32);
+        let dt = self
+            .last_frame
+            .map_or(0.0, |t| t.elapsed().as_secs_f64().min(0.1));
+        map.draw(canvas, &self.ui, fonts, area, pads, k, dt);
+    }
+
+    /// This console's open map over its stream, in a `w` × `h` part at the scale of its height.
+    /// `false` while no map is open.
+    #[cfg(all(any(target_os = "linux", windows), feature = "vulkan-overlay"))]
+    pub(crate) fn draw_own_map(
+        &mut self,
+        canvas: &Canvas,
+        w: u32,
+        h: u32,
+        fonts: &Fonts,
+        pads: &[PadInfo],
+    ) -> bool {
+        let Some(map) = &mut self.map else {
+            return false;
+        };
+        let k = scale_for(f64::from(h));
+        let area = Rect::from_wh(w as f32, h as f32);
+        let dt = self
+            .last_frame
+            .map_or(0.0, |t| t.elapsed().as_secs_f64().min(0.1));
+        map.draw(canvas, &self.ui, fonts, area, pads, k, dt);
+        true
+    }
+
+    /// One frame on the canvas as the caller placed and clipped it. The backdrop paints the
+    /// viewport's full size; chrome and content lay out inside the insets by one canvas
+    /// translate — screens never see insets. `k` is `viewport.scale`, else [`scale_for`] the
+    /// full height. A band's copy of the surface stays inside the canvas's clip.
+    fn draw_in(
         &mut self,
         canvas: &Canvas,
         viewport: &crate::console::Viewport,
@@ -87,8 +196,6 @@ impl Shell {
             }
             None => dt,
         };
-        // Shaped-paragraph cache clock, before anything draws.
-        fonts.begin_frame();
         self.sync();
         self.tick_touch();
         self.tick_ok();
@@ -102,6 +209,7 @@ impl Shell {
         );
         let side = f64::from(viewport.insets.left);
         self.ui = self.ui.next(self.backdrop.ink, reduce, reduced_ui, side);
+        self.ui.part = canvas.device_clip_bounds();
         // A field that closed takes its text in progress with it.
         if !self.editing() {
             self.preedit.clear();
@@ -233,6 +341,7 @@ impl Shell {
             device: &self.device,
             t,
             profiles: &self.profiles,
+            split: self.split.as_ref(),
             ui: &self.ui,
             glyphs: self.glyphs,
             show_hints,
@@ -331,18 +440,24 @@ impl Shell {
         }
         self.root_targets = env.root_targets;
 
+        self.chip_rect = None;
         if let (Some(chip), Some(bw), Some(bx)) = (chip, chip_w, chip_left) {
             let bh = Size::Chip.h() * k;
             // Centred on the tabs' line.
             let top = (STRIP_TOP + STRIP_H / 2.0) * k - bh / 2.0;
             let rect = Rect::from_xywh(bx as f32, top as f32, bw as f32, bh as f32);
             chip.paint(canvas, &self.ui, fonts, rect, k);
+            self.chip_rect = Some(rect);
         }
 
         #[cfg(test)]
         crate::textprobe::layer();
         let foot = f64::from(tray_reach(&chrome).1);
         self.draw_overlays(canvas, w, h, k, dt, t, fonts, foot);
+        if let Some(map) = &mut self.map {
+            let area = Rect::from_wh(w as f32, h as f32);
+            map.draw(canvas, &self.ui, fonts, area, &self.pads, k, dt);
+        }
         if inset {
             canvas.restore();
         }
@@ -432,8 +547,15 @@ pub(super) fn pill_id(tab: Tab) -> Id {
 /// root) and named keys. OK and the directions are what the focus plate already says; a
 /// pad's Back is on the pad. A remote has none of these, so it shows no bar. A keyboard
 /// keeps Back: for a mouse the legend is the only exit. So does a device keyed as a remote
-/// with no Back button to press (`no_back_button`): a tap on the legend is its way back.
-fn shortcuts(hints: Vec<Hint>, glyphs: GlyphStyle, root: bool, no_back_button: bool) -> Vec<Hint> {
+/// with no Back button to press (`no_back_button`): a tap on the legend is its way back. Where
+/// the host splits the screen (`map`), a pad's ☰ opens the map, and the legend says so last.
+fn shortcuts(
+    hints: Vec<Hint>,
+    glyphs: GlyphStyle,
+    root: bool,
+    no_back_button: bool,
+    map: bool,
+) -> Vec<Hint> {
     if glyphs == GlyphStyle::Remote {
         return if no_back_button {
             hints
@@ -457,6 +579,12 @@ fn shortcuts(hints: Vec<Hint>, glyphs: GlyphStyle, root: bool, no_back_button: b
             0,
             Hint::new(HintKey::Shoulders, pf_l10n::console::console_hint_tabs()),
         );
+    }
+    if map && glyphs != GlyphStyle::Keyboard {
+        kept.push(Hint::new(
+            HintKey::Menu,
+            pf_l10n::console::console_map_title(),
+        ));
     }
     kept
 }
@@ -492,6 +620,7 @@ struct LayerEnv<'a> {
     device: &'a crate::screens::Device,
     t: f64,
     profiles: &'a crate::screens::profiles::ProfileBook,
+    split: Option<&'a crate::screens::map::Split>,
     ui: &'a Frame,
     glyphs: GlyphStyle,
     show_hints: bool,
@@ -567,6 +696,7 @@ impl LayerEnv<'_> {
             device: self.device,
             t: self.t,
             profiles: self.profiles,
+            split: self.split,
             ui: self.ui,
         };
         // With focus on the tabs, a root's plate fades out. A root's target count says if
@@ -607,6 +737,7 @@ impl LayerEnv<'_> {
                 self.glyphs,
                 band == Band::Strip,
                 no_back_button(ctx.device),
+                self.split.is_some(),
             )
         } else {
             Vec::new()
@@ -782,12 +913,25 @@ mod glyph_style_tests {
                 Hint::new(HintKey::Secondary, "Edit"),
             ]
         };
-        assert!(shortcuts(hints(), GlyphStyle::Remote, false, false).is_empty());
-        let kept = shortcuts(hints(), GlyphStyle::Remote, false, true);
+        assert!(shortcuts(hints(), GlyphStyle::Remote, false, false, true).is_empty());
+        let kept = shortcuts(hints(), GlyphStyle::Remote, false, true, true);
         assert_eq!(
             kept.iter().map(|h| h.key).collect::<Vec<_>>(),
             [HintKey::Back]
         );
+    }
+
+    /// Where the host splits the screen a pad's legend ends on ☰, the map. A keyboard has no ☰.
+    #[test]
+    fn a_pad_legend_offers_the_map_where_the_screen_splits() {
+        let last = |glyphs, map| {
+            shortcuts(Vec::new(), glyphs, false, false, map)
+                .last()
+                .map(|h| h.key)
+        };
+        assert_eq!(last(GlyphStyle::Letters, true), Some(HintKey::Menu));
+        assert_eq!(last(GlyphStyle::Letters, false), None);
+        assert_eq!(last(GlyphStyle::Keyboard, true), None);
     }
 
     /// Which platforms' devices have a Back button, in [`Platform::ALL`]'s order.
