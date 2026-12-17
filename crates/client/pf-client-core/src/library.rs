@@ -2452,7 +2452,7 @@ mod tests {
         assert_eq!(LocalLaunch::Running.refusal(), None);
         assert_eq!(
             LocalLaunch::HostTooOld.refusal().as_deref(),
-            Some("Update Punktfunk on this device to play here.")
+            Some("Update myStream on this device to play here.")
         );
     }
 

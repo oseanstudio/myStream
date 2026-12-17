@@ -568,7 +568,7 @@ mod tests {
             (long.as_str(), "That password is too long."),
             (
                 "a\0b",
-                "That password has a character Punktfunk can't send.",
+                "That password has a character myStream can't send.",
             ),
         ] {
             let got = prompt_unlock(pw(bad), true, Some(&key(&keys)));

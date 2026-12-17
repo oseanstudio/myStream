@@ -1534,7 +1534,7 @@ mod tests {
             Ok(LinkStep::Connect { req, wake, confirm })
         };
         let guess = "It names the host by its label or address, which anything that can open a \
-                     link could guess. Shortcuts made in Punktfunk name the host's id and connect \
+                     link could guess. Shortcuts made in myStream name the host's id and connect \
                      without asking.";
         let asks = format!("A link asks to connect to Desk (192.168.1.50).\n\n{guess}");
         let asks_title = format!(
