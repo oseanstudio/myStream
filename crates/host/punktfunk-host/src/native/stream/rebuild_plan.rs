@@ -436,7 +436,7 @@ mod tests {
     };
 
     fn facts() -> RebuildFacts {
-        RebuildFacts {
+        let mut facts = RebuildFacts {
             intent: Intent::of(LIVE, None),
             rate_kbps: 20_000,
             plan: SessionPlan::resolve(
@@ -457,7 +457,10 @@ mod tests {
             windows: false,
             tenure: Tenure::of(None, false),
             hold: Hold::Alone,
-        }
+        };
+        // The default case is KWin, even on a Windows test runner.
+        facts.plan.capture = CaptureBackend::Portal;
+        facts
     }
 
     const SMALL: Mode = Mode {
@@ -472,6 +475,7 @@ mod tests {
         let mut f = facts();
         f.windows = true;
         f.plan.app_window = true;
+        f.plan.capture = CaptureBackend::Wgc;
         f.plan.mirrored = true;
         f.tenure = Tenure::of(None, true);
         for mode in [SMALL, BIG] {
