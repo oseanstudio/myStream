@@ -83,7 +83,8 @@ private func shortcut(_ job: PreviewRequest.Shortcut, container: URL) throws -> 
     let identifier = "io.unom.punktfunk.stream.\(digest)"
     let oldInfo = try? Data(contentsOf: bundle.appendingPathComponent("Contents/Info.plist"))
     let previous = oldInfo.flatMap { try? PropertyListDecoder().decode([String: String].self, from: $0) }
-    let legacy = previous?["CFBundleIdentifier"] == identifier && previous?["CFBundleVersion"] == "2"
+    let legacy = previous?["CFBundleIdentifier"] == identifier
+        && ["1", "2"].contains(previous?["CFBundleVersion"] ?? "")
     let temporary = folder.appendingPathComponent(".\(UUID().uuidString).app")
     let contents = temporary.appendingPathComponent("Contents")
     let executable = contents.appendingPathComponent("MacOS/myStreamDockLauncher")
