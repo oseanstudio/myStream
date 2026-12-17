@@ -79,11 +79,11 @@ final class MacPreviewUpdate: ObservableObject {
         }
     }
 
-    func confirmUpdate() async {
+    func installAvailable() async {
         guard !isBusy, let available else { return }
         isBusy = true
         defer { isBusy = false }
-        await offer(available)
+        await install(available)
     }
 
     private func offer(_ update: PreviewReleaseFeed.Update) async {
@@ -92,6 +92,10 @@ final class MacPreviewUpdate: ObservableObject {
         alert.addButton(withTitle: String(localized: L10n.appleUpdateInstall))
         alert.addButton(withTitle: String(localized: L10n.commonCancel))
         guard alert.runModal() == .alertFirstButtonReturn else { return }
+        await install(update)
+    }
+
+    private func install(_ update: PreviewReleaseFeed.Update) async {
         let progress = UpdateProgress()
         defer { progress.close() }
         do {
@@ -108,7 +112,7 @@ final class MacPreviewUpdate: ObservableObject {
             NSApplication.shared.terminate(nil)
         } catch {
             progress.close()
-            Self.notice(String(localized: L10n.appleUpdateInstallFailed))
+            Self.notice(String(localized: L10n.appleUpdatePrepareFailed))
         }
     }
 
@@ -176,7 +180,7 @@ final class MacPreviewUpdate: ObservableObject {
             digest: update.digest, reopen: reopen,
             installing: String(localized: L10n.appleUpdateInstalling),
             reopening: String(localized: L10n.appleUpdateReopening),
-            failure: String(localized: L10n.appleUpdateInstallFailed))
+            failure: String(localized: L10n.appleUpdateRelaunchFailed))
         do {
             try await PreviewRequest(.update(job)).send(archive: archive)
         } catch {

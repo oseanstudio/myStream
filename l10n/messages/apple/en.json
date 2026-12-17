@@ -1,4 +1,6 @@
 {
+	"apple_update_relaunch_failed": "myStream couldn't reopen after the update. Open myStream from Applications to try again.",
+	"apple_update_prepare_failed": "myStream couldn't prepare the update. Check your connection and try again.",
 	"apple_update_downloading": "Downloading myStream…",
 	"apple_update_verifying": "Verifying the update…",
 	"apple_update_installing": "Installing myStream…",

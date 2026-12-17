@@ -27,7 +27,15 @@ jobs:
         run: |
           xcrun --sdk macosx swiftc -parse-as-library -typecheck -target arm64-apple-macos14.0 scripts/macos/myStreamDockLauncher.swift
           xcrun --sdk macosx swiftc -parse-as-library -typecheck -target arm64-apple-macos14.0 \
-            scripts/macos/myStreamUpdater.swift clients/apple/Sources/PunktfunkClient/Settings/MacPreviewHelper.swift
+            scripts/macos/myStreamUpdater.swift clients/apple/Sources/PunktfunkClient/Settings/{MacPreviewHelper,PreviewReleaseFeed}.swift
+
+      - name: Test Mac update verification and rollback
+        run: |
+          xcrun --sdk macosx swiftc -parse-as-library -D UPDATE_TEST -target arm64-apple-macos14.0 \
+            scripts/macos/{myStreamUpdater,test-update}.swift \
+            clients/apple/Sources/PunktfunkClient/Settings/{MacPreviewHelper,PreviewReleaseFeed}.swift \
+            -o "$RUNNER_TEMP/test-update"
+          "$RUNNER_TEMP/test-update"
 
       - name: Test streamed window sizing
         run: |

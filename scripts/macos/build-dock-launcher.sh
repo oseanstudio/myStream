@@ -12,7 +12,8 @@ mkdir -p "$updater/Contents/MacOS"
 build_universal() {
     local sources=("$source/$1.swift")
     if [[ "$1" == myStreamUpdater ]]; then
-        sources+=("$source/../../clients/apple/Sources/PunktfunkClient/Settings/MacPreviewHelper.swift")
+        local settings="$source/../../clients/apple/Sources/PunktfunkClient/Settings"
+        sources+=("$settings/MacPreviewHelper.swift" "$settings/PreviewReleaseFeed.swift")
     fi
     for arch in arm64 x86_64; do
         xcrun --sdk macosx swiftc -parse-as-library -O -target "$arch-apple-macos14.0" "${sources[@]}" -o "$build/$arch"

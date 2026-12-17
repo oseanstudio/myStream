@@ -7,13 +7,17 @@ private let files = FileManager.default
 private let installed = Bundle.main.bundleURL.deletingLastPathComponent()
     .deletingLastPathComponent().deletingLastPathComponent()
 
-private func prepare(_ archive: URL, digest: String, work: URL) throws -> URL {
-    guard files.isWritableFile(atPath: installed.deletingLastPathComponent().path),
-          try checksum(archive) == digest else { throw InstallError() }
-    try run("/usr/bin/ditto", ["-x", "-k", archive.path, work.path])
+/// Read the sandbox download once. Extract only the exact bytes verified against GitHub.
+private func prepare(_ archive: URL, release: PreviewReleaseFeed.Update, work: URL) throws -> URL {
+    guard files.isWritableFile(atPath: installed.deletingLastPathComponent().path) else { throw InstallError() }
+    let payload = work.appendingPathComponent("update.zip")
+    try stage(archive, to: payload, release: release)
+    try run("/usr/bin/ditto", ["-x", "-k", payload.path, work.path])
     let preview = work.appendingPathComponent("myStream.app", isDirectory: true)
     guard Bundle(url: preview)?.bundleIdentifier == "io.unom.punktfunk",
-          Bundle(url: preview)?.object(forInfoDictionaryKey: "MyStreamSourceRevision") != nil
+          let revision = Bundle(url: preview)?.object(forInfoDictionaryKey: "MyStreamSourceRevision") as? String,
+          release.releaseURL.lastPathComponent.hasSuffix("-" + revision),
+          revision.count == 12
     else { throw InstallError() }
     try run("/usr/bin/codesign", ["--verify", "--deep", "--strict", preview.path])
     return preview
@@ -25,8 +29,11 @@ private func install(_ job: PreviewRequest.Update, request: URL, parent: NSRunni
     let work = try files.url(
         for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: installed, create: true)
     defer { try? files.removeItem(at: work) }
+    guard let client = Bundle(url: installed),
+          let release = try await PreviewReleaseFeed.latest(.mac, bundle: client),
+          release.digest == job.digest else { throw InstallError() }
     let preview = try await Task.detached {
-        try prepare(archive, digest: job.digest, work: work)
+        try prepare(archive, release: release, work: work)
     }.value
     guard !parent.isTerminated, files.fileExists(atPath: request.path) else { throw InstallError() }
     let progress = job.reopen ? UpdateProgress() : nil
@@ -40,26 +47,47 @@ private func install(_ job: PreviewRequest.Update, request: URL, parent: NSRunni
         guard ContinuousClock.now < deadline else { throw InstallError() }
         try await Task.sleep(for: .milliseconds(100))
     }
-    let backupName = ".myStream-\(UUID().uuidString).previous"
-    let backup = installed.deletingLastPathComponent().appendingPathComponent(backupName)
+    let config = NSWorkspace.OpenConfiguration()
+    config.promptsUserIfNeeded = false
+    config.createsNewApplicationInstance = true
     do {
-        _ = try files.replaceItemAt(installed, withItemAt: preview, backupItemName: backupName,
-            options: [.usingNewMetadataOnly, .withoutDeletingBackupItem])
-        if job.reopen {
+        try await replaceClient(at: installed, with: preview) { destination in
+            guard job.reopen else { return }
             progress?.show(job.reopening)
-            _ = try await NSWorkspace.shared.openApplication(at: installed, configuration: .init())
+            let app = try await NSWorkspace.shared.openApplication(at: destination, configuration: config)
+            guard !app.isTerminated else { throw InstallError() }
         }
-        try? files.removeItem(at: backup)
     } catch {
-        if files.fileExists(atPath: backup.path) {
-            _ = try? files.replaceItemAt(installed, withItemAt: backup)
-        }
+        NSLog("myStream update: %@", String(describing: error))
         if job.reopen {
             progress?.close()
             let alert = NSAlert()
             alert.messageText = job.failure
             alert.runModal()
-            _ = try? await NSWorkspace.shared.openApplication(at: installed, configuration: .init())
+            _ = try? await NSWorkspace.shared.openApplication(at: installed, configuration: config)
+        }
+        throw error
+    }
+}
+
+/// Keep the previous bundle until Launch Services accepts the replacement.
+@MainActor
+func replaceClient(at installed: URL, with preview: URL, launch: (URL) async throws -> Void) async throws {
+    let backupName = ".myStream-\(UUID().uuidString).previous"
+    let backup = installed.deletingLastPathComponent().appendingPathComponent(backupName)
+    let destination = URL(fileURLWithPath: installed.path, isDirectory: true)
+    do {
+        _ = try files.replaceItemAt(installed, withItemAt: preview, backupItemName: backupName,
+            options: [.usingNewMetadataOnly, .withoutDeletingBackupItem])
+        try await launch(destination)
+        try? files.removeItem(at: backup)
+    } catch {
+        if files.fileExists(atPath: backup.path) {
+            if files.fileExists(atPath: destination.path) {
+                _ = try files.replaceItemAt(destination, withItemAt: backup, options: .usingNewMetadataOnly)
+            } else {
+                try files.moveItem(at: backup, to: destination)
+            }
         }
         throw error
     }
@@ -127,14 +155,23 @@ private func shortcut(_ job: PreviewRequest.Shortcut, container: URL) throws -> 
     return (bundle, legacy ? identifier : nil)
 }
 
-private func checksum(_ archive: URL) throws -> String {
+/// Keep the verified archive in the installer's private replacement directory.
+func stage(_ archive: URL, to payload: URL, release: PreviewReleaseFeed.Update) throws {
     let file = try FileHandle(forReadingFrom: archive)
     defer { try? file.close() }
+    guard files.createFile(atPath: payload.path, contents: nil) else { throw InstallError() }
+    let output = try FileHandle(forWritingTo: payload)
+    defer { try? output.close() }
     var digest = SHA256()
+    var remaining = release.size
     while let bytes = try file.read(upToCount: 1_048_576), !bytes.isEmpty {
+        remaining -= bytes.count
+        guard remaining >= 0 else { throw InstallError() }
         digest.update(data: bytes)
+        try output.write(contentsOf: bytes)
     }
-    return "sha256:" + digest.finalize().map { String(format: "%02x", $0) }.joined()
+    let actual = "sha256:" + digest.finalize().map { String(format: "%02x", $0) }.joined()
+    guard remaining == 0, actual == release.digest else { throw InstallError() }
 }
 
 private func run(_ path: String, _ arguments: [String]) throws {
@@ -202,6 +239,7 @@ private final class RequestHandler: NSObject, NSApplicationDelegate {
     }
 }
 
+#if !UPDATE_TEST
 @main
 struct UpdaterMain {
     @MainActor static func main() {
@@ -211,3 +249,4 @@ struct UpdaterMain {
         withExtendedLifetime(handler) { app.run() }
     }
 }
+#endif

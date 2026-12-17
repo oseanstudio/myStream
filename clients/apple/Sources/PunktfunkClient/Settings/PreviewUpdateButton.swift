@@ -14,7 +14,7 @@ struct PreviewUpdateButton: View {
         #if os(macOS)
         Group {
             if updater.hasUpdate {
-                Button { Task { await updater.confirmUpdate() } } label: { label }
+                Button { Task { await updater.installAvailable() } } label: { label }
                     .labelStyle(.titleAndIcon)
                     .help(L10n.clientUpdateAvailable)
             } else {

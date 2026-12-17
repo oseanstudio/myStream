@@ -35,8 +35,8 @@ enum PreviewReleaseFeed {
     private static let releases = "https://github.com/oseanstudio/myStream/releases/"
     private static let sizeLimit = 512 * 1024 * 1024
 
-    static func latest(_ channel: Channel) async throws -> Update? {
-        let bundle = Bundle.main
+    /// The updater checks the containing client's revision independently.
+    static func latest(_ channel: Channel, bundle: Bundle = .main) async throws -> Update? {
         guard let revision = bundle.object(forInfoDictionaryKey: "MyStreamSourceRevision") as? String,
               let stamp = bundle.object(forInfoDictionaryKey: "MyStreamBuildDate") as? String,
               let builtAt = ISO8601DateFormatter().date(from: stamp)
