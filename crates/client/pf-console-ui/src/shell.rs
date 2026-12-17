@@ -19,6 +19,7 @@ use crate::platform::Platform;
 use crate::pointer::DRAG_TICK_DP;
 use crate::pointer::{Pointer, PointerKind, Touch};
 use crate::screens::home::HomeScreen;
+use crate::screens::players::PadAction;
 use crate::screens::{Bg, ConnectIntent, Ctx, Device, Nav, Outbox, Screen};
 use crate::store::SettingsStore;
 use anyhow::Result;
@@ -191,6 +192,8 @@ struct Toast {
     text: String,
     at: f64,
     kind: ToastKind,
+    /// A player's number leads it in place of the kind's mark.
+    tag: Option<u8>,
     /// Slide-in 0 → 1 on `springs::MODAL`.
     seat: Spring,
 }
@@ -198,6 +201,10 @@ struct Toast {
 /// Seconds between `/status` reads while the shelf polls. Often enough that a download's
 /// percentage moves, rare enough that a long download is not a stream of requests.
 const STATUS_POLL: f64 = 2.0;
+
+/// Seconds between the renewals of the controller search. The adapter ends a search 5 s after
+/// its last renewal, so a console that stops renewing stops the search.
+const SCAN_BEAT: f64 = 2.0;
 
 /// Seconds after a stream ends that the shelf keeps reading `/status`. The host may still
 /// be closing the game when the stream ends, and its first answer still lists it.
@@ -337,6 +344,11 @@ pub(crate) struct Shell {
     hosts_gen: u64,
     /// The host was last told the input test is on.
     pad_testing: bool,
+    /// The pad worker was last told to run Change order.
+    ordering: bool,
+    /// When the host was last told to keep searching for controllers, while the Add card
+    /// wants it.
+    scan_beat: Option<f64>,
     /// The `host_sort` / `host_grouping` values `hosts` was last arranged by.
     hosts_order: (Option<serde_json::Value>, Option<serde_json::Value>),
     pub(crate) in_stream: bool,
@@ -384,6 +396,8 @@ pub(crate) struct Shell {
     input_source: Option<crate::console::InputSource>,
     chip: Option<String>,
     pads: Vec<PadInfo>,
+    /// The notices the controller list gives.
+    pad_watch: crate::screens::players::Watch,
     /// Settled top screen's hint-bar hit boxes, from [`Shell::render`].
     /// For a pointer, which has no face buttons, this *is* the button bar.
     hint_rects: Vec<(crate::glyphs::HintKey, Rect)>,
@@ -469,6 +483,8 @@ impl Shell {
             hosts_gen: u64::MAX,
             hosts_order: (None, None),
             pad_testing: false,
+            ordering: false,
+            scan_beat: None,
             in_stream: false,
             pictures: false,
             start: None,
@@ -489,6 +505,7 @@ impl Shell {
             input_source: None,
             chip: None,
             pads: Vec::new(),
+            pad_watch: Default::default(),
             hint_rects: Vec::new(),
             last_insets: (0.0, 0.0),
             last_full: (0.0, 0.0),
@@ -648,6 +665,7 @@ impl Shell {
             settings: &mut self.settings,
             store: &*self.store,
             pads: &self.pads,
+            streaming: self.console.streaming(),
             device: &self.device,
             t,
             profiles: &self.profiles,
@@ -709,8 +727,17 @@ impl Shell {
             text,
             at: self.t(),
             kind,
+            tag: None,
             seat: Spring::rest(0.0),
         });
+    }
+
+    /// A notice about a controller, led by its player number's tag where it has one.
+    fn show_pad_toast(&mut self, text: String, number: Option<u8>) {
+        self.show_toast(text);
+        if let Some(toast) = &mut self.toast {
+            toast.tag = number;
+        }
     }
 
     /// What the service reported since the last frame, taken into the shell. A host that
@@ -781,10 +808,25 @@ impl Shell {
         }
     }
 
-    /// Feeds the top screen what the service reported: pad test, other devices, licences,
-    /// profiles and hidden titles.
+    /// The host searches for controllers while `scanning`: told every [`SCAN_BEAT`] seconds, and
+    /// once when it stops.
+    fn beat_scan(&mut self, scanning: bool) {
+        let t = self.t();
+        if !scanning {
+            if self.scan_beat.take().is_some() {
+                self.bus.send(PadAction::ScanStop.command(""));
+            }
+        } else if self.scan_beat.is_none_or(|last| t - last >= SCAN_BEAT) {
+            self.scan_beat = Some(t);
+            self.bus.send(PadAction::Scan.command(""));
+        }
+    }
+
+    /// Feeds the top screen what the service reported: pad test, other devices, Bluetooth,
+    /// licences, profiles and hidden titles.
     /// The host's test mode follows the test screen or a recording shortcut, whatever took
-    /// it off the top.
+    /// it off the top. Change order runs while its screen is on top: a screen that leaves
+    /// without OK keeps the old order, and the worker's end closes the screen.
     fn feed_top(&mut self) {
         let testing = match self.stack.last() {
             Some(Screen::InputTest(_)) => true,
@@ -794,6 +836,27 @@ impl Shell {
         if testing != self.pad_testing {
             self.pad_testing = testing;
             self.bus.send(ConsoleCmd::PadTest { on: testing });
+        }
+        let ordering = matches!(self.stack.last(), Some(Screen::ChangeOrder(_))) && !self.in_stream;
+        if ordering != self.ordering {
+            use crate::screens::players::PadAction;
+            self.ordering = ordering;
+            let action = if ordering {
+                PadAction::OrderStart
+            } else {
+                PadAction::OrderBack
+            };
+            self.bus.send(ConsoleCmd::PadAction {
+                action: action.id().into(),
+                pad_key: String::new(),
+                pad: String::new(),
+                to: None,
+            });
+        }
+        if let Some(Screen::ChangeOrder(order)) = self.stack.last_mut() {
+            if order.ended(&self.pads) {
+                self.apply_nav(Nav::Pop);
+            }
         }
         let t = self.t();
         if let Some(Screen::InputTest(test)) = self.stack.last_mut() {
@@ -805,8 +868,14 @@ impl Shell {
                 self.apply_nav(Nav::Pop);
             }
         }
+        let scanning = match self.stack.last() {
+            Some(Screen::Players(p)) => p.scan_wanted() && !self.in_stream,
+            _ => false,
+        };
+        self.beat_scan(scanning);
         if let Some(Screen::Players(p)) = self.stack.last_mut() {
             p.others = self.console.other_devices();
+            p.bluetooth = self.console.bluetooth();
         }
         if let Some(Screen::Grants(g)) = self.stack.last_mut() {
             g.bluetooth_off = self.console.bluetooth_off();
@@ -1083,6 +1152,9 @@ impl Shell {
     /// What it can focus is unknown until it paints.
     fn mount(&mut self, to: Tab, root: Screen) {
         self.stack.truncate(1);
+        if let Some(Screen::Players(p)) = self.stack.first_mut() {
+            p.close_add();
+        }
         self.parked[self.tab.index()] = self.stack.pop();
         self.stack.push(root);
         self.root_targets = None;

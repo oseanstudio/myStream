@@ -20,7 +20,7 @@ use crate::session_main::{
     arg_flag, arg_value, fullscreen_mode, parse_host_port, session_params, stats_tier, window_pos,
 };
 use pf_client_core::connect::{CardKey, HostTarget};
-use pf_client_core::gamepad::{is_steam_deck, PadReading};
+use pf_client_core::gamepad::{is_steam_deck, GamepadService, PadReading};
 use pf_client_core::library::ShelfStep;
 use pf_client_core::orchestrate::{self, emit, exit, SessionLine, WakeOutcome};
 use pf_client_core::{discovery, hide, host_list, library, profiles, start, trust};
@@ -271,6 +271,8 @@ pub fn run(target: Option<&str>) -> u8 {
     };
     let mut opts = ConsoleOptions::desktop(trust::device_name(), is_steam_deck());
     opts.device.code = trust::device_code(&identity);
+    let pairs = crate::pairing::pairs();
+    opts.device.pairs = pairs;
     let (overlay, handles) = match SkiaOverlay::console(opts, entry) {
         Ok(v) => v,
         Err(e) => {
@@ -284,6 +286,15 @@ pub fn run(target: Option<&str>) -> u8 {
         bus,
     } = handles;
 
+    // The pads' service: the presenter drives it, and the service loop sends it the console's
+    // commands on a controller.
+    let pads = GamepadService::pumped(true);
+    // Bluetooth starts only where this session pairs, and Turn off and Forget reach it through
+    // the pads' worker, which alone reads a controller's serial.
+    let pairing = (pairs == pf_console_ui::Pairs::Here).then(crate::pairing::Pairing::start);
+    if let Some(p) = &pairing {
+        pads.0.on_link_action(Some(p.link_hook()));
+    }
     // The service loop: discovery, probes, wake, pairing, persistence, fetches.
     let service = Service::start(
         console.clone(),
@@ -291,6 +302,8 @@ pub fn run(target: Option<&str>) -> u8 {
         bus.clone(),
         identity.clone(),
         seed,
+        pads.0.clone(),
+        pairing,
     );
 
     // `--json-status`: a shell parent is reading stdout (the WinUI shell hides itself on
@@ -338,6 +351,7 @@ pub fn run(target: Option<&str>) -> u8 {
     };
     let result = pf_presenter::run_browse(
         opts,
+        pads,
         |action, gamepad, native, hdr, force_software, vulkan| {
             launcher.act(action, gamepad, native, hdr, force_software, vulkan)
         },
@@ -445,6 +459,8 @@ impl Service {
         bus: pf_console_ui::ConsoleBus,
         identity: (String, String),
         seed: Option<HostRow>,
+        gamepad: GamepadService,
+        pairing: Option<crate::pairing::Pairing>,
     ) -> Service {
         let stop = Arc::new(AtomicBool::new(false));
         let stop_w = stop.clone();
@@ -458,6 +474,8 @@ impl Service {
                     bus: bus_w,
                     identity,
                     seed,
+                    gamepad,
+                    pairing,
                     discovered: discovery::Adverts::default(),
                     swept: Arc::default(),
                     probe_inflight: Arc::new(AtomicBool::new(false)),
@@ -498,6 +516,10 @@ struct ServiceState {
     /// A `--browse` target that isn't in the store yet — kept on the list until the
     /// store or discovery covers it.
     seed: Option<HostRow>,
+    /// The pads' service, for the console's commands on a controller.
+    gamepad: GamepadService,
+    /// Bluetooth, where this session pairs controllers.
+    pairing: Option<crate::pairing::Pairing>,
     discovered: discovery::Adverts,
     /// The last sweep's answers, and the `--browse` seed's key when it answered at its address.
     /// Written by the sweep's thread.
@@ -611,6 +633,9 @@ impl Stores {
     }
 }
 
+/// How often the console hears what the adapter reports while a search or a pair runs.
+const SEARCH_REPORT: Duration = Duration::from_millis(500);
+
 /// How often the rows are rebuilt with nothing new: probe results and cached host state
 /// change with no event.
 const ROWS_FLOOR: Duration = Duration::from_millis(500);
@@ -662,6 +687,9 @@ impl ServiceState {
                 dirty = true;
             }
 
+            if let Some(said) = self.pairing.as_mut().and_then(|p| p.publish(&self.console)) {
+                self.console.set_notice(said);
+            }
             let streaming = self.console.streaming();
             let probe_due = !streaming && self.to_probe().is_zero();
             let floor_due = !streaming && last_rows.elapsed() >= ROWS_FLOOR;
@@ -672,6 +700,8 @@ impl ServiceState {
             }
             wait = match () {
                 _ if self.woken.held.is_some() => Duration::from_millis(100),
+                // A search or a pair shows its progress: the adapter reports on its own clock.
+                _ if self.pairing.as_ref().is_some_and(|p| p.active()) => SEARCH_REPORT,
                 // Discovery still lands now and then; the stream's end nudges.
                 _ if streaming => trust::PROBE_INTERVAL,
                 _ => (ROWS_FLOOR.saturating_sub(last_rows.elapsed())).min(self.to_probe()),
@@ -881,9 +911,16 @@ impl ServiceState {
                     r.request();
                 }
             }
-            // Grants (Android) and rumble tests (Android, Apple) come from the controllers tab;
-            // the desktop console never raises them.
-            ConsoleCmd::PadAction { .. } => {}
+            // The Player row, Identify and Forget, on the controller `pad` names. Grants
+            // (Android) and rumble tests (Android, Apple) the desktop console never raises.
+            ConsoleCmd::PadAction {
+                action, pad, to, ..
+            } => {
+                let is_bluetooth = (self.pairing.as_mut()).is_some_and(|p| p.handle(&action, &pad));
+                if !is_bluetooth {
+                    self.gamepad.pad_action(&action, &pad, to);
+                }
+            }
             // While on, the menu pads feed the test instead of moving the menu.
             ConsoleCmd::PadTest { on } => {
                 let console = self.console.clone();

@@ -31,6 +31,7 @@ use punktfunk_core::config::GamepadPref;
 /// The `#[ignore]` screenshot harnesses and their art.
 mod shots;
 
+mod board;
 mod dial_end;
 mod launch_hold;
 mod legend;
@@ -1131,6 +1132,68 @@ fn the_input_test_turns_the_hosts_test_mode_on_and_off() {
         "a held B finished"
     );
     assert!(s.bus.drain().contains(&ConsoleCmd::PadTest { on: false }));
+}
+
+/// The Add card's search is renewed every 2 s while the card is open and the tab is on top, and
+/// ended once when it closes, the tab is left or a stream starts.
+#[test]
+fn the_add_card_renews_its_search_and_ends_it_with_the_tab() {
+    use crate::model::{BluetoothView, BtAdapter};
+    use crate::screens::players::PadAction;
+    let fonts = crate::theme::build_fonts().unwrap();
+    let mut surface = skia_safe::surfaces::raster_n32_premul((640, 400)).unwrap();
+    let (mut s, console, _library) = shell(vec![Screen::Home(HomeScreen::new())]);
+    s.device.pairs = crate::screens::Pairs::Here;
+    // A quarter second a frame: the beat is 2 s and the test is not about smoothness.
+    s.fake_clock = Some((100.0, 0.25));
+    let mut frames = |s: &mut Shell, n: usize| {
+        for _ in 0..n {
+            s.render(surface.canvas(), 640, 400, &fonts, None, None, &[]);
+        }
+    };
+    let scans = |s: &mut Shell| {
+        let cmds = s.bus.drain();
+        let count = |a: PadAction| cmds.iter().filter(|c| **c == a.command("")).count();
+        (count(PadAction::Scan), count(PadAction::ScanStop))
+    };
+    assert!(s.switch_tab(Tab::Players));
+    frames(&mut s, 12);
+    assert_eq!(scans(&mut s), (0, 0), "a closed card searches for nothing");
+    s.handle_menu(MenuEvent::Move(MenuDir::Right));
+    s.handle_menu(MenuEvent::Confirm);
+    // The session reports the search running.
+    console.set_bluetooth(BluetoothView {
+        adapter: BtAdapter::Searching,
+        ..BluetoothView::default()
+    });
+    frames(&mut s, 20);
+    assert_eq!(scans(&mut s), (3, 0), "at 0 s, 2 s and 4 s");
+    s.in_stream = true;
+    frames(&mut s, 2);
+    assert_eq!(scans(&mut s), (0, 1), "a stream ends it");
+    s.in_stream = false;
+    frames(&mut s, 2);
+    assert_eq!(scans(&mut s), (1, 0), "and it resumes after");
+    assert!(s.switch_tab(Tab::Hosts));
+    frames(&mut s, 2);
+    assert_eq!(scans(&mut s), (0, 1), "leaving the tab ends it");
+    assert!(s.switch_tab(Tab::Players));
+    frames(&mut s, 20);
+    assert_eq!(
+        scans(&mut s),
+        (0, 0),
+        "and the card is closed when the tab returns"
+    );
+    s.handle_menu(MenuEvent::Move(MenuDir::Right));
+    s.handle_menu(MenuEvent::Confirm);
+    frames(&mut s, 2);
+    s.handle_menu(MenuEvent::Back);
+    frames(&mut s, 2);
+    assert_eq!(
+        scans(&mut s),
+        (1, 1),
+        "Back closes the card and ends the search"
+    );
 }
 
 /// A preset's editor draws every row it can hold, and a step saves the override; the global
@@ -2547,6 +2610,7 @@ fn variant(s: &Screen) -> &'static str {
         Screen::PresetName(_) => "PresetName",
         Screen::PresetEdit(_) => "PresetEdit",
         Screen::InputTest(_) => "InputTest",
+        Screen::ChangeOrder(_) => "ChangeOrder",
         Screen::Profiles(_) => "Profiles",
         Screen::Unlock(_) => "Unlock",
     }
@@ -2576,12 +2640,9 @@ fn every_screen_speaks_its_focus() {
         name: "Xbox Wireless Controller".into(),
         key: "045e:0b13:xbox".into(),
         pref: GamepadPref::XboxOne,
-        steam_virtual: false,
-        battery: None,
-        detail: String::new(),
         forwarded: true,
         rumble: true,
-        audio: false,
+        ..Default::default()
     };
     let game = crate::library::LibraryGame {
         id: "steam:570".into(),
@@ -2629,7 +2690,10 @@ fn every_screen_speaks_its_focus() {
         Screen::Customize(sc::library::CustomizeScreen::new()),
         Screen::Palette(sc::palette::PaletteScreen::new("violet")),
         Screen::Grants(sc::grants::GrantsScreen::new()),
-        Screen::PadMenu(sc::pad_menu::PadMenuScreen::new(&pad, true, true, true)),
+        Screen::PadMenu(sc::pad_menu::PadMenuScreen::new(
+            &pad,
+            sc::pad_menu::Row::ALL.to_vec(),
+        )),
         Screen::Prompt(sc::prompt::PromptScreen::new(prompt)),
         Screen::Shortcuts(sc::shortcuts::ShortcutsScreen::new(
             &ctx,
@@ -2652,6 +2716,7 @@ fn every_screen_speaks_its_focus() {
             Default::default(),
         )),
         Screen::InputTest(sc::input_test::InputTestScreen::new()),
+        Screen::ChangeOrder(sc::change_order::ChangeOrderScreen::new()),
         Screen::Profiles(sc::profiles::ProfilesScreen::games(
             &host,
             &hosts(),
@@ -2665,7 +2730,7 @@ fn every_screen_speaks_its_focus() {
         )),
     ];
     let names: std::collections::BTreeSet<_> = screens.iter().map(variant).collect();
-    assert_eq!(names.len(), 27, "one of each variant");
+    assert_eq!(names.len(), 28, "one of each variant");
     let fonts = crate::theme::build_fonts().unwrap();
     let mut surface = skia_safe::surfaces::raster_n32_premul((1280, 800)).unwrap();
     for screen in screens {
@@ -2955,12 +3020,10 @@ fn dump_device_marks() {
         name: name.into(),
         key: format!("{}:{name}", id.to_lowercase()),
         pref,
-        steam_virtual: false,
-        battery: None,
         detail: format!("{id} · gamepad · dpad"),
         forwarded: true,
         rumble: true,
-        audio: false,
+        ..Default::default()
     };
     let pads = vec![
         pad(

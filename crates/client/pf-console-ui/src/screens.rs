@@ -4,9 +4,11 @@
 //! transitions, chrome, and overlays. A screen never draws its own background or
 //! hint bar, so every screen animates and reads the same way.
 
+pub(crate) mod add_controller;
 pub(crate) mod add_host;
 pub(crate) mod bind_preset;
 pub(crate) mod card_menu;
+pub(crate) mod change_order;
 pub(crate) mod grants;
 pub(crate) mod home;
 pub(crate) mod input_test;
@@ -100,6 +102,9 @@ pub struct Device {
     /// comes out darker than SDR. The HDR row then asks once before it turns on.
     #[serde(default)]
     pub hdr_no_headroom: bool,
+    /// Where a controller is paired. The session says it; the JSON never does.
+    #[serde(skip)]
+    pub pairs: Pairs,
     /// The name the host stores this client under when pairing.
     #[serde(rename = "device_name")]
     pub name: String,
@@ -110,6 +115,19 @@ pub struct Device {
     /// The About row's version, verbatim. The default is this kit's own.
     #[serde(skip, default = "kit_version")]
     pub version: String,
+}
+
+/// Where a controller is paired. The board's Add card searches only for `Here`: elsewhere it
+/// says where to pair, in words that follow the platform ([`crate::platform::PlatformFacts`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Pairs {
+    /// In the system's own settings.
+    #[default]
+    Elsewhere,
+    /// In this console: the session has Bluetooth to do it with.
+    Here,
+    /// In Steam: it owns Bluetooth in Game Mode.
+    Steam,
 }
 
 impl Default for Device {
@@ -128,6 +146,7 @@ impl Default for Device {
             pyrowave_ok: false,
             av1_ok: yes(),
             hdr_no_headroom: false,
+            pairs: Pairs::default(),
             name: String::new(),
             code: None,
             version: kit_version(),
@@ -176,6 +195,8 @@ pub struct Ctx<'a> {
     /// [`Ctx::write`].
     pub store: &'a dyn crate::store::SettingsStore,
     pub pads: &'a [PadInfo],
+    /// A session streams from this process. Player numbers hold still until it ends.
+    pub streaming: bool,
     pub device: &'a Device,
     /// Shell clock in seconds (spinners, pulses).
     pub t: f64,
@@ -230,6 +251,7 @@ impl<'a> Ctx<'a> {
             settings,
             store: crate::store::file_store(),
             pads: &[],
+            streaming: false,
             device: &DESKTOP,
             t: 0.0,
             profiles: &profiles::NO_PROFILES,
@@ -623,6 +645,8 @@ pub(crate) enum Screen {
     PresetEdit(preset::PresetEdit),
     /// The live controller test. Raised from a pad's menu on the Controllers tab.
     InputTest(input_test::InputTestScreen),
+    /// Every controller presses in turn to take the next number. Raised from a pad's menu.
+    ChangeOrder(change_order::ChangeOrderScreen),
     /// Who plays on a host. Raised by Switch profile, and by a connect that needs a pick.
     Profiles(profiles::ProfilesScreen),
     /// A locked profile's password. Raised by a connect to one, and by the host's refusal.
@@ -653,6 +677,11 @@ pub(crate) trait ScreenView {
     );
 
     fn title(&self) -> String;
+
+    /// A player's tag before the title, where the screen is one controller's.
+    fn title_tag(&self, _ctx: &Ctx) -> Option<crate::widgets::Tag> {
+        None
+    }
 
     /// The menu list this screen steps through now, when it has one.
     fn list(&self) -> Option<&MenuList> {
@@ -753,6 +782,7 @@ impl Screen {
             Screen::PresetName(s) => s,
             Screen::PresetEdit(s) => s,
             Screen::InputTest(s) => s,
+            Screen::ChangeOrder(s) => s,
             Screen::Profiles(s) => s,
             Screen::Unlock(s) => s,
         }
@@ -785,6 +815,7 @@ impl Screen {
             Screen::PresetName(s) => s,
             Screen::PresetEdit(s) => s,
             Screen::InputTest(s) => s,
+            Screen::ChangeOrder(s) => s,
             Screen::Profiles(s) => s,
             Screen::Unlock(s) => s,
         }
