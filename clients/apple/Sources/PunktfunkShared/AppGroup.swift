@@ -14,12 +14,15 @@ import Foundation
 public enum AppGroup {
     public static let suiteName = "group.io.unom.punktfunk"
 
-    /// The shared defaults suite. A process without the group entitlement (unsigned `swift run`,
-    /// a misprovisioned build) still gets a suite, private to it, so the widget does not see the
-    /// app's store there. `UserDefaults(suiteName:)` is nil only for the app's own bundle id or
-    /// the global domain, so `.standard` here is a type-level fallback.
+    /// The Mac preview and its renderers share the client sandbox. macOS can return
+    /// a group suite yet reject every read and write without a provisioning profile.
     public static var defaults: UserDefaults {
-        UserDefaults(suiteName: suiteName) ?? .standard
+        #if os(macOS)
+        if Bundle.main.object(forInfoDictionaryKey: "PunktfunkUsePreviewIdentityStorage") as? Bool == true {
+            return .standard
+        }
+        #endif
+        return UserDefaults(suiteName: suiteName) ?? .standard
     }
 }
 

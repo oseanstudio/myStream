@@ -43,6 +43,17 @@ jobs:
             scripts/macos/test-app-window-sizing.swift -o "$RUNNER_TEMP/test-app-window-sizing"
           "$RUNNER_TEMP/test-app-window-sizing"
 
+      - name: Test saved hosts across Mac preview processes
+        run: |
+          info="$RUNNER_TEMP/preview-defaults.plist"
+          plutil -create xml1 "$info"
+          plutil -insert CFBundleIdentifier -string org.example.mystream-preview-test "$info"
+          plutil -insert PunktfunkUsePreviewIdentityStorage -bool YES "$info"
+          xcrun --sdk macosx swiftc -parse-as-library clients/apple/Sources/PunktfunkShared/AppGroup.swift \
+            scripts/macos/test-preview-defaults.swift -Xlinker -sectcreate -Xlinker __TEXT \
+            -Xlinker __info_plist -Xlinker "$info" -o "$RUNNER_TEMP/test-preview-defaults"
+          "$RUNNER_TEMP/test-preview-defaults"
+
       - name: Test preview identity migration storage
         run: |
           store=clients/apple/Sources/PunktfunkClient/Stores/MacPreviewIdentityStorage.swift
@@ -76,6 +87,7 @@ jobs:
           entitlements="$RUNNER_TEMP/preview.entitlements"
           cp clients/apple/Config/Punktfunk-macOS.entitlements "$entitlements"
           /usr/libexec/PlistBuddy -c 'Add :PunktfunkUsePreviewIdentityStorage bool true' "$app/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Delete :com.apple.security.application-groups' "$entitlements"
           /usr/libexec/PlistBuddy -c 'Delete :keychain-access-groups' "$entitlements"
           codesign --force --sign - --timestamp=none --entitlements "$entitlements" "$app"
           codesign --verify --deep --strict "$app"

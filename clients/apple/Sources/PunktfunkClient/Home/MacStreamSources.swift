@@ -151,13 +151,14 @@ struct MacStreamPicker: View {
 }
 
 enum MacStreamDock {
-    /// The helper signs the finished bundle after the name and icon are in place.
+    /// Publish the saved pairing before the Dock launcher starts a separate client process.
     @MainActor static func open(_ target: MacStreamTarget, icon: Data?) async throws {
         let title = String(String.UnicodeScalarView(target.title.unicodeScalars.prefix(DeepLinkLimits.name)))
         let job = PreviewRequest.Shortcut(
             host: target.hostID, source: target.sourceID,
             title: title.isEmpty ? String(localized: L10n.appleStreamSourcesWindow) : title,
             icon: icon.flatMap(makeIcon))
+        guard AppGroup.defaults.synchronize() else { throw CocoaError(.fileWriteUnknown) }
         try await PreviewRequest(.shortcut(job)).send()
     }
 

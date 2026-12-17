@@ -11,6 +11,7 @@
 	"apple_stream_sources_open_apps": "Open Windows apps",
 	"apple_stream_sources_empty": "No Windows apps are open.",
 	"apple_stream_sources_retry": "Refresh apps",
+	"apple_stream_pairing_missing": "This shortcut has no saved pairing. Choose the PC and app again in myStream.",
 	"apple_stream_sources_failed": "Couldn't load the Windows apps. Check that myStream is open on the PC and try again.",
 	"apple_stream_sources_dock_failed": "Couldn't create the Dock icon. The stream can still open in its own window.",
 	"apple_stream_sources_window": "Windows app",

@@ -1315,7 +1315,7 @@ struct ContentView: View {
 
     private func dialWindowsApp(_ target: MacStreamTarget) {
         guard let host = store.hosts.first(where: { $0.id == target.hostID && $0.pinnedSHA256 != nil }) else {
-            deepLinkNotice = String(localized: L10n.appleStreamSourcesFailed)
+            deepLinkNotice = String(localized: L10n.appleStreamPairingMissing)
             return
         }
         flow.connect(host, launchID: target.sourceID, profile: .send(nil))
