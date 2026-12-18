@@ -96,8 +96,21 @@ What changes once it is on:
   - Steam starts it from no folder, from your home folder, from a folder directly in it (such as
     Downloads), or from a folder that holds it (such as `/home`)
   - its folder is inside a Steam library, belongs to another account, or can't be opened by you
+  - its folder holds your Steam folder (such as `~/.local/share`), or lies inside Steam's `config`
+    or `userdata`, which hold your Steam sign-in
   - its folder's path has `:`, `"`, `\`, `%` or `$` in it
   - its program isn't inside its folder, or its launch options name your home
+
+  A Windows game you installed with Proton sits in a Proton prefix, inside a Steam library. Seats
+  get it when Steam runs it in a prefix other than the one it was installed into, as it does when
+  you add the game's program to Steam after installing it. A seat then runs it in a prefix of its
+  own, with its own saves. Seats get only the game's folder: not the prefix's `users`,
+  `ProgramData` or `windows` folders, and not a Windows Steam installed in it. A game whose launch
+  options set `STEAM_COMPAT_DATA_PATH` runs in the prefix they name, so seats don't get it.
+  **Doctor** names a game that runs in the prefix it was installed into, with **Give to seats**.
+  A seat then runs it in a prefix of its own, without what the installer put into yours, so it
+  may not start there. A running seat gets it when you stop and start it. **Take back** undoes
+  the choice at each seat's next start.
 
   **Doctor** lists the games seats don't get and why. A seat on someone's own account keeps its
   own games.

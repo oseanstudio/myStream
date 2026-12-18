@@ -288,6 +288,7 @@ impl VirtualDisplay for OwnScreen {
             tracing::info!(display_id = l.id, "sharing the live virtual display");
             return Ok(output(screen, l.id, l.mode.2.saturating_mul(1000)));
         }
+        clear_leftovers();
         wake_displays();
         match self.make(mode, picture, backing) {
             Ok(out) => Ok(out),
@@ -315,9 +316,9 @@ impl VirtualDisplay for OwnScreen {
 }
 
 impl OwnScreen {
-    /// A new display at `mode` for a picture `picture` large on the client's glass, drawing
-    /// `backing` pixels to a point. A display made for a client then has the live displays
-    /// arranged around it ([`arrange_live`]).
+    /// Make a display for the client's picture at `mode`, drawing `backing` pixels to a point.
+    /// Once the requested mode is live, arrange the displays around a client's screen
+    /// ([`arrange_live`]).
     fn make(
         &mut self,
         mode: Mode,
@@ -331,7 +332,8 @@ impl OwnScreen {
             crate::policy::Identity::Shared,
         );
         let taken: Vec<u32> = live().iter().map(|l| l.serial).collect();
-        let serial = serial(self.slot, mode, self.hdr, &taken);
+        let extend = starts_extended(mode);
+        let serial = serial(self.slot, mode, self.hdr, extend, &taken);
         let display = Display::create(&Spec {
             name: "Punktfunk",
             width,
@@ -343,6 +345,7 @@ impl OwnScreen {
             hdr: self.hdr,
             picture,
             backing,
+            extend,
         })?;
         let id = display.id();
         settle(SETTLE, "come online", || {
@@ -406,17 +409,36 @@ fn output(screen: Arc<Screen>, id: u32, asked_mhz: u32) -> VirtualOutput {
     out
 }
 
+/// Whether a display of `mode` asks WindowServer to extend the desktop onto it at create, under
+/// a serial of its own ([`serial`]). Only a mode 3840 pixels or more on its long side does, and
+/// only on SkyLight: macOS can restore an off or mirror state saved under such a display's old
+/// serial and leave the display offline.
+fn starts_extended(mode: Mode) -> bool {
+    is_uhd(mode) && crate::macos_virtual::extends_at_create()
+}
+
+/// At least 3840 pixels on the long side, in either orientation.
+fn is_uhd(mode: Mode) -> bool {
+    mode.width.max(mode.height) >= 3840
+}
+
 /// The serial a display of `mode` for identity `slot` carries. macOS brings a display back at
 /// the mode it last ran under its identity whenever the new mode list holds it, so the mode and
-/// its range are part of the identity. Live displays hold the `taken` ones: macOS refuses a
-/// repeat, so of two sessions making the same serial at once, one falls back to the mirror.
-fn serial(slot: Option<u32>, mode: Mode, hdr: bool, taken: &[u32]) -> u32 {
+/// its range are part of the identity. A display that starts extended (`extend`) adds one byte,
+/// so every other display keeps its serial and its saved arrangement. Live displays hold the
+/// `taken` ones: macOS refuses a repeat, so of two sessions making the same serial at once, one
+/// falls back to the mirror.
+fn serial(slot: Option<u32>, mode: Mode, hdr: bool, extend: bool, taken: &[u32]) -> u32 {
     let (slot, hdr) = (slot.unwrap_or(0), u32::from(hdr));
     let key = [slot, mode.width, mode.height, mode.millihz(), hdr];
     // FNV-1a: the same serial for the same key on every host build.
-    let hash = (key.iter().flat_map(|k| k.to_le_bytes())).fold(0x811c_9dc5u32, |h, b| {
-        (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
-    });
+    let hash = key
+        .iter()
+        .flat_map(|k| k.to_le_bytes())
+        .chain(extend.then_some(1))
+        .fold(0x811c_9dc5u32, |h, b| {
+            (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
+        });
     let mut serial = hash.max(1);
     while taken.contains(&serial) {
         serial = serial.wrapping_add(1).max(1);
@@ -443,6 +465,37 @@ pub(crate) fn wake_displays() {
         }
         Err(_) => {}
     }
+}
+
+/// Wait out the displays a host that died left: WindowServer destroys them when their owner
+/// goes, but holds the removal until the displays wake, and a leftover's serial refuses a new
+/// display of its mode. Declaring user activity lets the removal through. Runs before
+/// [`wake_displays`], whose wake would start the same removal.
+fn clear_leftovers() {
+    static GAVE_UP: AtomicBool = AtomicBool::new(false);
+    match wake(SETTLE, &GAVE_UP, leftover, declare_user_activity) {
+        Ok(true) => {
+            // The removal's pass runs about 0.1 s past the list change (macOS 27.2), and a
+            // display made inside it crashed WindowServer.
+            std::thread::sleep(REMOVAL_PASS);
+            tracing::info!("displays a previous host left are gone");
+        }
+        Ok(false) => {}
+        Err(e) => {
+            let error = format!("{e:#}");
+            tracing::warn!(%error, "displays a previous host left are still listed");
+        }
+    }
+}
+
+/// How long [`clear_leftovers`] waits after a leftover leaves the list: about ten times the
+/// pass WindowServer runs after it.
+const REMOVAL_PASS: Duration = Duration::from_secs(1);
+
+/// Whether a display of ours is online that no live screen of this process holds.
+fn leftover() -> bool {
+    let held: Vec<u32> = live().iter().map(|l| l.id).collect();
+    (online().unwrap_or_default().into_iter()).any(|id| !held.contains(&id) && read(id, 0).managed)
 }
 
 /// `declare` once when `asleep` reads a sleeping display, then wait up to `limit` for every
@@ -604,16 +657,23 @@ impl Screen {
         drop(display);
         lock_live().retain(|l| l.entry != self.entry);
         // A configuration that named the display keeps it online after its release, until a
-        // later one names it again. Checked on macOS 27.2.
-        if settle(UNPINNED, "go away", || !listed(id)).is_err() {
+        // later one names it again. Sleeping displays hold the removal ([`clear_leftovers`]).
+        let held = settle(UNPINNED, "go away", || !listed(id)).is_err();
+        if held {
             let _ = configure(|cfg| {
                 // SAFETY: `cfg` is the open configuration `configure` passes in.
                 let _ = unsafe { CGConfigureDisplayMirrorOfDisplay(cfg, id, kCGNullDirectDisplay) };
                 Ok(())
             });
+            declare_user_activity();
         }
         match settle(SETTLE, "go away", || !listed(id)) {
-            Ok(()) => tracing::info!(display_id = id, "virtual display removed"),
+            Ok(()) => {
+                if held {
+                    std::thread::sleep(REMOVAL_PASS);
+                }
+                tracing::info!(display_id = id, "virtual display removed");
+            }
             Err(e) => {
                 let error = format!("{e:#}");
                 tracing::warn!(display_id = id, %error, "virtual display still listed after release");
@@ -969,8 +1029,8 @@ mod tests {
         assert_eq!(primary_origins(&before, 7), None);
     }
 
-    /// A display's serial is the same for the same device and mode, differs by mode or range,
-    /// and steps past one a live display holds.
+    /// A serial is the same for the same device and mode, differs by mode, range or extend, and
+    /// steps past one a live display holds. A UHD mode counts in either orientation.
     #[test]
     fn a_serial_names_the_device_and_the_mode() {
         let mode = |w, h, hz: u32| Mode {
@@ -979,15 +1039,24 @@ mod tests {
             refresh_hz: hz,
             refresh_mhz: hz * 1000,
         };
-        let hd = serial(Some(1), mode(1920, 1080, 60), false, &[]);
-        assert_eq!(hd, serial(Some(1), mode(1920, 1080, 60), false, &[]));
-        assert_ne!(hd, serial(Some(1), mode(2560, 1440, 60), false, &[]));
-        assert_ne!(hd, serial(Some(2), mode(1920, 1080, 60), false, &[]));
-        assert_ne!(hd, serial(None, mode(1920, 1080, 60), false, &[]));
-        assert_ne!(hd, serial(Some(1), mode(1920, 1080, 60), true, &[]));
+        let hd_mode = mode(1920, 1080, 60);
+        let hd = serial(Some(1), hd_mode, false, false, &[]);
+        // A display that does not start extended keeps this serial: macOS keys its saved
+        // arrangement on it.
+        assert_eq!(hd, 0x485a_1d7f);
+        assert_eq!(hd, serial(Some(1), hd_mode, false, false, &[]));
+        assert_ne!(hd, serial(Some(1), mode(2560, 1440, 60), false, false, &[]));
+        assert_ne!(hd, serial(Some(2), hd_mode, false, false, &[]));
+        assert_ne!(hd, serial(None, hd_mode, false, false, &[]));
+        assert_ne!(hd, serial(Some(1), hd_mode, true, false, &[]));
+        assert!(is_uhd(mode(3840, 2160, 120)) && is_uhd(mode(2160, 3840, 60)));
+        assert!(!is_uhd(mode(3456, 2234, 120)));
+        let uhd_mode = mode(3840, 2160, 120);
+        let uhd = serial(Some(1), uhd_mode, false, true, &[]);
+        assert_ne!(uhd, serial(Some(1), uhd_mode, false, false, &[]));
         assert_eq!(
-            serial(Some(1), mode(1920, 1080, 60), false, &[hd]),
-            hd.wrapping_add(1).max(1)
+            serial(Some(1), uhd_mode, false, true, &[uhd]),
+            uhd.wrapping_add(1).max(1)
         );
         assert_ne!(hd, 0);
     }
@@ -1157,6 +1226,38 @@ mod tests {
         drop(joined);
         assert!(!listed(id2));
         assert!(live().is_empty());
+    }
+
+    /// Makes a 3840x2160 display at 120 Hz beside the others. On SkyLight it starts extended,
+    /// under its own serial, and comes online rather than falling back to a mirror. Changes the
+    /// desktop for a few seconds.
+    #[test]
+    #[ignore = "adds a display to this Mac's desktop"]
+    fn a_uhd_display_starts_extended_under_its_own_serial() {
+        if !creates_displays() || !crate::macos_virtual::extends_at_create() {
+            return;
+        }
+        let mut screen = OwnScreen {
+            topology: Some(Topology::Extend),
+            ..OwnScreen::default()
+        };
+        let mode = Mode {
+            width: 3840,
+            height: 2160,
+            refresh_hz: 120,
+            refresh_mhz: 120_000,
+        };
+        let asked = crate::Screen::without_client(crate::DisplayKind::Own(Compositor::MacOs), mode);
+        let out = screen.create(&asked).expect("create");
+        let id = out.cg_display.expect("display id");
+        let ours = live()
+            .into_iter()
+            .find(|l| l.id == id)
+            .expect("a display of its own, not the mirror fallback");
+        assert_eq!(ours.serial, serial(screen.slot, mode, false, true, &[]));
+        assert!(listed(id));
+        drop(out);
+        assert!(!listed(id));
     }
 
     /// Makes a display for a 12.9-inch tablet, changes its mode in place, once for a smaller

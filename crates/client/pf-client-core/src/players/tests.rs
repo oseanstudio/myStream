@@ -12,8 +12,14 @@ enum E {
     Steam(u32),
     /// The controller of pad `.1` again, under the new handle `.0`.
     Again(u32, u32),
+    /// Pad `.0` connects on a cable and reports serial `s{.1}`, under key `pad{.1}`.
+    Usb(u32, u32),
+    /// Pad `.0` connects over Bluetooth and reports serial `s{.1}`, under key `pad{.1}`.
+    Bt(u32, u32),
     G(u32),
     P(u32),
+    /// A press on a side that shows the console, during a split.
+    OnConsole(u32),
     Play,
     Stop,
     /// The held number gives up its place.
@@ -35,10 +41,14 @@ struct Row {
     script: &'static [E],
     /// Each pad's number at the end. A pad not listed is gone or held.
     numbers: &'static [(u32, Option<u8>)],
+    /// Pads with no card at the end: gone, or a link the rules do not count.
+    uncounted: &'static [u32],
     held: &'static [u8],
     removed: &'static [u8],
     /// The remembered order at the end, by pad; `None` leaves it unchecked.
     placed: Option<&'static [u32]>,
+    /// The pads whose controller carries the placed mark at the end; `None` leaves it unchecked.
+    marked: Option<&'static [u32]>,
     waits_on: Option<u8>,
 }
 
@@ -47,9 +57,11 @@ const ROW: Row = Row {
     order: &[],
     script: &[],
     numbers: &[],
+    uncounted: &[],
     held: &[],
     removed: &[],
     placed: None,
+    marked: None,
     waits_on: None,
 };
 
@@ -67,10 +79,24 @@ fn placed(pad: u32) -> Placed {
 fn connect(p: &Players, pad: u32, key_of: u32, at_start: bool, steam: bool) -> Event {
     Event::Connected {
         pad,
-        id: p.id_for(None, &format!("pad{key_of}")),
+        id: p.id_for(None, &format!("pad{key_of}"), PadLink::Usb),
         name: format!("Pad {key_of}"),
         at_start,
         steam,
+        link: PadLink::Usb,
+    }
+}
+
+/// Pad `pad` over `link`, reporting serial `s{of}` under key `pad{of}`.
+fn linked(p: &Players, pad: u32, of: u32, link: PadLink) -> Event {
+    let serial = format!("s{of}");
+    Event::Connected {
+        pad,
+        id: p.id_for(Some(&serial), &format!("pad{of}"), link),
+        name: format!("Pad {of}"),
+        at_start: false,
+        steam: false,
+        link,
     }
 }
 
@@ -84,8 +110,14 @@ fn run(row: &Row) {
             E::AtStart(pad) => connect(&p, pad, pad, true, false),
             E::Steam(pad) => connect(&p, pad, pad, true, true),
             E::Again(pad, was) => connect(&p, pad, was, false, false),
+            E::Usb(pad, of) => linked(&p, pad, of, PadLink::Usb),
+            E::Bt(pad, of) => linked(&p, pad, of, PadLink::Bluetooth),
             E::G(pad) => Event::Gone { pad },
-            E::P(pad) => Event::Pressed { pad },
+            E::P(pad) => Event::Pressed { pad, in_game: true },
+            E::OnConsole(pad) => Event::Pressed {
+                pad,
+                in_game: false,
+            },
             E::Play => Event::Playing(true),
             E::Stop => Event::Playing(false),
             E::End(number) => Event::HoldEnds { number },
@@ -108,6 +140,9 @@ fn run(row: &Row) {
             .unwrap_or_else(|| panic!("{name}: pad {pad} is gone"));
         assert_eq!(c.number, number, "{name}: pad {pad}");
     }
+    for &pad in row.uncounted {
+        assert!(p.controller(pad).is_none(), "{name}: pad {pad} has a card");
+    }
     let held: Vec<u8> = (p.controllers().iter())
         .filter(|c| c.held.is_some())
         .filter_map(|c| c.number)
@@ -118,6 +153,13 @@ fn run(row: &Row) {
         let want: Vec<PadId> = order.iter().map(|&k| id(k)).collect();
         let have: Vec<PadId> = p.order().iter().map(|o| o.id.clone()).collect();
         assert_eq!(have, want, "{name}: order");
+    }
+    if let Some(marked) = row.marked {
+        let have: Vec<u32> = (p.controllers().iter())
+            .filter(|c| c.placed)
+            .filter_map(|c| c.pad)
+            .collect();
+        assert_eq!(have, marked, "{name}: marked placed");
     }
     assert_eq!(p.waits_on(), row.waits_on, "{name}: waits on");
     let board: Vec<u8> = p
@@ -162,6 +204,12 @@ const TABLE: &[Row] = &[
         ..ROW
     },
     Row {
+        name: "R1 an open split keeps every controller in use",
+        script: &[E::C(1), E::C(2), E::Split(true), E::Wait(3600)],
+        numbers: &[(1, Some(1)), (2, Some(2))],
+        ..ROW
+    },
+    Row {
         name: "R2 placed first, in the remembered order, then the order of coming into use",
         order: &[3, 1],
         script: &[E::C(1), E::C(2), E::C(3), E::C(4)],
@@ -193,6 +241,13 @@ const TABLE: &[Row] = &[
         name: "R4 a step swaps with the controller at the target, both placed",
         script: &[E::C(1), E::C(2), E::To(2, 1)],
         numbers: &[(2, Some(1)), (1, Some(2))],
+        placed: Some(&[2, 1]),
+        ..ROW
+    },
+    Row {
+        name: "R4 a swap places both and nobody behind them",
+        script: &[E::C(1), E::C(2), E::C(3), E::To(2, 1)],
+        numbers: &[(2, Some(1)), (1, Some(2)), (3, Some(3))],
         placed: Some(&[2, 1]),
         ..ROW
     },
@@ -273,6 +328,22 @@ const TABLE: &[Row] = &[
         ..ROW
     },
     Row {
+        name: "R5 a controller that drops leaves the ask, and returns as one yet to press",
+        script: &[
+            E::C(1),
+            E::C(2),
+            E::Ask(Ask::Start),
+            E::P(1),
+            E::G(1),
+            E::Again(5, 1),
+            E::P(2),
+        ],
+        numbers: &[(2, Some(1)), (5, Some(2))],
+        placed: Some(&[2, 1]),
+        waits_on: Some(2),
+        ..ROW
+    },
+    Row {
         name: "R6 forget drops the placement",
         order: &[2, 1],
         script: &[E::C(1), E::C(2), E::Forget(2)],
@@ -314,6 +385,7 @@ const TABLE: &[Row] = &[
         ],
         numbers: &[(1, Some(1)), (2, Some(2))],
         placed: Some(&[2]),
+        marked: Some(&[]),
         ..ROW
     },
     Row {
@@ -328,6 +400,41 @@ const TABLE: &[Row] = &[
             E::Wait(299),
         ],
         numbers: &[(1, Some(1))],
+        held: &[2],
+        ..ROW
+    },
+    Row {
+        name: "§8.6 a controller that only steered the console drops at once",
+        script: &[
+            E::C(1),
+            E::C(2),
+            E::C(3),
+            E::Split(true),
+            E::Play,
+            E::P(1),
+            E::P(2),
+            E::OnConsole(3),
+            E::G(3),
+            E::C(4),
+        ],
+        numbers: &[(1, Some(1)), (2, Some(2)), (4, Some(3))],
+        removed: &[3],
+        ..ROW
+    },
+    Row {
+        name: "hold: beside a console side, a player who drops is held",
+        script: &[
+            E::C(1),
+            E::C(2),
+            E::C(3),
+            E::Split(true),
+            E::Play,
+            E::P(1),
+            E::P(2),
+            E::OnConsole(3),
+            E::G(2),
+        ],
+        numbers: &[(1, Some(1)), (3, Some(3))],
         held: &[2],
         ..ROW
     },
@@ -356,6 +463,24 @@ const TABLE: &[Row] = &[
             E::Again(5, 2),
         ],
         numbers: &[(1, Some(1)), (5, Some(2)), (3, Some(3))],
+        ..ROW
+    },
+    Row {
+        name: "hold: a returning controller takes its own number before a lower held one",
+        script: &[
+            E::C(1),
+            E::C(2),
+            E::C(3),
+            E::Play,
+            E::P(1),
+            E::P(2),
+            E::P(3),
+            E::G(2),
+            E::G(3),
+            E::Again(5, 3),
+        ],
+        numbers: &[(1, Some(1)), (5, Some(3))],
+        held: &[2],
         ..ROW
     },
     Row {
@@ -538,6 +663,84 @@ const TABLE: &[Row] = &[
         placed: Some(&[]),
         ..ROW
     },
+    Row {
+        name: "§8.6 one serial on a cable and on Bluetooth: one controller, one number",
+        script: &[E::Bt(1, 7), E::C(2), E::Usb(3, 7)],
+        numbers: &[(3, Some(1)), (2, Some(2))],
+        uncounted: &[1],
+        ..ROW
+    },
+    Row {
+        name: "§8.6 two links: the cable carries, and the other link's presses change nothing",
+        script: &[
+            E::Usb(1, 7),
+            E::Bt(2, 7),
+            E::AtStart(3),
+            E::Wait(600),
+            E::P(2),
+        ],
+        numbers: &[(1, None), (3, None)],
+        uncounted: &[2],
+        ..ROW
+    },
+    Row {
+        name: "§8.6 two links: the cable leaves, the number and the card stay",
+        script: &[E::C(1), E::Bt(2, 7), E::Usb(3, 7), E::G(3)],
+        numbers: &[(1, Some(1)), (2, Some(2))],
+        uncounted: &[3],
+        ..ROW
+    },
+    Row {
+        name: "§8.6 two links in a game: the cable leaves, nothing is held or removed",
+        script: &[
+            E::C(1),
+            E::Usb(2, 7),
+            E::Bt(3, 7),
+            E::Play,
+            E::P(1),
+            E::P(2),
+            E::G(2),
+            E::Wait(600),
+        ],
+        numbers: &[(1, Some(1)), (3, Some(2))],
+        uncounted: &[2],
+        ..ROW
+    },
+    Row {
+        name: "§8.6 two links: the cable arrives in a game, nothing changes for the game",
+        script: &[
+            E::C(1),
+            E::Bt(2, 7),
+            E::Play,
+            E::P(1),
+            E::P(2),
+            E::Usb(3, 7),
+            E::C(4),
+        ],
+        numbers: &[(1, Some(1)), (3, Some(2)), (4, Some(3))],
+        uncounted: &[2],
+        ..ROW
+    },
+    Row {
+        name: "§8.6 two links: Bluetooth leaves, the cable plays on",
+        script: &[E::Usb(1, 7), E::Bt(2, 7), E::Play, E::P(1), E::G(2)],
+        numbers: &[(1, Some(1))],
+        uncounted: &[2],
+        ..ROW
+    },
+    Row {
+        name: "§8.6 two links: a command on either link reaches the one card",
+        script: &[E::C(1), E::Bt(2, 7), E::Usb(3, 7), E::To(2, 1)],
+        numbers: &[(3, Some(1)), (1, Some(2))],
+        marked: Some(&[3, 1]),
+        ..ROW
+    },
+    Row {
+        name: "§8.6 one serial on two radios: two controllers",
+        script: &[E::Bt(1, 7), E::Bt(2, 7)],
+        numbers: &[(1, Some(1)), (2, Some(2))],
+        ..ROW
+    },
 ];
 
 #[test]
@@ -554,10 +757,11 @@ fn twins_without_a_serial_place_as_a_group() {
     let t = Instant::now();
     let twin = |p: &Players, pad| Event::Connected {
         pad,
-        id: p.id_for(None, "045e:02fd:Xbox"),
+        id: p.id_for(None, "045e:02fd:Xbox", PadLink::Bluetooth),
         name: "Xbox".into(),
         at_start: false,
         steam: false,
+        link: PadLink::Bluetooth,
     };
     let mut p = Players::new(vec![
         Placed {
@@ -585,27 +789,54 @@ fn twins_without_a_serial_place_as_a_group() {
     );
 }
 
-/// The same serial on two links at once keeps two ids, so a command names one connection.
+/// One serial on a cable and on a radio is one id. Without a serial, with a link not known, or
+/// on two radios, each connection keeps an id of its own.
 #[test]
-fn a_serial_names_one_connection() {
-    let p = Players::default();
+fn a_serial_names_one_controller_on_two_links() {
     let serial = Some("not-a-real-serial");
-    assert_eq!(
-        p.id_for(serial, "054c:0ce6:DualSense"),
-        pad_id(serial, "other", 0)
-    );
+    let key = "054c:0ce6:DualSense";
     let mut p = Players::default();
-    let id = p.id_for(serial, "054c:0ce6:DualSense");
-    let ev = |pad, id| Event::Connected {
+    let ev = |p: &Players, pad, serial, link| Event::Connected {
         pad,
-        id,
+        id: p.id_for(serial, key, link),
         name: "DualSense".into(),
         at_start: false,
         steam: false,
+        link,
     };
-    p.step(ev(1, id.clone()), Instant::now());
-    assert_ne!(p.id_for(serial, "054c:0ce6:DualSense"), id);
-    assert_eq!(p.id_for(None, "k"), pad_id(None, "k", 0));
+    let first = p.id_for(serial, key, PadLink::Bluetooth);
+    assert_eq!(first, pad_id(serial, "other", 0));
+    p.step(ev(&p, 1, serial, PadLink::Bluetooth), Instant::now());
+    assert_eq!(
+        p.id_for(serial, key, PadLink::Usb),
+        first,
+        "the cable joins it"
+    );
+    assert_ne!(p.id_for(serial, key, PadLink::Bluetooth), first);
+    assert_ne!(p.id_for(serial, key, PadLink::Unknown), first);
+    p.step(ev(&p, 2, None, PadLink::Bluetooth), Instant::now());
+    let c = p.step(ev(&p, 3, None, PadLink::Usb), Instant::now());
+    assert!(
+        c.handed.is_empty() && p.controller(3).is_some(),
+        "no serial, no join"
+    );
+    let c = p.step(ev(&p, 4, serial, PadLink::Usb), Instant::now());
+    assert_eq!(c.handed, [(1, 4)], "the cable carries it now");
+    assert!(c.board, "its card names the cable now");
+    assert_eq!((p.carrier(1), p.carrier(4)), (Some(4), Some(4)));
+    assert!(p.spare(1) && !p.spare(4));
+    let was = |p: &Players, pad| p.controller(pad).and_then(|c| c.was);
+    assert_eq!(was(&p, 4), Some(1), "a window that knew it as 1 follows");
+    let c = p.step(ev(&p, 5, serial, PadLink::Bluetooth), Instant::now());
+    assert!(
+        c.handed.is_empty() && p.controller(5).is_some(),
+        "a third link is its own"
+    );
+    let c = p.step(Event::Gone { pad: 4 }, Instant::now());
+    assert_eq!(c.handed, [(4, 1)]);
+    assert_eq!(was(&p, 1), Some(4));
+    assert!(c.removed.is_empty());
+    assert_eq!(p.controllers().len(), 4);
 }
 
 /// A serial is a Bluetooth address: no `Debug` or `Display` of the id, of a controller or of
@@ -621,6 +852,7 @@ fn a_serial_never_prints() {
         name: "DualSense".into(),
         at_start: false,
         steam: false,
+        link: PadLink::Bluetooth,
     };
     let event = format!("{ev:?}");
     p.step(ev, Instant::now());
@@ -643,8 +875,20 @@ fn time_never_runs_backwards() {
     p.step(connect(&p, 1, 1, false, false), later);
     p.step(connect(&p, 2, 2, false, false), later);
     p.step(Event::Playing(true), later);
-    p.step(Event::Pressed { pad: 1 }, later);
-    p.step(Event::Pressed { pad: 2 }, later);
+    p.step(
+        Event::Pressed {
+            pad: 1,
+            in_game: true,
+        },
+        later,
+    );
+    p.step(
+        Event::Pressed {
+            pad: 2,
+            in_game: true,
+        },
+        later,
+    );
     p.step(Event::Gone { pad: 2 }, later);
     let changed = p.step(Event::Tick, start);
     assert!(changed.removed.is_empty());
@@ -657,8 +901,20 @@ fn time_never_runs_backwards() {
 
 #[test]
 fn colours_follow_the_number() {
-    assert_eq!(colour(1), [107, 166, 255]);
-    assert_eq!(colour(2), [255, 122, 107]);
+    // R7's order. The design names the colours, not their values.
+    let named = [
+        ("blue", [107, 166, 255]),
+        ("red", [255, 122, 107]),
+        ("green", [74, 222, 148]),
+        ("pink", [245, 140, 222]),
+        ("orange", [255, 166, 77]),
+        ("cyan", [77, 214, 235]),
+        ("yellow", [245, 214, 77]),
+        ("purple", [168, 128, 255]),
+    ];
+    for (n, (name, rgb)) in (1..).zip(named) {
+        assert_eq!(colour(n), rgb, "Player {n} is {name}");
+    }
     assert_eq!(colour(9), colour(1));
     assert_eq!(colour(16), colour(8));
     assert_eq!(colour(0), colour(1));
@@ -671,7 +927,13 @@ fn a_step_says_what_moved() {
     let mut p = Players::default();
     let c = p.step(connect(&p, 1, 1, false, false), t);
     assert!(c.board && !c.order);
-    let c = p.step(Event::Pressed { pad: 1 }, t);
+    let c = p.step(
+        Event::Pressed {
+            pad: 1,
+            in_game: true,
+        },
+        t,
+    );
     assert_eq!(c, Changed::default());
     p.step(connect(&p, 2, 2, false, false), t);
     let c = p.step(Event::Step { pad: 2, to: 1 }, t);
@@ -691,7 +953,13 @@ fn change_order_waits_on_each_controller_until_it_presses() {
     assert!(!p.awaits(1) && !p.awaits(9), "no Change order");
     p.step(Event::Order(Ask::Start), t);
     assert!(p.awaits(1) && p.awaits(2) && p.awaits(9));
-    p.step(Event::Pressed { pad: 2 }, t);
+    p.step(
+        Event::Pressed {
+            pad: 2,
+            in_game: true,
+        },
+        t,
+    );
     assert!(p.awaits(1) && !p.awaits(2));
     p.step(Event::Order(Ask::Done), t);
     assert!(!p.awaits(1) && !p.awaits(9));
@@ -725,16 +993,21 @@ fn random_events_keep_the_numbers_whole() {
                 handle += 1;
                 let key = format!("pad{}", next(6));
                 let serial = (next(3) == 0).then(|| format!("s{}", next(4)));
+                let link = [PadLink::Usb, PadLink::Bluetooth][handle as usize % 2];
                 Event::Connected {
                     pad: handle,
-                    id: p.id_for(serial.as_deref(), &key),
+                    id: p.id_for(serial.as_deref(), &key, link),
                     name: key,
                     at_start: next(3) == 0,
                     steam: next(8) == 0,
+                    link,
                 }
             }
             2 => Event::Gone { pad: any(next(16)) },
-            3..=5 => Event::Pressed { pad: any(next(16)) },
+            3..=5 => Event::Pressed {
+                pad: any(next(16)),
+                in_game: true,
+            },
             6 => Event::Playing(next(2) == 0),
             7 => Event::Step {
                 pad: any(next(16)),

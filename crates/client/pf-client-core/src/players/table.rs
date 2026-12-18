@@ -8,16 +8,20 @@
 //! [`super::PadId`] here: the board never carries it out. `open` names the directory the order
 //! is kept in; until then nothing is saved. `tick` is the time passing, once a second.
 //!
-//! Events, by `"event"`: `open {dir}`, `connected {pad, serial?, key, name, at_start, steam}`,
-//! `gone {pad}`, `pressed {pad}`, `playing {on}`, `hold_ends {number}`, `split {on}`,
+//! Events, by `"event"`: `open {dir}`,
+//! `connected {pad, serial?, key, name, at_start, steam, link?}`, `gone {pad}`,
+//! `pressed {pad, in_game?}`, `playing {on}`, `hold_ends {number}`, `split {on}`,
 //! `step {pad, to}`, `forget {pad}`, `place {pad}`, `order {ask: start|done|back}`, `tick`. The
-//! answer is [`Board`]. Android sends neither `hold_ends` nor `split`.
+//! answer is [`Board`]. Android sends neither `hold_ends` nor `split`. `link` is `PadLink` as
+//! text; without it a connection never joins another of the same serial, and neither Android
+//! nor Apple sends it.
 
 use super::{colour, load_at, save_at, Ask, Event, Players, FILE};
+use crate::menu_nav::PadLink;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::Mutex;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 #[derive(Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
@@ -35,12 +39,17 @@ enum In {
         at_start: bool,
         #[serde(default)]
         steam: bool,
+        #[serde(default)]
+        link: PadLink,
     },
     Gone {
         pad: i32,
     },
     Pressed {
         pad: i32,
+        /// Absent: the press reached the game whenever one runs.
+        #[serde(default)]
+        in_game: Option<bool>,
     },
     Playing {
         on: bool,
@@ -87,6 +96,9 @@ pub struct Card {
     pub placed: bool,
     /// Seconds a held number still waits.
     pub held: Option<u32>,
+    /// A held number's line, with its time left: the note over the stream says it.
+    #[serde(default)]
+    pub held_line: Option<String>,
     /// It pressed something last.
     pub acting: bool,
     /// Change order runs and this controller has not pressed in it yet: its next press belongs
@@ -94,6 +106,13 @@ pub struct Card {
     pub awaits: bool,
     /// The number's colour, for the controller's light bar.
     pub colour: Option<[u8; 3]>,
+    /// In use in a running game with no number: every wire pad is taken.
+    #[serde(default)]
+    pub left_out: bool,
+    /// It has no serial and another controller, connected or held, shares its key: a held
+    /// place it takes back may be its twin's.
+    #[serde(default)]
+    pub twin: bool,
 }
 
 /// The answer to every event.
@@ -145,19 +164,24 @@ impl Table {
                 name,
                 at_start,
                 steam,
+                link,
             } => Event::Connected {
                 pad: pad as u32,
-                id: self.players.id_for(serial.as_deref(), &key),
+                id: self.players.id_for(serial.as_deref(), &key, link),
                 name,
                 at_start,
                 steam,
+                link,
             },
             In::Gone { pad } => Event::Gone { pad: pad as u32 },
-            In::Pressed { pad } => {
+            In::Pressed { pad, in_game } => {
                 if self.players.controller(pad as u32).is_some() {
                     self.acting = Some(pad as u32);
                 }
-                Event::Pressed { pad: pad as u32 }
+                Event::Pressed {
+                    pad: pad as u32,
+                    in_game: in_game.unwrap_or(true),
+                }
             }
             In::Playing { on } => Event::Playing(on),
             In::HoldEnds { number } => Event::HoldEnds { number },
@@ -178,6 +202,9 @@ impl Table {
         let changed = self.players.step(ev, now);
         if changed.order {
             self.save();
+        }
+        if let Some(&(_, to)) = (changed.handed.iter()).find(|h| Some(h.0) == self.acting) {
+            self.acting = Some(to);
         }
         if self
             .acting
@@ -222,9 +249,12 @@ impl Table {
                 number: c.number,
                 placed: c.placed,
                 held: (c.hold_left(now)).map(|d| u32::try_from(d.as_secs()).unwrap_or(u32::MAX)),
+                held_line: c.hold_left(now).map(held_line),
                 acting: c.pad.is_some() && c.pad == self.acting,
                 awaits: c.pad.is_some_and(|p| self.players.awaits(p)),
                 colour: c.number.map(colour),
+                left_out: c.pad.is_some_and(|p| self.players.left_out(p)),
+                twin: self.players.twin(c),
             })
             .collect();
         Board {
@@ -234,6 +264,12 @@ impl Table {
             board,
         }
     }
+}
+
+/// A held place's line, with the time it still waits as minutes and seconds.
+fn held_line(left: Duration) -> String {
+    let left = left.as_secs();
+    pf_l10n::console::console_pad_held(format!("{}:{:02}", left / 60, left % 60))
 }
 
 /// The process's one table.
@@ -252,7 +288,6 @@ mod tests {
     use super::*;
     use crate::players::{HOLD_FOR, REST_AFTER};
     use serde_json::json;
-    use std::time::Duration;
 
     /// Not shaped like an address, and found by a plain search.
     const SERIAL: &str = "SERIAL-NOT-REAL-1";
@@ -337,8 +372,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A player who drops out of a game with two playing is held, the held card counts down, a
-    /// spare resumes the number, and a hold that runs out is removed.
+    /// A player who drops out of a game with two playing is held, the held card counts down in
+    /// its line, a spare resumes the number, and a hold that runs out is removed.
     #[test]
     fn a_held_number_is_resumed() {
         let t0 = Instant::now();
@@ -349,7 +384,8 @@ mod tests {
         send(&mut t, json!({"event": "pressed", "pad": 1}), t0);
         send(&mut t, json!({"event": "pressed", "pad": 2}), t0);
 
-        let b = send(&mut t, json!({"event": "gone", "pad": 2}), t0);
+        let en = |t: &mut Table, ev, now| pf_l10n::with_language("en", || send(t, ev, now));
+        let b = en(&mut t, json!({"event": "gone", "pad": 2}), t0);
         assert!(b.removed.is_empty(), "held, not removed");
         let held = &b.controllers[1];
         assert_eq!(
@@ -357,11 +393,18 @@ mod tests {
             (None, Some(2), "held:2")
         );
         assert_eq!(held.held, Some(HOLD_FOR.as_secs() as u32));
+        let line = |b: &Board| b.controllers[1].held_line.clone();
+        assert_eq!(line(&b).as_deref(), Some("Reconnecting · place held 5:00"));
+        assert_eq!(
+            b.controllers[0].held_line, None,
+            "a connected card has no line"
+        );
 
-        let later = t0 + Duration::from_secs(60);
-        let b = send(&mut t, json!({"event": "tick"}), later);
+        let later = t0 + Duration::from_secs(88);
+        let b = en(&mut t, json!({"event": "tick"}), later);
         assert!(b.board, "a held card's seconds move");
-        assert_eq!(b.controllers[1].held, Some(HOLD_FOR.as_secs() as u32 - 60));
+        assert_eq!(b.controllers[1].held, Some(HOLD_FOR.as_secs() as u32 - 88));
+        assert_eq!(line(&b).as_deref(), Some("Reconnecting · place held 3:32"));
 
         let b = send(&mut t, connect(3, "Spare", None), later);
         assert_eq!(numbers(&b), [(Some(1), Some(1)), (Some(3), Some(2))]);
@@ -372,6 +415,39 @@ mod tests {
         let b = send(&mut t, json!({"event": "tick"}), later + HOLD_FOR);
         assert_eq!(b.removed, [2]);
         assert_eq!(numbers(&b), [(Some(1), Some(1))]);
+    }
+
+    /// Two controllers of one key and no serial are twins, held or not: either may come back
+    /// under the other's place. A lone one and one with a serial are not.
+    #[test]
+    fn controllers_of_one_key_without_a_serial_are_twins() {
+        let t0 = Instant::now();
+        let mut t = Table::default();
+        send(&mut t, connect(1, "X", None), t0);
+        let twins = |b: &Board| b.controllers.iter().map(|c| c.twin).collect::<Vec<_>>();
+        let b = send(&mut t, connect(2, "Y", Some(SERIAL)), t0);
+        assert_eq!(twins(&b), [false, false], "a lone key and a serial");
+        send(&mut t, connect(3, "X", None), t0);
+        let b = send(&mut t, connect(4, "Y", Some(SERIAL)), t0);
+        assert_eq!(
+            twins(&b),
+            [true, false, true, false],
+            "a serial is never a twin"
+        );
+        send(&mut t, json!({"event": "playing", "on": true}), t0);
+        for pad in [1, 2, 3] {
+            send(&mut t, json!({"event": "pressed", "pad": pad}), t0);
+        }
+        let b = send(&mut t, json!({"event": "gone", "pad": 3}), t0);
+        let held = b.controllers.iter().find(|c| c.pad.is_none()).unwrap();
+        assert!(held.twin, "the held place of a twin");
+        assert!(
+            b.controllers
+                .iter()
+                .find(|c| c.pad == Some(1))
+                .unwrap()
+                .twin
+        );
     }
 
     /// A lone player's drop leaves the host at once, so a single-player game pauses, and one
@@ -387,6 +463,26 @@ mod tests {
         let b = send(&mut t, json!({"event": "gone", "pad": 5}), t0);
         assert_eq!(b.removed, [1]);
         assert!(b.controllers.is_empty());
+    }
+
+    /// A pad a capture link claims leaves the rules before its capture joins, so the only
+    /// controller stays Player 1. Without the `gone` the capture would be Player 2.
+    #[test]
+    fn a_claimed_pad_hands_its_number_to_the_capture() {
+        let t0 = Instant::now();
+        for leaves in [true, false] {
+            let mut t = Table::default();
+            send(&mut t, connect(9, "DualSense", None), t0);
+            send(&mut t, json!({"event": "pressed", "pad": 9}), t0);
+            send(&mut t, json!({"event": "playing", "on": true}), t0);
+            if leaves {
+                send(&mut t, json!({"event": "gone", "pad": 9}), t0);
+            }
+            let ev = json!({"event": "connected", "pad": -1000, "key": "external:5", "name": ""});
+            let b = send(&mut t, ev, t0);
+            let capture = b.controllers.iter().find(|c| c.pad == Some(-1000)).unwrap();
+            assert_eq!(capture.number, Some(if leaves { 1 } else { 2 }));
+        }
     }
 
     /// A controller there at the start rests until its first press.
@@ -474,6 +570,58 @@ mod tests {
             numbers(&boards[7]),
             [(Some(1), Some(1)), (Some(3), Some(2))]
         );
+    }
+
+    /// A serial on a cable and on Bluetooth with `link` is one card, the cable's. Without
+    /// `link`, as Android and Apple send it, each connection is a card.
+    #[test]
+    fn a_link_joins_one_serial_into_one_card() {
+        let t0 = Instant::now();
+        let on = |pad: i32, link: &str| {
+            let mut ev = connect(pad, "DualSense", Some(SERIAL));
+            ev["link"] = json!(link);
+            ev
+        };
+        let mut t = Table::default();
+        send(&mut t, on(1, "bluetooth"), t0);
+        send(&mut t, json!({"event": "pressed", "pad": 1}), t0);
+        let b = send(&mut t, on(2, "usb"), t0);
+        assert_eq!(numbers(&b), [(Some(2), Some(1))]);
+        assert!(
+            b.board && b.controllers[0].acting,
+            "the card is the cable's now"
+        );
+        let b = send(&mut t, json!({"event": "gone", "pad": 2}), t0);
+        assert_eq!(numbers(&b), [(Some(1), Some(1))]);
+
+        let mut t = Table::default();
+        send(&mut t, connect(1, "DualSense", Some(SERIAL)), t0);
+        let b = send(&mut t, connect(2, "DualSense", Some(SERIAL)), t0);
+        assert_eq!(numbers(&b), [(Some(1), Some(1)), (Some(2), Some(2))]);
+    }
+
+    /// With every wire pad taken, a controller in use in a game says so on its card; on the
+    /// console it does not.
+    #[test]
+    fn a_controller_past_the_last_wire_pad_is_left_out_in_a_game() {
+        let t0 = Instant::now();
+        let mut t = Table::default();
+        let max = punktfunk_core::input::MAX_PADS as i32;
+        for pad in 1..=max {
+            send(&mut t, connect(pad, &format!("P{pad}"), None), t0);
+        }
+        let b = send(&mut t, connect(max + 1, "Extra", None), t0);
+        let extra = |b: &Board| {
+            b.controllers
+                .iter()
+                .find(|c| c.pad == Some(max + 1))
+                .unwrap()
+                .left_out
+        };
+        assert!(!extra(&b), "the console");
+        let b = send(&mut t, json!({"event": "playing", "on": true}), t0);
+        assert!(extra(&b), "a game");
+        assert!(b.controllers.iter().filter(|c| c.left_out).count() == 1);
     }
 
     /// Bad JSON is only the time passing, and the board still answers.

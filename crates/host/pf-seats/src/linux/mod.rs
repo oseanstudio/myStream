@@ -65,6 +65,7 @@ pub use layout::ledger_root;
 pub use owner_host::owner_at_desk;
 pub use pam::{run_check as pam_check, CHECK_VERB as PAM_CHECK_VERB};
 pub use socket::SOCKET_PATH;
+pub use steam_home::STEAM_ROOTS;
 
 use crate::backend::{Adopted, BackendError, PlatformBackend, PresentPad};
 use crate::ipc::{Diagnostic, DiagnosticLevel, SeatingStatus};
@@ -926,7 +927,8 @@ impl PlatformBackend for LinuxBackend {
                 }
             }
         }
-        out.extend(shortcuts::doctor_rows(&self.inner.state, &made_seats));
+        let (box_dir, state) = (&self.inner.box_dir, &self.inner.state);
+        out.extend(shortcuts::doctor_rows(box_dir, state, &made_seats));
         out.extend(devices::pin_diagnostic(
             &self.inner.box_dir,
             &self.inner.state,
