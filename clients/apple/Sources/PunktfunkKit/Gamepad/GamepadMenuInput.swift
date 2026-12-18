@@ -11,11 +11,12 @@
 // own event. Directional moves auto-repeat on a held stick/dpad after an initial delay; every
 // button is edge-triggered (fires once per press).
 //
-// Every controller steers, merged into one `Snapshot` as the desktop merges them: buttons and
-// dpad OR'd, the stick from whoever is furthest off centre. A controller Change order waits on
-// does not steer: its first press goes to the player rules alone. The Steam Controller 2 that
-// `Sc2MenuPad` reads directly on iOS, visionOS and tvOS, where GameController surfaces no such
-// device, joins the merge. A poll also tells the rules each controller's press.
+// Every controller on its side that no stream holds steers (`PadSides.menuReads`), merged into one
+// `Snapshot` as the desktop merges them: buttons and dpad OR'd, the stick from whoever is furthest
+// off centre. A controller Change order waits on does not steer: its first press goes to the
+// player rules alone. The Steam Controller 2 that `Sc2MenuPad` reads directly on iOS, visionOS
+// and tvOS, where GameController surfaces no such device, joins the merge. A poll also tells the
+// rules each controller's press.
 
 import Combine
 import Foundation
@@ -128,6 +129,12 @@ public final class GamepadMenuInput {
     }
 
     private let manager: GamepadManager
+    /// The side whose console or prompt this steers: it reads the controllers placed there. Nil
+    /// reads every controller no stream holds.
+    public var side: UUID?
+    /// While set, only these controllers steer, on whatever side, and none a stream holds: a
+    /// map open for one controller hears only it, and one open for the keyboard none.
+    public var only: Set<Int32>?
     private var pollTimer: Timer?
     /// Whether a pad the poll can read is attached: the two sources `livePads` reads.
     private var padWatch: AnyCancellable?
@@ -167,8 +174,9 @@ public final class GamepadMenuInput {
     /// Shoulder buttons (L1 `false` / R1 `true`) — edge-triggered fast-jump steps, optional per
     /// screen. Unset ⇒ the shoulders do nothing.
     public var onShoulder: ((Bool) -> Void)?
-    /// ☰, the Menu or Start button — edge-triggered. Unset ⇒ it does nothing.
-    public var onMenu: (() -> Void)?
+    /// ☰, the Menu or Start button, with the handle of a controller that pressed it —
+    /// edge-triggered. Unset ⇒ it does nothing.
+    public var onMenu: ((Int32) -> Void)?
 
     /// Dead zone, per stick axis: an axis at or below this in size reads as neutral.
     private let deadzone: Float = 0.5
@@ -230,16 +238,11 @@ public final class GamepadMenuInput {
         wasMenuPressed = false
     }
 
-    /// Reads the live pad fresh every tick (no persistent binding to a specific controller
+    /// Reads the live pads fresh every tick (no persistent binding to a specific controller
     /// needed) — a disconnect/reconnect or a controller switch is just picked up on the next poll.
+    /// A pad a stream hands back changes who steers, so what it holds is adopted.
     private func poll() {
         guard isActive else { return }
-        // A stream in another window owns the pad. What is held when it hands back is adopted.
-        guard !manager.streamOwnsPads else {
-            needsSnapshot = true
-            updateDirection(nil)
-            return
-        }
         let pads = livePads()
         for p in pads where p.pad.pressing && !pressing.contains(p.id) {
             manager.pressed(handle: p.id)
@@ -283,19 +286,29 @@ public final class GamepadMenuInput {
         edge(pad.back, &wasBackPressed) { onBack?() }
         edge(pad.leftShoulder, &wasLeftShoulderPressed) { onShoulder?(false) }
         edge(pad.rightShoulder, &wasRightShoulderPressed) { onShoulder?(true) }
-        edge(pad.menu, &wasMenuPressed) { onMenu?() }
+        let menuBy = steer.first { $0.pad.menu }?.id ?? 0
+        edge(pad.menu, &wasMenuPressed) { onMenu?(menuBy) }
 
         updateDirection(directionFrom(pad))
     }
 
-    /// Every pad this tick, by the player rules' handle. The SC2 reader's pad is one GameController
-    /// cannot see at all, so no device is read twice; the rules do not count it (handle 0).
+    /// Every pad this reads this tick, by the player rules' handle. The SC2 reader's pad is one
+    /// GameController cannot see at all, so no device is read twice; the rules do not count it
+    /// (handle 0), and the window places it as it places any other.
     private func livePads() -> [(id: Int32, pad: Snapshot)] {
+        let sides = manager.sides
+        let reads = { [side, only] (id: Int32) in
+            guard let only else { return sides.menuReads(id, side: side) }
+            return only.contains(id) && sides.stream(holding: id) == nil
+        }
         var pads: [(id: Int32, pad: Snapshot)] = manager.forwarded.compactMap { dc in
-            guard let id = manager.handle(for: dc), let g = dc.controller.extendedGamepad else { return nil }
+            guard let id = manager.handle(for: dc), reads(id),
+                  let g = dc.controller.extendedGamepad else { return nil }
             return (id, Snapshot(g))
         }
-        if let sc2 = manager.sc2MenuState { pads.append((0, Snapshot(sc2: sc2))) }
+        if reads(0), let sc2 = manager.sc2MenuState {
+            pads.append((0, Snapshot(sc2: sc2)))
+        }
         return pads
     }
 

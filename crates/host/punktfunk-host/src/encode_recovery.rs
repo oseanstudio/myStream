@@ -16,9 +16,14 @@ const ENCODE_STALL_WINDOW: Duration = Duration::from_secs(2);
 /// explain past the pipeline `depth`. The window stretches to eight intervals so a low frame
 /// rate cannot false-trip.
 fn encode_stalled(inflight: usize, since_au: Duration, depth: usize, interval: Duration) -> bool {
-    let window = ENCODE_STALL_WINDOW.max(interval * 8);
+    let window = stall_window(interval);
     let backlog = depth + (window.as_secs_f64() / interval.as_secs_f64().max(1e-6)).ceil() as usize;
     inflight > 0 && (since_au >= window || inflight > backlog)
+}
+
+/// How long owed frames may go without an AU before the encoder is reset.
+fn stall_window(interval: Duration) -> Duration {
+    ENCODE_STALL_WINDOW.max(interval * 8)
 }
 
 /// One encode loop's stall watch and in-place reset budget. Poll returning `None` forever
@@ -47,7 +52,8 @@ impl EncoderWatchdog {
         self.last_au_at = Instant::now();
     }
 
-    /// Why the loop should reset its encoder, or `None` while AUs keep coming.
+    /// Why the loop should reset its encoder, or `None` while AUs keep coming: no AU for the
+    /// stall window, or a backlog that window can't explain while AUs still come.
     pub(crate) fn stalled(
         &self,
         inflight: usize,
@@ -56,10 +62,15 @@ impl EncoderWatchdog {
     ) -> Option<String> {
         let since = self.last_au_at.elapsed();
         encode_stalled(inflight, since, depth, interval).then(|| {
-            format!(
-                "no AU for {} ms with {inflight} frame(s) in flight",
-                since.as_millis()
-            )
+            let arm = if since >= stall_window(interval) {
+                format!("no AU for {} ms", since.as_millis())
+            } else {
+                format!(
+                    "a backlog past the stall window, last AU {} ms ago,",
+                    since.as_millis()
+                )
+            };
+            format!("{arm} with {inflight} frame(s) in flight")
         })
     }
 
@@ -87,6 +98,31 @@ impl EncoderWatchdog {
     /// Resets spent since the last AU.
     pub(crate) fn resets(&self) -> u32 {
         self.resets
+    }
+
+    /// One tick's stall rule. `Ok(None)` while `poll_err` is `None` and [`Self::stalled`] holds
+    /// off. Otherwise spend a reset and rebuild `encoder` in place, running `on_reset` before
+    /// its keyframe ask, and return the backoff. `Err` once no reset is left or possible.
+    pub(crate) fn on_stall(
+        &mut self,
+        inflight: usize,
+        interval: Duration,
+        poll_err: Option<anyhow::Error>,
+        encoder: &mut dyn crate::encode::Encoder,
+        on_reset: impl FnOnce(),
+    ) -> anyhow::Result<Option<Duration>> {
+        let why = match (&poll_err, self.stalled(inflight, 1, interval)) {
+            (Some(e), _) => format!("poll failed: {e:#}"),
+            (None, Some(why)) => why,
+            (None, None) => return Ok(None),
+        };
+        let backoff = self
+            .recover(interval, || reset_stalled_encoder(encoder, on_reset))
+            .ok_or_else(|| poll_err.unwrap_or_else(|| anyhow::anyhow!("{why}")))
+            .context("encoder stalled — in-place rebuild unavailable or exhausted")?;
+        tracing::warn!(reset = self.resets, max = MAX_ENCODER_RESETS, %why,
+            "encode stall detected — encoder rebuilt in place, forcing an IDR");
+        Ok(Some(backoff))
     }
 }
 
@@ -285,8 +321,33 @@ impl RebuildBudget {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// Everything `run` logs on this thread, one line per event.
+    pub(crate) fn logged(run: impl FnOnce()) -> String {
+        #[derive(Clone, Default)]
+        struct Lines(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+        impl std::io::Write for Lines {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let lines = Lines::default();
+        let writer = lines.clone();
+        let logs = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::TRACE)
+            .with_ansi(false)
+            .with_writer(move || writer.clone())
+            .finish();
+        tracing::subscriber::with_default(logs, run);
+        let bytes = lines.0.lock().unwrap().clone();
+        String::from_utf8(bytes).expect("log lines are text")
+    }
 
     /// Either arm trips: silence for the window, or a backlog the window cannot explain.
     #[test]
@@ -310,6 +371,27 @@ mod tests {
         assert!(encode_stalled(1, ms(4_000), 1, ms(500)));
     }
 
+    /// A stall's reason names the arm that tripped: silence for the window, or a backlog while
+    /// AUs still come.
+    #[test]
+    fn a_stall_names_what_tripped_it() {
+        let ms = Duration::from_millis;
+        let mut w = EncoderWatchdog::new();
+        let backlog = w.stalled(200, 1, ms(16)).expect("a backlog trips");
+        assert!(
+            backlog.starts_with("a backlog past the stall window"),
+            "{backlog}"
+        );
+        assert!(
+            backlog.ends_with("with 200 frame(s) in flight"),
+            "{backlog}"
+        );
+        w.last_au_at = Instant::now() - ms(2_500);
+        let silence = w.stalled(3, 1, ms(16)).expect("silence trips");
+        assert!(silence.starts_with("no AU for "), "{silence}");
+        assert!(silence.ends_with("with 3 frame(s) in flight"), "{silence}");
+    }
+
     /// Five resets back off 100 ms → 1.6 s (floored at one frame), the sixth ends the
     /// session, a failed in-place reset spends one, and an AU refills the budget.
     #[test]
@@ -328,6 +410,45 @@ mod tests {
             w.stalled(1, 2, ms(16)).is_none(),
             "a reset restarts the watch"
         );
+    }
+
+    /// An encoder that writes what it is asked into `log`.
+    struct Noted(std::sync::Arc<std::sync::Mutex<Vec<&'static str>>>);
+
+    impl crate::encode::Encoder for Noted {
+        fn submit(&mut self, _frame: &crate::capture::CapturedFrame) -> anyhow::Result<()> {
+            Ok(())
+        }
+        fn poll(&mut self) -> anyhow::Result<Option<crate::encode::EncodedFrame>> {
+            Ok(None)
+        }
+        fn flush(&mut self) -> anyhow::Result<()> {
+            Ok(())
+        }
+        fn reset(&mut self) -> bool {
+            self.0.lock().unwrap().push("reset");
+            true
+        }
+        fn request_keyframe(&mut self) {
+            self.0.lock().unwrap().push("keyframe");
+        }
+    }
+
+    /// A quiet tick costs nothing. A stall rebuilds the encoder, runs the caller's hook between
+    /// the rebuild and the keyframe ask, and hands back the backoff.
+    #[test]
+    fn a_stall_rebuilds_then_runs_the_hook_then_asks_for_a_keyframe() {
+        let ms = Duration::from_millis;
+        let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut enc = Noted(log.clone());
+        let mut w = EncoderWatchdog::new();
+        let quiet = w.on_stall(1, ms(16), None, &mut enc, || panic!("no stall"));
+        assert_eq!(quiet.unwrap(), None);
+        let hook = || log.lock().unwrap().push("hook");
+        let backoff = w.on_stall(1, ms(16), Some(anyhow::anyhow!("boom")), &mut enc, hook);
+        assert_eq!(backoff.unwrap(), Some(ms(100)));
+        assert_eq!(*log.lock().unwrap(), ["reset", "hook", "keyframe"]);
+        assert_eq!(w.resets(), 1);
     }
 
     /// A grab hands the ladder the encoder's clocks and folds what the source raised.

@@ -3,72 +3,20 @@
 //! those (`OverlayFrame::rects`); the resize notice covers the window. Platform-free so the Mac
 //! tests prove that reach on a raster and dump each piece.
 //!
-//! On a side of a split window the chrome draws inside that side's part, and [`Roster`] says
-//! what it shows of the players on the side.
+//! On a side of a split window the chrome draws inside that side's part, and
+//! [`crate::roster::Roster`] says what it shows of the players on the side.
 
 use crate::glyphs::pad_icon;
-use crate::theme::{fade, fill, spinner, Fonts, Frame, ERROR, W};
+use crate::theme::{fill, spinner, Fonts, Frame, ERROR, W};
 use crate::widgets::notice::{self, Notice, Stand};
 use crate::widgets::sheet::{self, Sheet};
 use crate::widgets::{Lead, Look, Mark, Pill, Size, Tag, Trail};
 use punktfunk_core::config::GamepadPref;
 use punktfunk_core::hud::{HudCorner, HudLine, Role};
 use skia_safe::{Canvas, Color4f, IRect, RRect, Rect, RoundOut};
-use std::time::{Duration, Instant};
 
 /// The card that says a side lost its last controller, dp wide.
 const LOST_W: f64 = 400.0;
-
-/// What a side's chrome shows of the players on it.
-#[derive(Clone, Copy, PartialEq, Debug, Default)]
-pub(crate) enum Shows {
-    #[default]
-    Nothing,
-    /// Their tags, until this instant.
-    Tags { until: Instant },
-    /// The side's last controller left it.
-    Lost,
-}
-
-/// What shows once the side's players went from `was` to `now` at `at`. A change shows the
-/// tags for a toast's life; a change to nobody shows the loss until someone comes.
-pub(crate) fn step(shows: Shows, was: &[u8], now: &[u8], at: Instant) -> Shows {
-    match shows {
-        _ if was != now && now.is_empty() => Shows::Lost,
-        _ if was != now => Shows::Tags {
-            until: at + Duration::from_secs_f64(fade::NOTICE_LIFE),
-        },
-        Shows::Tags { until } if at >= until => Shows::Nothing,
-        shows => shows,
-    }
-}
-
-/// The player numbers on a side, connected ones only, and what its chrome shows of them.
-#[derive(Default)]
-pub(crate) struct Roster {
-    on: Vec<u8>,
-    pub shows: Shows,
-}
-
-impl Roster {
-    /// The side's players are `now`, at `at`.
-    pub(crate) fn set(&mut self, now: &[u8], at: Instant) {
-        self.shows = step(self.shows, &self.on, now, at);
-        if self.on != now {
-            self.on = now.to_vec();
-        }
-    }
-
-    /// The tags to draw at `at`, and whether the side lost its last controller.
-    pub(crate) fn shown(&mut self, at: Instant) -> (&[u8], bool) {
-        self.shows = step(self.shows, &self.on, &self.on, at);
-        match self.shows {
-            Shows::Nothing => (&[], false),
-            Shows::Tags { .. } => (&self.on, false),
-            Shows::Lost => (&[], true),
-        }
-    }
-}
 
 /// Chrome metrics in px at 100 % (96 dpi). Multiply by the display scale: the overlay
 /// is 1:1 in physical pixels, so an unscaled 14 px OSD is half-size on a 200 % panel.
@@ -99,8 +47,10 @@ pub(crate) struct Hud<'a> {
     pub pill: Option<&'a str>,
     /// Each held number with the seconds its place still waits.
     pub held: &'a [(u8, u32)],
-    /// The side's players, as tags on a chip beside `pad`'s silhouette; empty draws no chip.
+    /// The side's players, as tags on a chip beside `pad`'s silhouette, at `tags_alpha`;
+    /// empty draws no chip.
     pub tags: &'a [u8],
+    pub tags_alpha: f32,
     pub pad: GamepadPref,
     /// The side lost its last controller: a card over the dimmed part says so.
     pub lost: bool,
@@ -134,9 +84,6 @@ pub(crate) fn draw_hud(
     // top right: never under the panel or the bottom pill, even at stats Off. A host
     // mute stands; the player's own switches say so for a moment and go.
     let left = hud.stats.is_some() && hud.stats_corner == HudCorner::TopRight;
-    let mut pill = |p: Pill, row: usize, left: bool| {
-        drawn.push(corner_pill(canvas, ui, fonts, p, (width, row, left), scale));
-    };
     let mut row = 0;
     // The players' chip stands top-left, else heads the stack where the panel holds that corner.
     if !hud.tags.is_empty() {
@@ -145,20 +92,14 @@ pub(crate) fn draw_hud(
             .lead(Lead::Mark(Mark::Pad(pad_icon(hud.pad))))
             .trail(Trail::Tags(&tags));
         let corner_free = hud.stats.is_none_or(|_| hud.stats_corner.bottom());
-        match corner_free {
-            true => pill(chip, 0, true),
-            false => {
-                pill(chip, 0, left);
-                row = 1;
-            }
-        }
+        let faded = ui.dim(hud.tags_alpha);
+        let at = (width, 0, corner_free || left);
+        drawn.push(corner_pill(canvas, &faded, fonts, chip, at, scale));
+        row = usize::from(!corner_free);
     }
     let mut pill = |text: &str, lead: Lead, row: usize| {
-        pill(
-            Pill::new(Size::Chip, Look::Video, text).lead(lead),
-            row,
-            left,
-        );
+        let p = Pill::new(Size::Chip, Look::Video, text).lead(lead);
+        drawn.push(corner_pill(canvas, ui, fonts, p, (width, row, left), scale));
     };
     let dot = |on: bool| match on {
         true => Lead::Mark(Mark::Dot(ERROR)),
@@ -558,6 +499,7 @@ mod tests {
                                 pill: None,
                                 held: &[],
                                 tags: &[],
+                                tags_alpha: 1.0,
                                 pad: GamepadPref::Auto,
                                 lost: false,
                             };
@@ -603,6 +545,7 @@ mod tests {
                                 &[]
                             },
                             tags: if size == SIZES[0] { &[1, 3] } else { &[] },
+                            tags_alpha: 1.0,
                             pad: GamepadPref::Auto,
                             lost: false,
                         };
@@ -630,6 +573,7 @@ mod tests {
                 pill: None,
                 held,
                 tags: &[],
+                tags_alpha: 1.0,
                 pad: GamepadPref::Auto,
                 lost: false,
             };
@@ -719,6 +663,7 @@ mod tests {
                     pill: Some(&hint),
                     held: &[(2, 272)],
                     tags: &[1, 3, 4],
+                    tags_alpha: 1.0,
                     pad: GamepadPref::Auto,
                     lost: true,
                 };
@@ -741,48 +686,6 @@ mod tests {
                 }
             }
         });
-    }
-
-    /// A change of who is on a side shows their tags for a toast's life; a change to nobody
-    /// shows the loss until someone comes.
-    #[test]
-    fn a_change_of_players_shows_their_tags_for_a_while() {
-        use Shows::{Lost, Nothing};
-        let t0 = Instant::now();
-        let life = Duration::from_secs_f64(fade::NOTICE_LIFE);
-        let tags = Shows::Tags { until: t0 + life };
-        let old = Shows::Tags { until: t0 };
-        // What shows, the players before and after, when, and what shows then.
-        type Row<'a> = (&'a str, Shows, &'a [u8], &'a [u8], Instant, Shows);
-        let rows: [Row; 11] = [
-            ("a player comes", Nothing, &[], &[1], t0, tags),
-            ("a second one joins", Nothing, &[1], &[1, 2], t0, tags),
-            ("one moves away", Nothing, &[1, 2], &[2], t0, tags),
-            ("a change starts the time again", old, &[1], &[2], t0, tags),
-            (
-                "the tags stay their time",
-                tags,
-                &[1],
-                &[1],
-                t0 + life / 2,
-                tags,
-            ),
-            ("and go after it", tags, &[1], &[1], t0 + life, Nothing),
-            ("the last one goes", tags, &[1], &[], t0, Lost),
-            ("the loss stands", Lost, &[], &[], t0 + life * 10, Lost),
-            ("someone comes", Lost, &[], &[2], t0, tags),
-            ("nobody changes", Nothing, &[1], &[1], t0, Nothing),
-            ("a side nobody was on", Nothing, &[], &[], t0, Nothing),
-        ];
-        for (what, shows, was, now, at, want) in rows {
-            assert_eq!(step(shows, was, now, at), want, "{what}");
-        }
-        let mut roster = Roster::default();
-        roster.set(&[3, 1], t0);
-        assert_eq!(roster.shown(t0), (&[3, 1][..], false), "the side's numbers");
-        assert_eq!(roster.shown(t0 + life), (&[][..], false));
-        roster.set(&[], t0 + life);
-        assert_eq!(roster.shown(t0 + life * 2), (&[][..], true));
     }
 
     /// The resize spinner reads light over the scrim: it takes no palette, a pale one
@@ -856,6 +759,7 @@ mod tests {
             pill: Some(&hint),
             held: &[(2, 272)],
             tags: &[],
+            tags_alpha: 1.0,
             pad: GamepadPref::Auto,
             lost: false,
         };
@@ -880,6 +784,7 @@ mod tests {
             pill: None,
             held: &[(2, 272)],
             tags: &[],
+            tags_alpha: 1.0,
             pad: GamepadPref::Auto,
             lost: false,
         };

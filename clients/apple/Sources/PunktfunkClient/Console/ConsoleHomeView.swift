@@ -34,10 +34,12 @@ struct ConsoleHomeView: View {
     let connectShelf: (LibraryTarget) -> Void
     let wakeOnly: (StoredHost) -> Void
     /// The console asked to quit: a Mac's exit question answered yes, or a Back the console
-    /// did not take. Only a Mac acts on it (`ContentView.quitApp`).
+    /// did not take. Only a Mac acts on it (`SideView.quitApp`).
     var onQuit: () -> Void = {}
     /// The host parked the connect for its operator; the console draws the wait.
     var awaitingApproval = false
+    /// The window's sides, where the device offers more than one.
+    var sides: WindowSides?
 
     @State private var console: ConsoleModel?
 
@@ -46,6 +48,7 @@ struct ConsoleHomeView: View {
             .ignoresSafeArea()
             .onAppear(perform: start)
             .onDisappear {
+                if let console { sides?.consoleLeft(console, on: model.side) }
                 console?.detach()
                 console = nil
             }
@@ -119,6 +122,7 @@ struct ConsoleHomeView: View {
             return
         }
         built.attach()
+        if let sides { built.join(sides, side: model.side) }
         console = built
         // Set while the console was off screen: a session that just ended says why here, since
         // `onChange` never sees a value that was already there at mount.

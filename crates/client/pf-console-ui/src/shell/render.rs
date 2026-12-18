@@ -7,7 +7,7 @@ use crate::library::LibraryShared;
 use crate::model::HostRow;
 use crate::screens::{Bg, Ctx, Screen};
 use crate::theme::{
-    fade, scale_for, space, Fonts, Frame, Styled, Tone, Type, EDGE_INSET, HALF_CAP, W,
+    fade, scale_for, sized, space, Fonts, Frame, Styled, Tone, Type, EDGE_INSET, HALF_CAP, W,
 };
 use crate::widgets::{
     tag, text_tab, tray, Lead, Look, Mark, Pill, Size, Tag, Toward, Trail, TAG_ON_CARD,
@@ -129,7 +129,7 @@ impl Shell {
         }
     }
 
-    /// The compact map over the whole `w` × `h` window, at the scale of its height.
+    /// The compact map over the whole `w` × `h` window, at the console's scale for its height.
     pub(crate) fn draw_map(
         &mut self,
         canvas: &Canvas,
@@ -139,7 +139,7 @@ impl Shell {
         fonts: &Fonts,
         pads: &[PadInfo],
     ) {
-        let k = scale_for(f64::from(h));
+        let k = sized(scale_for(f64::from(h)), f64::from(h), self.ui_size());
         let area = Rect::from_wh(w as f32, h as f32);
         let dt = self
             .last_frame
@@ -147,7 +147,30 @@ impl Shell {
         map.draw(canvas, &self.ui, fonts, area, pads, k, dt);
     }
 
-    /// This console's open map over its stream, in a `w` × `h` part at the scale of its height.
+    /// `compact`, else this console's open map, alone in a `w` × `h` canvas at the scale of its
+    /// height, ticking this console's clock as a frame does. `false` with no map to draw.
+    pub(crate) fn draw_map_alone(
+        &mut self,
+        canvas: &Canvas,
+        compact: Option<&mut crate::Map>,
+        (w, h): (u32, u32),
+        fonts: &Fonts,
+        pads: &[PadInfo],
+    ) -> bool {
+        let now = Instant::now();
+        let dt = (self.last_frame.replace(now))
+            .map_or(0.0, |t| (now - t).as_secs_f64().clamp(0.0, 0.05));
+        let Some(map) = compact.or(self.map.as_mut()) else {
+            return false;
+        };
+        let k = scale_for(f64::from(h));
+        let area = Rect::from_wh(w as f32, h as f32);
+        map.draw(canvas, &self.ui, fonts, area, pads, k, dt);
+        true
+    }
+
+    /// This console's open map over its stream, in a `w` × `h` part at the console's scale for
+    /// its height.
     /// `false` while no map is open.
     #[cfg(all(any(target_os = "linux", windows), feature = "vulkan-overlay"))]
     pub(crate) fn draw_own_map(
@@ -158,10 +181,10 @@ impl Shell {
         fonts: &Fonts,
         pads: &[PadInfo],
     ) -> bool {
+        let k = sized(scale_for(f64::from(h)), f64::from(h), self.ui_size());
         let Some(map) = &mut self.map else {
             return false;
         };
-        let k = scale_for(f64::from(h));
         let area = Rect::from_wh(w as f32, h as f32);
         let dt = self
             .last_frame
@@ -173,7 +196,8 @@ impl Shell {
     /// One frame on the canvas as the caller placed and clipped it. The backdrop paints the
     /// viewport's full size; chrome and content lay out inside the insets by one canvas
     /// translate — screens never see insets. `k` is `viewport.scale`, else [`scale_for`] the
-    /// full height. A band's copy of the surface stays inside the canvas's clip.
+    /// full height, [`sized`] by [`Shell::ui_size`]. A band's copy of the surface stays inside
+    /// the canvas's clip.
     fn draw_in(
         &mut self,
         canvas: &Canvas,
@@ -237,7 +261,8 @@ impl Shell {
         let ins = viewport.insets;
         // Scale from FULL height even under insets: a landscape cutout is a side
         // inset and must not shrink type.
-        let k = viewport.scale.unwrap_or_else(|| scale_for(full_h));
+        let base = viewport.scale.unwrap_or_else(|| scale_for(full_h));
+        let k = sized(base, full_h, self.ui_size());
         // Layout origin is the safe-area top-left. Pointers enter the same space
         // via `last_insets` in `Shell::pointer`.
         let (w, h) = (
@@ -548,7 +573,8 @@ pub(super) fn pill_id(tab: Tab) -> Id {
 /// pad's Back is on the pad. A remote has none of these, so it shows no bar. A keyboard
 /// keeps Back: for a mouse the legend is the only exit. So does a device keyed as a remote
 /// with no Back button to press (`no_back_button`): a tap on the legend is its way back. Where
-/// the host splits the screen (`map`), a pad's ☰ opens the map, and the legend says so last.
+/// the host splits the screen (`map`), the legend ends on ☰, the map: a pad's button, or a
+/// keyboard's click.
 fn shortcuts(
     hints: Vec<Hint>,
     glyphs: GlyphStyle,
@@ -580,7 +606,7 @@ fn shortcuts(
             Hint::new(HintKey::Shoulders, pf_l10n::console::console_hint_tabs()),
         );
     }
-    if map && glyphs != GlyphStyle::Keyboard {
+    if map {
         kept.push(Hint::new(
             HintKey::Menu,
             pf_l10n::console::console_map_title(),
@@ -921,9 +947,10 @@ mod glyph_style_tests {
         );
     }
 
-    /// Where the host splits the screen a pad's legend ends on ☰, the map. A keyboard has no ☰.
+    /// Where the host splits the screen the legend ends on ☰, the map, for a pad and for a
+    /// keyboard, whose mouse clicks it.
     #[test]
-    fn a_pad_legend_offers_the_map_where_the_screen_splits() {
+    fn the_legend_offers_the_map_where_the_screen_splits() {
         let last = |glyphs, map| {
             shortcuts(Vec::new(), glyphs, false, false, map)
                 .last()
@@ -931,7 +958,8 @@ mod glyph_style_tests {
         };
         assert_eq!(last(GlyphStyle::Letters, true), Some(HintKey::Menu));
         assert_eq!(last(GlyphStyle::Letters, false), None);
-        assert_eq!(last(GlyphStyle::Keyboard, true), None);
+        assert_eq!(last(GlyphStyle::Keyboard, true), Some(HintKey::Menu));
+        assert_eq!(last(GlyphStyle::Keyboard, false), None);
     }
 
     /// Which platforms' devices have a Back button, in [`Platform::ALL`]'s order.
