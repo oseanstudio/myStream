@@ -45,6 +45,8 @@ pub fn ten_bit_input(format: pf_frame::PixelFormat, negotiated_depth: u8) -> boo
 /// so each keyframe carries VPS/SPS/PPS.
 pub struct EncodedFrame {
     pub data: Vec<u8>,
+    /// Every Linux backend echoes the stamp of the frame it encodes, as submitted: a VR
+    /// session finds the frame's render pose by it.
     pub pts_ns: u64,
     /// IDR; sets the SOF/keyframe wire flags.
     pub keyframe: bool,
@@ -281,6 +283,12 @@ pub trait Encoder: Send {
     /// backend whose switch is a flag.
     fn hold_to_one(&mut self, on: bool) {
         self.set_pipelined(!on);
+    }
+    /// Whether the encoder has room for another frame. While it has none, the native
+    /// stream's first screen polls, then skips the tick. Its further screens and GameStream
+    /// submit without asking. Default: always room.
+    fn can_submit(&self) -> bool {
+        true
     }
     /// The loop's wake for a pipelined access unit: the backend calls it, from any thread,
     /// once [`poll`](Self::poll) would return that AU, so the loop collects it between ticks.

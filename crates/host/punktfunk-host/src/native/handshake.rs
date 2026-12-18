@@ -506,8 +506,10 @@ pub(super) struct Negotiated {
     pub(super) features: punktfunk_core::quic::v2::features::FeatureSet,
     /// The profile this session plays as; `ServerHello` echoed its id.
     pub(super) resolved: crate::profiles::Resolved,
-    /// The client asked for a game, and joining a shared screen dropped it.
+    /// The client asked for a game, and joining a shared screen or a VR session dropped it.
     pub(super) launch_dropped: bool,
+    /// The VR session the `ServerHello` answered ([`open_vr`]).
+    pub(super) vr: Option<super::stream::vr::VrSession>,
 }
 
 /// How long the host holds the connection after a `Redirect` or a `Rollover` for the client to
@@ -577,6 +579,8 @@ pub(super) struct Negotiation<'a> {
     pub(super) knobs: SessionKnobs,
     /// The `ServerHello`'s answer to the device's offered pin.
     pub(super) rollover: Option<[u8; 32]>,
+    /// The VR driver socket, on a host started with `PUNKTFUNK_VR=1`.
+    pub(super) vr: Option<&'a Arc<super::stream::vr::VrHost>>,
 }
 
 /// Everything the handshake settled, built once by [`negotiate`] and handed on as an `Arc`: the
@@ -668,34 +672,76 @@ pub(super) async fn negotiate(
     recv: &mut super::link::CtlReader,
 ) -> Result<Negotiated> {
     let mut hello = n.first.hello.clone();
-    // The encoder this handshake advertises and the session keeps; `resolved` is the profile.
+    // Linux: the GPU this connect most likely lands on, a dedicated launch's or the desktop's.
+    // The route settles it below.
+    #[cfg(target_os = "linux")]
+    let mut encoder = {
+        let spawns = matches!(n.source, Punktfunk1Source::Virtual)
+            && !super::plays_seat_mode()
+            && dedicated_launch(&n, &hello);
+        tokio::task::spawn_blocking(move || {
+            crate::session_gpu::observe_live();
+            crate::session_gpu::encoder_on(spawns)
+        })
+        .await
+        .context("session GPU task")?
+    };
+    #[cfg(not(target_os = "linux"))]
     let encoder = crate::encode::resolve();
     // Pairing ran before this future: a client here is paired, or the host is `--open`.
-    let codec = pick_codec(&hello, &encoder)?;
+    let codec = pick_codec(&hello, encoder.wire_caps(), encoder.pinned_codec())?;
     settle_bitrate(&mut hello, codec);
     cap_mode(&n, &mut hello, codec);
     // The client's own intent, at the mode it gets before a join hands it the owner's.
     let asked = Intent::at_hello(hello.mode, n.first.view, &Tenure::of(None, false), codec);
     let asked_launch = hello.launch.is_some();
-    let (joined, reservation) = admit_mode(&n, &mut hello, codec, asked.view()).await?;
+    preempt_own(&n).await;
+    // A VR session takes no display: no admission, no compositor, no screen.
+    let vr = open_vr(&n, &mut hello, codec)?;
+    let (joined, reservation) = match vr {
+        Some(_) => (None, None),
+        None => {
+            let (joined, reservation) = admit_mode(&n, &mut hello, codec, asked.view()).await?;
+            (joined, Some(reservation))
+        }
+    };
     let launch_dropped = asked_launch && hello.launch.is_none();
 
     crate::encode::validate_dimensions(codec, hello.mode.width, hello.mode.height)
         .context("client-requested mode")?;
     crate::encode::validate_refresh(hello.mode.refresh_hz).context("client-requested mode")?;
 
-    let (mut compositor, mut gamescope_route) = negotiate_compositor(&n, &hello).await?;
+    let (mut compositor, mut gamescope_route) = match vr {
+        Some(_) => (None, None),
+        None => negotiate_compositor(&n, &hello).await?,
+    };
     // A joiner streams the owner's display, so it runs on the owner's compositor and route.
     if let Some((d, _)) = joined.as_ref().filter(|(d, _)| d.compositor.is_some()) {
         compositor = d.compositor;
         gamescope_route = d.route.clone();
+    }
+    // The route's GPU encodes when it can encode the codec picked; else the guard copies.
+    #[cfg(target_os = "linux")]
+    if compositor.is_some() {
+        let routed = crate::session_gpu::encoder_for(compositor, gamescope_route.as_ref());
+        if routed.wire_caps() & codec.bit() != 0 {
+            encoder = routed;
+        } else {
+            tracing::warn!(
+                ?codec,
+                "the session's GPU can't encode the codec picked; the GPU that offered it encodes"
+            );
+        }
     }
     let SessionScreen {
         wanted,
         echo: screen,
         topology,
         role,
-    } = session_screen(&n, joined.is_some(), compositor).await?;
+    } = match vr {
+        Some(_) => SessionScreen::default(),
+        None => session_screen(&n, joined.is_some(), compositor).await?,
+    };
     let fit = punktfunk_core::video_fit::VideoFit::from_wire(hello.video_fit);
     let tenure = Tenure::of(
         joined.as_ref().map(|(_, view)| (fit, *view)),
@@ -826,7 +872,8 @@ pub(super) async fn negotiate(
     terms.cursor_forward = welcome.host_caps & punktfunk_core::quic::HOST_CAP_CURSOR != 0;
     terms.audio_kbps = audio_reserved_kbps(&welcome);
     let terms = Arc::new(terms);
-    let server_hello = server_hello(&n, &terms, welcome);
+    let (answer, vr) = vr.unzip();
+    let server_hello = server_hello(&n, &terms, welcome, answer);
     let host_link = crate::telemetry::net_health::host_link(
         n.conn.local_ip(),
         n.conn.v2().map(|v2| &*v2.media_socket),
@@ -851,10 +898,11 @@ pub(super) async fn negotiate(
         probe_only: n.first.probe_only,
         host_link,
         prep,
-        reservation: std::sync::Mutex::new(Some(reservation)),
+        reservation: std::sync::Mutex::new(reservation),
         features: server_hello.features,
         resolved: n.resolved,
         launch_dropped,
+        vr,
     })
 }
 
@@ -1124,7 +1172,12 @@ fn can_leave_gamescope() -> bool {
 /// The `ServerHello` around `welcome`. Settles the session's media suite, which keys the media,
 /// offers the native features this session can run, states its screen and role, and tells a
 /// joiner its screen is shared.
-fn server_hello(n: &Negotiation<'_>, t: &SessionTerms, welcome: Welcome) -> ServerHello {
+fn server_hello(
+    n: &Negotiation<'_>,
+    t: &SessionTerms,
+    welcome: Welcome,
+    vr: Option<punktfunk_core::quic::v2::vr::VrAnswer>,
+) -> ServerHello {
     // A browser's media goes unsealed, inside WebTransport's own encryption.
     let suite = (!n.conn.is_web()).then_some(if t.chacha {
         punktfunk_core::crypto::MediaSuite::ChaCha20Poly1305
@@ -1163,6 +1216,11 @@ fn server_hello(n: &Negotiation<'_>, t: &SessionTerms, welcome: Welcome) -> Serv
     if !n.conn.is_web() {
         offered = offered.with(punktfunk_core::quic::v2::registry::FEATURE_PCM_PARTS);
     }
+    // The bit and the answer go together: a client refuses the bit without one.
+    if vr.is_some() {
+        offered = offered.with(punktfunk_core::quic::v2::registry::FEATURE_VR);
+    }
+    let features = n.first.features.intersect(offered);
     ServerHello {
         // The picture the Welcome's rate was priced at.
         picture: t.intent.picture().wire(welcome.mode),
@@ -1170,9 +1228,9 @@ fn server_hello(n: &Negotiation<'_>, t: &SessionTerms, welcome: Welcome) -> Serv
         session_id: session.session_id,
         clock_origin_ns: session.clock.origin_ns(),
         suite,
-        features: n.first.features.intersect(offered),
+        features,
         rollover: n.rollover,
-        vr: None,
+        vr: vr.filter(|_| features.has(punktfunk_core::quic::v2::registry::FEATURE_VR)),
         profile: Some(n.resolved.id.clone()),
         screen: if t.tenure.join_live() {
             Some(ScreenEcho::Shared)
@@ -1239,13 +1297,12 @@ async fn wait_released_within(
     }
 }
 
-/// `encoder`'s codecs ∩ client advertised, honoring preference. A client with no preference
-/// takes the Encoder row's pinned codec. A software host is H.264-only — refuse rather than
-/// send a stream an HEVC-only client cannot decode.
-fn pick_codec(hello: &Hello, encoder: &crate::encode::Resolved) -> Result<crate::encode::Codec> {
-    let host_codecs = encoder.wire_caps();
+/// `host_codecs` ∩ client advertised, honoring preference. A client with no preference takes the
+/// Encoder row's `pinned` codec. A software host is H.264-only — refuse rather than send a
+/// stream an HEVC-only client cannot decode.
+fn pick_codec(hello: &Hello, host_codecs: u8, pinned: u8) -> Result<crate::encode::Codec> {
     let wish = match hello.preferred_codec {
-        CodecPreference::None => CodecPreference::from_byte(encoder.pinned_codec()),
+        CodecPreference::None => CodecPreference::from_byte(pinned),
         asked => asked,
     };
     let codec =
@@ -1386,27 +1443,13 @@ fn game_override_terms(
     (mode, caps, o.gamepad_pref().unwrap_or(pad))
 }
 
-/// Mode-conflict before Welcome: stop this client's own earlier sessions, which skip their
-/// drain, then join, steal or refuse a live one; a join inside another connect's bring-up waits
-/// for it ([`JOIN_WAIT`](crate::vdisplay::admission::JOIN_WAIT)). `Some` = joined: the owner's
-/// display and the size this client shows it at, its kept `view` or else the mode it asked for.
-/// Same-client reconnect never conflicts. The reservation is this connect's place in the live
-/// set from here on: a later client conflicts with it, and a steal raises this session's `stop`.
-async fn admit_mode(
-    n: &Negotiation<'_>,
-    hello: &mut Hello,
-    codec: crate::encode::Codec,
-    view: Option<(u32, u32)>,
-) -> Result<(
-    Option<(crate::vdisplay::admission::LiveDisplay, (u32, u32))>,
-    crate::vdisplay::admission::Reservation,
-)> {
-    use crate::vdisplay::admission::{admit, preempt_resumed, preempt_same_identity, Admission};
+/// Stop this client's own earlier sessions, which skip their drain: its prior one (QUIC idle has
+/// not fired), and on `punktfunk/2` the exact one a `resume` names. Waits for their release, so
+/// this reconnect reuses the kept display, or the VR driver's slot. Runs before this connect
+/// registers, so it never stops itself.
+async fn preempt_own(n: &Negotiation<'_>) {
+    use crate::vdisplay::admission::{preempt_resumed, preempt_same_identity};
     let peer_fp = n.conn.peer_fingerprint();
-
-    // Own prior session (QUIC idle has not fired), and on `punktfunk/2` the exact session a
-    // `resume` names. Supersede them and wait for their release, so this reconnect reuses the
-    // kept display. Runs before we register, so we never stop ourselves.
     let mut own_zombies = preempt_same_identity(peer_fp);
     if let Some(id) = n.first.resume {
         for s in preempt_resumed(id, peer_fp) {
@@ -1423,7 +1466,78 @@ async fn admit_mode(
         crate::vdisplay::admission::supersede(&own_zombies);
         wait_released(&own_zombies).await;
     }
+    let Some((host, stop)) =
+        n.vr.and_then(|host| Some((host, host.preempt(peer_fp, n.first.resume)?)))
+    else {
+        return;
+    };
+    tracing::info!("reconnect: preempting this client's own vr session so the driver is reused");
+    let deadline = tokio::time::Instant::now() + RELEASE_CAP;
+    while host.holds(&stop) && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+}
 
+/// The VR session `n` asks for at `hello`'s mode, both eyes side by side, opened on the driver.
+/// Only for a client that sets the VR bit and describes its headset, on the native plane (a
+/// browser has no headset) and not for a probe. The mode is checked for `codec` before the
+/// driver allocates a buffer: a mode no encoder takes is a refused connect. `hello` then holds
+/// 8-bit SDR and no launch. `None` is a plain session.
+fn open_vr(
+    n: &Negotiation<'_>,
+    hello: &mut Hello,
+    codec: crate::encode::Codec,
+) -> Result<
+    Option<(
+        punktfunk_core::quic::v2::vr::VrAnswer,
+        super::stream::vr::VrSession,
+    )>,
+> {
+    let asked = n
+        .first
+        .features
+        .has(punktfunk_core::quic::v2::registry::FEATURE_VR);
+    let headset = n.first.vr.as_ref().filter(|_| asked);
+    let (Some(host), Some(headset)) = (n.vr, headset) else {
+        return Ok(None);
+    };
+    if n.conn.is_web() || n.first.probe_only {
+        return Ok(None);
+    }
+    let mode = hello.mode;
+    crate::encode::validate_dimensions(codec, mode.width, mode.height)
+        .context("client-requested vr mode")?;
+    crate::encode::validate_refresh(mode.refresh_hz).context("client-requested vr mode")?;
+    let holder = super::stream::vr::VrHolder {
+        identity: n.conn.peer_fingerprint(),
+        session: n.conn.v2_session().session_id,
+        stop: n.stop.clone(),
+    };
+    let Some(opened) = host.open(headset, mode, &n.conn.v2_session().clock, holder) else {
+        return Ok(None);
+    };
+    hello.video_caps &= !punktfunk_core::quic::VIDEO_CAP_HDR;
+    hello.launch = None;
+    Ok(Some(opened))
+}
+
+/// Mode-conflict before Welcome, once [`preempt_own`] ran: join, steal or refuse a live session;
+/// a join inside another connect's bring-up waits for it
+/// ([`JOIN_WAIT`](crate::vdisplay::admission::JOIN_WAIT)). `Some` = joined: the owner's display
+/// and the size this client shows it at, its kept `view` or else the mode it asked for.
+/// Same-client reconnect never conflicts. The reservation is this connect's place in the live
+/// set from here on: a later client conflicts with it, and a steal raises this session's `stop`.
+async fn admit_mode(
+    n: &Negotiation<'_>,
+    hello: &mut Hello,
+    codec: crate::encode::Codec,
+    view: Option<(u32, u32)>,
+) -> Result<(
+    Option<(crate::vdisplay::admission::LiveDisplay, (u32, u32))>,
+    crate::vdisplay::admission::Reservation,
+)> {
+    use crate::vdisplay::admission::{admit, Admission};
+    let peer_fp = n.conn.peer_fingerprint();
     let mode = (hello.mode.width, hello.mode.height, hello.mode.refresh_hz);
     // `join` may wait out another connect's bring-up: off the runtime's workers.
     let stop = n.stop.clone();
@@ -1615,7 +1729,6 @@ async fn negotiate_compositor(
     Option<crate::vdisplay::Compositor>,
     Option<crate::vdisplay::GamescopeRoute>,
 )> {
-    let (client, profile) = (n.conn.peer_fingerprint(), &n.resolved);
     // Resolve now so Welcome reports the backend we will drive. Synthetic has no compositor.
     // Blocking probes → spawn_blocking.
     let compositor = match n.source {
@@ -1632,24 +1745,7 @@ async fn negotiate_compositor(
                 );
             }
             let pref = game_mode.unwrap_or(hello.compositor);
-            // Dedicated gamescope only if the launch id resolves to a command; an unknown id
-            // must not spawn a blank "sleep infinity" gamescope. `launch_is_resolvable`, not
-            // `resolve_launch`: a plugin command is loopback I/O and this is the async path.
-            // A seat profile's bare connect opens its home, which is a launch too.
-            let has_resolvable_launch = hello
-                .launch
-                .as_deref()
-                .is_some_and(crate::library::launch_is_resolvable)
-                || (hello.launch.is_none() && super::opens_big_picture(profile));
-            let seat_profile =
-                matches!(profile.os_account, crate::profiles::OsAccount::Seat { .. });
-            // Game Mode is the box's own session, never a dedicated spawn.
-            let dedicated = game_mode.is_none()
-                && crate::vdisplay::wants_dedicated_game_session(
-                    has_resolvable_launch,
-                    client,
-                    seat_profile,
-                );
+            let dedicated = dedicated_launch(n, hello);
             Some(
                 tokio::task::spawn_blocking(move || {
                     resolve_compositor(pref, dedicated, true, true)
@@ -1673,6 +1769,27 @@ async fn negotiate_compositor(
         let _ = tokio::time::timeout(std::time::Duration::from_millis(500), asked).await;
     }
     Ok((compositor, gamescope_route))
+}
+
+/// Whether a virtual-display connect gets a dedicated gamescope. Only a launch id that resolves
+/// to a command does: an unknown id must not spawn a blank "sleep infinity" gamescope.
+/// `launch_is_resolvable`, not `resolve_launch`: a plugin command is loopback I/O and this is
+/// the async path. A seat profile's bare connect opens its home, which is a launch too. Game
+/// Mode is the box's own session, never a dedicated spawn.
+fn dedicated_launch(n: &Negotiation<'_>, hello: &Hello) -> bool {
+    let profile = &n.resolved;
+    let has_resolvable_launch = hello
+        .launch
+        .as_deref()
+        .is_some_and(crate::library::launch_is_resolvable)
+        || (hello.launch.is_none() && super::opens_big_picture(profile));
+    let seat_profile = matches!(profile.os_account, crate::profiles::OsAccount::Seat { .. });
+    game_mode_pref(hello.launch.as_deref()).is_none()
+        && crate::vdisplay::wants_dedicated_game_session(
+            has_resolvable_launch,
+            n.conn.peer_fingerprint(),
+            seat_profile,
+        )
 }
 
 /// What a Game Mode tile connect ([`crate::library::GAME_MODE_ID`]) asks for: gamescope, which

@@ -69,6 +69,7 @@ on:
     # The crate lines are the Windows host + tray build closure. scripts/ci/check-workflow-paths.py
     # fails CI when one is missing, in either leg.
     paths:
+      - 'crates/client/pf-psvr2/**'
       - 'crates/client/punktfunk-ffi/**'
       - 'crates/codec/libvpl-sys/**'
       - 'crates/codec/pf-bitstream/**'
@@ -98,6 +99,7 @@ on:
       - 'crates/host/pf-seat-keeper/**'
       - 'crates/host/pf-seats/**'
       - 'crates/host/pf-vdisplay/**'
+      - 'crates/host/pf-vr/**'
       - 'crates/host/pf-win-display/**'
       - 'crates/host/pf-zerocopy/**'
       - 'crates/host/punktfunk-capture-worker/**'
@@ -118,6 +120,7 @@ on:
   # code meets a compiler before merge.
   pull_request:
     paths:
+      - 'crates/client/pf-psvr2/**'
       - 'crates/client/punktfunk-ffi/**'
       - 'crates/codec/libvpl-sys/**'
       - 'crates/codec/pf-bitstream/**'
@@ -147,6 +150,7 @@ on:
       - 'crates/host/pf-seat-keeper/**'
       - 'crates/host/pf-seats/**'
       - 'crates/host/pf-vdisplay/**'
+      - 'crates/host/pf-vr/**'
       - 'crates/host/pf-win-display/**'
       - 'crates/host/pf-zerocopy/**'
       - 'crates/host/punktfunk-capture-worker/**'
