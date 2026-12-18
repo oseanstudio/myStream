@@ -55,7 +55,7 @@ struct StreamHUDView: View {
                 ForEach(Array(model.hudLines.enumerated()), id: \.offset) { _, line in
                     Text(line.text)
                         .font(hudFont(.caption))
-                        .foregroundStyle(style(line.role))
+                        .foregroundStyle(line.role.style)
                 }
             }
         }
@@ -87,7 +87,7 @@ struct StreamHUDView: View {
             ForEach(Array(model.hudLines.dropFirst().enumerated()), id: \.offset) { _, line in
                 Text(line.text)
                     .font(hudFont(.caption2))
-                    .foregroundStyle(style(line.role))
+                    .foregroundStyle(line.role.style)
             }
             // Capture hint, shown only until input is captured. The RELEASE shortcut is not
             // surfaced here (it lives on the Stream menu), keeping the HUD uncluttered. Both
@@ -161,15 +161,6 @@ struct StreamHUDView: View {
         return .system(size: base.pointSize * scale, design: .monospaced)
     }
 
-    /// The HUD's quiet palette: breakdowns recede, and only a warning is allowed to shout.
-    private func style(_ role: PunktfunkConnection.HudLine.Role) -> AnyShapeStyle {
-        switch role {
-        case .primary: return AnyShapeStyle(.primary)
-        case .detail: return AnyShapeStyle(.secondary)
-        case .muted: return AnyShapeStyle(.tertiary)
-        case .warn: return AnyShapeStyle(.orange)
-        }
-    }
 
     #if !os(tvOS)
     /// The mute button's wording. macOS names the chord, exactly as its Disconnect button does;
@@ -255,6 +246,8 @@ struct StreamBadgeStack: View {
     @ObservedObject var model: SessionModel
     let captureEnabled: Bool
     let statsVerbosity: StatsVerbosity
+    /// The window shows more than this stream's side, whose own players show its held places.
+    var split = false
 
     /// How every badge enters and leaves.
     private static let pop: AnyTransition = .opacity.combined(with: .scale(scale: 0.9))
@@ -301,6 +294,10 @@ struct StreamBadgeStack: View {
             if captureEnabled, let warning = model.notices.accessWarning.value {
                 AccessWarningBadge(text: warning).transition(Self.pop)
             }
+            // Each place held for this stream while its controller is away.
+            if captureEnabled, !split {
+                HeldNotes(side: model.side)
+            }
             // The host's word on a launch that did not give the player their game.
             if captureEnabled, let notice = model.notices.launch.value {
                 AccessWarningBadge(text: notice, icon: "exclamationmark.triangle")
@@ -340,6 +337,22 @@ struct StreamBadgeStack: View {
         .animation(.easeOut(duration: 0.2), value: model.notices.touchFallback.isShown)
         .animation(.easeOut(duration: 0.6), value: model.notices.exitHint.isShown)
         .animation(.easeOut(duration: 0.2), value: model.notices.vrrWarning)
+    }
+}
+
+/// Each place held for the stream on `side`: its tag, dimmed, and the time it still waits.
+struct HeldNotes: View {
+    let side: UUID
+    @ObservedObject private var pads = GamepadManager.shared
+
+    var body: some View {
+        let held = SidesBridge.held(pads.held(on: side))
+        VStack(spacing: 8) {
+            ForEach(held, id: \.number) {
+                HeldPill(tag: $0).transition(.opacity.combined(with: .scale(scale: 0.9)))
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: held.map(\.number))
     }
 }
 

@@ -571,6 +571,8 @@ pub(super) mod tests {
                 queued_fps: None,
                 verdict_fps: None,
                 no_gain: None,
+                collect_ns: 0,
+                queue_score: 0,
             },
             fec: FecState {
                 requested: Arc::new(AtomicU8::new(20)),

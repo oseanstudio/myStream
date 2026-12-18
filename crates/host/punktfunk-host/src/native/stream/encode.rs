@@ -160,6 +160,15 @@ fn encode_chain_pressure(
     }
 }
 
+/// Whether sync retrieve would have had a fifth of the frame interval to spare on an access
+/// unit that took `collect_ns` from its submit to the loop. Above that line sync retrieve
+/// escalates again at the next heavier scene, after a third of a second behind. The line is
+/// the interval's, not the budget's: a slow source stretches the budget, and the session
+/// still owes its own rate. Zero is no measurement, and holds.
+fn sync_has_headroom(interval: std::time::Duration, collect_ns: u64) -> bool {
+    u128::from(collect_ns).saturating_mul(5) < interval.as_nanos().saturating_mul(4)
+}
+
 impl super::state::Pipelining {
     /// Whether a behind score at the escalation line may escalate now. After a queue that
     /// bought no frames, none does while encode stays behind, nor for a backoff step after.
@@ -772,6 +781,10 @@ impl StreamState {
         };
         self.clock.watchdog.on_au();
         let inflight = self.clock.inflight.pop_front().expect("inflight non-empty");
+        if self.au_rings && !st.owed {
+            let p = &mut self.pipelining;
+            p.collect_ns = p.collect_ns.max(now_ns().saturating_sub(inflight.1));
+        }
         let caps = self.live.enc.caps();
         let flags = au_flags(
             &caps,
@@ -858,14 +871,17 @@ impl StreamState {
     /// Pipelined-retrieve escalation on a sustained behind-cadence score, wound back after a
     /// clean run with a growing backoff; pipelined retrieve is judged on a full-budget chain
     /// (see [`encode_chain_pressure`]). `t_cap` is this tick's grab: a tick still inside the
-    /// frame interval is not behind. A tick a full encoder skipped is behind.
+    /// frame interval is not behind. A tick a full encoder skipped is behind. A clean run is
+    /// also one sync retrieve would have held with room ([`sync_has_headroom`]).
     ///
     /// A pipelined retrieve whose submits stay `queued` for [`QUEUED_RUN`] is held to one frame
     /// in flight, as sync retrieve is, with no session change. The queue costs latency on
     /// every frame, and only one frame in flight shows what it bought ([`Self::judge_retrieve`]).
     ///
-    /// Also publishes the cadence verdict the ABR climb gate reads, and logs its flips
-    /// ([`Self::log_cadence_flip`]). With `PUNKTFUNK_IDD_ADAPTIVE` off it does none of this.
+    /// Also publishes the verdict the ABR climb gate reads, and logs its flips
+    /// ([`Self::log_cadence_flip`]): encode behind cadence, or a queue standing in the encoder
+    /// (`queue_score`), which holds cadence and costs latency instead. With
+    /// `PUNKTFUNK_IDD_ADAPTIVE` off it does none of this.
     pub(super) fn adapt_to_cadence(&mut self, t_cap: std::time::Instant) {
         let p = &mut self.pipelining;
         if !p.adaptive {
@@ -894,12 +910,18 @@ impl StreamState {
         } else {
             p.behind_score.saturating_sub(1)
         };
+        // After the poll: two frames still in the encoder means one waits behind another.
+        p.queue_score = if self.clock.inflight.len() >= 2 {
+            (p.queue_score + 1).min(BEHIND_SCORE_CAP)
+        } else {
+            p.queue_score.saturating_sub(1)
+        };
         let escalated = p.pipelined_active || p.deescalating;
         let degraded = encode_behind_cadence(
             escalated && !p.held_to_one,
             p.behind_score,
             DEGRADE_BEHIND_SCORE,
-        );
+        ) || p.queue_score >= DEGRADE_BEHIND_SCORE;
         self.shared
             .cadence_degraded
             .store(degraded, Ordering::Relaxed);
@@ -954,8 +976,8 @@ impl StreamState {
             p.pipeline_asked = true;
             p.pipelined_active = self.live.enc.set_pipelined(true);
             p.run = None;
-            // Pipelined, a clean run does not show that sync retrieve would hold, and the
-            // wind-back that finds out costs an IDR.
+            // Pipelined, a clean run does not show that sync retrieve would hold, and a
+            // wind-back that does not hold falls behind before it escalates again.
             p.deescalate_not_before = p
                 .deescalate_not_before
                 .max(Some(now + DEESCALATE_BACKOFF_START));
@@ -969,7 +991,8 @@ impl StreamState {
             p.behind_score = 0;
             p.ahead_run = 0;
         } else if escalated {
-            p.ahead_run = if behind { 0 } else { p.ahead_run + 1 };
+            let roomy = sync_has_headroom(interval, std::mem::take(&mut p.collect_ns));
+            p.ahead_run = if behind || !roomy { 0 } else { p.ahead_run + 1 };
             self.judge_retrieve(now);
             let p = &mut self.pipelining;
             if p.ahead_run >= DEESCALATE_CLEAN_FRAMES
@@ -980,7 +1003,7 @@ impl StreamState {
                 p.deescalate_backoff = (p.deescalate_backoff * 5).min(DEESCALATE_BACKOFF_MAX);
                 tracing::info!(
                     "cadence held clean while escalated — winding the pipelined \
-                     retrieve back (latency recovery; costs one IDR)"
+                     retrieve back (latency recovery)"
                 );
                 p.deescalating = true;
             }
@@ -1093,8 +1116,12 @@ impl StreamState {
             return;
         }
         let p = &self.pipelining;
-        let (behind_score, pipelined, submission_blocked) =
-            (p.behind_score, p.pipelined_active, p.submission_blocked);
+        let (behind_score, queue_score, pipelined, submission_blocked) = (
+            p.behind_score,
+            p.queue_score,
+            p.pipelined_active,
+            p.submission_blocked,
+        );
         let escalated = p.pipelined_active || p.deescalating;
         let (capture, capture_modifier) = capture_path(&self.live.frame);
         let capture_format = self.live.frame.format;
@@ -1104,6 +1131,7 @@ impl StreamState {
             ($msg:literal) => {
                 tracing::info!(
                     behind_score,
+                    queue_score,
                     escalated,
                     pipelined,
                     encode_pressure,
@@ -1126,7 +1154,9 @@ impl StreamState {
             };
         }
         if degraded {
-            cadence_line!("encode behind cadence — ABR climbs will be refused until it recovers");
+            cadence_line!(
+                "encode behind cadence or queued — ABR climbs will be refused until it recovers"
+            );
             // Name any other encoder on the engine; Windows pauses Instant Replay there.
             crate::encoder_sessions::on_behind_cadence();
         } else {
@@ -1383,6 +1413,63 @@ mod tests {
             f.st.pipelining.pipelined_active,
             "wound back inside the hold"
         );
+    }
+
+    /// A queue standing in the encoder refuses climbs while every tick holds cadence; one frame
+    /// in flight does not, and a drained queue allows them again.
+    #[test]
+    fn a_standing_encoder_queue_refuses_climbs() {
+        let mut f = super::super::swap::tests::fake();
+        f.st.live.enc = Box::new(Pipelines);
+        let p = &mut f.st.pipelining;
+        (p.pipeline_asked, p.pipelined_active, p.deescalating) = (false, false, false);
+        let interval = f.st.live.geometry.interval();
+        let ticks = |st: &mut super::StreamState, in_flight: usize, n: usize| {
+            st.clock.inflight = std::iter::repeat_n((0, 0), in_flight).collect();
+            for _ in 0..n {
+                let now = std::time::Instant::now();
+                st.next = now + interval;
+                st.encode_chain_ns = interval.mul_f32(0.1).as_nanos() as u64;
+                st.adapt_to_cadence(now);
+            }
+            st.shared.cadence_degraded.load(Ordering::Relaxed)
+        };
+        assert!(
+            !ticks(&mut f.st, 1, 200),
+            "one frame in flight refused climbs"
+        );
+        assert!(ticks(&mut f.st, 2, 10), "a standing queue allowed climbs");
+        assert_eq!(f.st.pipelining.behind_score, 0, "cadence held");
+        assert!(
+            !ticks(&mut f.st, 0, super::BEHIND_SCORE_CAP as usize),
+            "a drained queue stuck"
+        );
+    }
+
+    /// An escalated session winds back only after a clean run in which every access unit
+    /// reached the loop with a fifth of the interval to spare.
+    #[test]
+    fn a_wind_back_needs_headroom_for_sync_retrieve() {
+        for (collect, winds_back) in [(0.85, false), (0.5, true)] {
+            let mut f = super::super::swap::tests::fake();
+            f.st.live.enc = Box::new(Pipelines);
+            let st = &mut f.st;
+            let p = &mut st.pipelining;
+            (p.pipeline_asked, p.pipelined_active, p.deescalating) = (true, true, false);
+            p.deescalate_not_before = None;
+            let interval = st.live.geometry.interval();
+            for _ in 0..60 + super::DEESCALATE_CLEAN_FRAMES + 1 {
+                let now = std::time::Instant::now();
+                st.next = now + interval;
+                st.encode_chain_ns = interval.mul_f32(0.1).as_nanos() as u64;
+                st.pipelining.collect_ns = interval.mul_f32(collect).as_nanos() as u64;
+                st.adapt_to_cadence(now);
+            }
+            assert_eq!(
+                st.pipelining.pipelined_active, !winds_back,
+                "access units at {collect} of the interval"
+            );
+        }
     }
 
     /// A pipelined retrieve with a standing queue is held to one frame in flight. The queue

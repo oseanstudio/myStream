@@ -52,6 +52,12 @@ pub fn colour(number: u8) -> [u8; 3] {
 #[serde(transparent)]
 pub struct PadId(String);
 
+/// A held place's line, with the `left` seconds it still waits as minutes and seconds. The
+/// players screen, the stream's chrome and each client's note over the stream say it.
+pub fn held_line(left: u32) -> String {
+    pf_l10n::console::console_pad_held(format!("{}:{:02}", left / 60, left % 60))
+}
+
 /// The serial where the controller reports one, else its `key` (`vid:pid:name`). `ordinal`
 /// tells connected controllers with the same serial or key apart: [`Players::id_for`] picks it.
 pub fn pad_id(serial: Option<&str>, key: &str, ordinal: u8) -> PadId {
@@ -108,8 +114,9 @@ pub enum Ask {
 #[derive(Clone, Debug)]
 pub enum Event {
     /// `id` comes from [`Players::id_for`] just before, with the same `link`. `at_start`: it
-    /// was there when the app started, so it rests until its first press. `steam`: Steam
-    /// Input's virtual pad.
+    /// was there when the app started, so it rests until its first press; after
+    /// [`Players::stream_first`] only when another was there too. `steam`: Steam Input's
+    /// virtual pad.
     Connected {
         pad: u32,
         id: PadId,
@@ -184,6 +191,10 @@ pub struct Controller {
     pub held: Option<Instant>,
     steam: bool,
     in_use: bool,
+    /// It was connected when the app started.
+    at_start: bool,
+    /// A person pressed it since it connected.
+    pressed: bool,
     last_press: Instant,
     /// When it last came into use, as a count of events: the order unplaced ones take.
     came: u64,
@@ -203,6 +214,11 @@ pub struct Controller {
 impl Controller {
     pub fn resting(&self) -> bool {
         self.pad.is_some() && self.number.is_none()
+    }
+
+    /// A person pressed it since it connected: proof that someone holds it.
+    pub fn has_pressed(&self) -> bool {
+        self.pressed
     }
 
     /// The handles of its links: the one that carries it, then the other.
@@ -234,6 +250,7 @@ pub struct Players {
     /// The window shows more than one side ([`Event::Split`]).
     split: bool,
     ask: Option<OrderAsk>,
+    stream_first: bool,
     events: u64,
     order_moved: bool,
     handed: Vec<(u32, u32)>,
@@ -246,6 +263,12 @@ impl Players {
             order,
             ..Players::default()
         }
+    }
+
+    /// The app's first screen was a stream, so nobody chose a controller on a start screen.
+    pub fn stream_first(mut self) -> Players {
+        self.stream_first = true;
+        self
     }
 
     /// Every connected controller and every held number, in board order.
@@ -440,7 +463,7 @@ impl Players {
         now: Instant,
     ) {
         let plugged = self.next_event();
-        let in_use = !at_start || steam;
+        let in_use = !at_start || steam || self.stream_first;
         let came = if in_use { self.next_event() } else { 0 };
         self.list.push(Controller {
             pad: Some(pad),
@@ -451,6 +474,8 @@ impl Players {
             held: None,
             steam,
             in_use,
+            at_start,
+            pressed: false,
             last_press: now,
             came,
             plugged,
@@ -503,6 +528,7 @@ impl Players {
         };
         let c = &mut self.list[i];
         c.last_press = now;
+        c.pressed = true;
         c.played |= playing;
         if let Some(came) = came {
             c.in_use = true;
@@ -660,10 +686,15 @@ impl Players {
         });
         let steam = self.steam_in_front();
         let rests = !steam && !self.never_rests();
+        // No start screen showed who plays: one controller there is the player's, and of
+        // several each waits for its press.
+        let several = self.stream_first && self.list.iter().filter(|c| c.at_start).count() > 1;
         for c in self.list.iter_mut().filter(|c| c.pad.is_some()) {
+            let waits = several && c.at_start && !c.pressed;
+            let idle = rests && now.saturating_duration_since(c.last_press) >= REST_AFTER;
             if steam {
                 c.in_use = true;
-            } else if rests && now.saturating_duration_since(c.last_press) >= REST_AFTER {
+            } else if waits || idle {
                 c.in_use = false;
             }
         }
