@@ -188,3 +188,8 @@
 	url = https://git.unom.io/unom/app-kit.git
 	branch = main
 	shallow = true
+[submodule "plugins/punktfunk-plugin-faugus"]
+	path = plugins/punktfunk-plugin-faugus
+	url = https://git.unom.io/unom/punktfunk-plugin-faugus.git
+	branch = main
+	shallow = true

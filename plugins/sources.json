@@ -63,6 +63,13 @@
     "status": "mirror"
   },
   {
+    "name": "punktfunk-plugin-faugus",
+    "upstream": "https://git.unom.io/unom/punktfunk-plugin-faugus.git",
+    "branch": "main",
+    "revision": "e168400f71b9231a6cd22658023661f745ccd443",
+    "status": "upstream link"
+  },
+  {
     "name": "punktfunk-plugin-game-slots",
     "upstream": "https://git.unom.io/unom/punktfunk-plugin-game-slots.git",
     "branch": "main",
@@ -107,7 +114,7 @@
     "name": "punktfunk-plugin-index",
     "upstream": "https://git.unom.io/unom/punktfunk-plugin-index.git",
     "branch": "main",
-    "revision": "d4bcc9c76850e3410afc36afa1813116cb6be126",
+    "revision": "9f217c7d58a4df785260b0203dc053b834fc5fc6",
     "status": "upstream link"
   },
   {
