@@ -102,3 +102,39 @@ export const LiveValue: Story = {
 		);
 	},
 };
+
+/** A change since the last period, and a last line. `tone` is the caller's call: up is not always good. */
+export const TrendAndFooter: Story = {
+	render: () => (
+		<div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+			<StatCard
+				label="Umsatz November"
+				value="48.230,10 €"
+				hint="netto"
+				trend={{
+					value: "+12,4 % zum Oktober",
+					direction: "up",
+					tone: "success",
+				}}
+				footer={
+					<a href="#umsatz" className="underline">
+						Alle Rechnungen
+					</a>
+				}
+			/>
+			<StatCard
+				label="Offene Posten"
+				value="21.870,00 €"
+				trend={{ value: "+3.100 € seit Montag", direction: "up", tone: "warn" }}
+				tone="warn"
+				icon={AlertTriangle}
+			/>
+			<StatCard
+				label="Ausgaben"
+				value="9.415,60 €"
+				trend={{ value: "unverändert", direction: "flat" }}
+				footer="Zuletzt gebucht am 18.12.2026"
+			/>
+		</div>
+	),
+};
