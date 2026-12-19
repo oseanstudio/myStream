@@ -19,7 +19,7 @@ public struct EndStreamIntent: LiveActivityIntent {
     public static let description = IntentDescription(
         LocalizedStringResource(
             "apple_intent_end_stream_desc",
-            defaultValue: "Ends the active myStream streaming session."))
+            defaultValue: "End the current myStream stream."))
 
     public init() {}
 

@@ -84,7 +84,7 @@ impl SessionThread for EncodeThread {
     }
 }
 
-/// Validate the live capture before opening the encoder at the fitted output size.
+/// Reopen at the fitted app size with the last bitrate the encoder applied.
 fn run(stop: RawHandle, ctx: ThreadCtx) {
     // MMCSS, as the driver's encode thread: the session must keep its cadence under a game
     // that takes every core. Best-effort, and the task ends with the thread.
@@ -109,7 +109,7 @@ fn run(stop: RawHandle, ctx: ThreadCtx) {
     let request = wire::SetEncodeRequest {
         width: framing.encode.0,
         height: framing.encode.1,
-        ..session.request
+        ..session.open_request()
     };
     let opened = open_listed(&request, &source.adapter, &source.device, &knob);
     let (mut enc, spec, reply) = match opened {

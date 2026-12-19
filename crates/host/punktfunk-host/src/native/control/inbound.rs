@@ -287,10 +287,7 @@ impl ControlTask {
 
     /// Install a client selection. Only the negotiated file bundle may expose native file paths.
     fn on_clip_offer(&mut self, offer: ClipOffer) -> Step {
-        if clip_offer_permitted(
-            self.task.session_grants.load(Ordering::Relaxed),
-            self.task.clip_enabled.load(Ordering::SeqCst),
-        ) {
+        if pf_clipboard::sync_permitted(&self.task.session_grants, &self.task.clip_enabled) {
             tracing::debug!(
                 seq = offer.seq,
                 kinds = offer.kinds.len(),

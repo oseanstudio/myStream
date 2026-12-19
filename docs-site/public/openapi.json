@@ -10,7 +10,7 @@
       "name": "MIT OR Apache-2.0",
       "identifier": "MIT OR Apache-2.0"
     },
-    "version": "0.48.0"
+    "version": "0.49.0"
   },
   "paths": {
     "/api/v1/actions": {
@@ -553,7 +553,7 @@
             }
           },
           "500": {
-            "description": "Couldn't store the log bundle",
+            "description": "Couldn't save the logs",
             "content": {
               "application/json": {
                 "schema": {
