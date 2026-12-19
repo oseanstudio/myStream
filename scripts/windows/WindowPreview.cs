@@ -102,48 +102,88 @@ internal static class WindowPreview
         }
     }
 
+    private static readonly string[] RuntimeFiles = {
+        "punktfunk-host.exe", "punktfunk-capture-worker.exe", "punktfunk-client-windows.exe",
+        "punktfunk-session.exe", "SDL3.dll", "Assets/lucide.ttf",
+        "Microsoft.WindowsAppRuntime.Bootstrap.dll", "WindowsAppRuntimeInstall.exe"
+    };
+
     internal static string PrepareRuntime(string root)
     {
         using (var bundle = Assembly.GetExecutingAssembly().GetManifestResourceStream("myStream.runtime.zip"))
-        using (var sha = SHA256.Create())
         {
             if (bundle == null) throw new IOException("missing host and capture worker");
-            string id = BitConverter.ToString(sha.ComputeHash(bundle)).Replace("-", "");
-            string directory = Path.Combine(root, id);
-            Directory.CreateDirectory(directory);
-            bundle.Position = 0;
-            using (var archive = new ZipArchive(bundle, ZipArchiveMode.Read))
-            {
-                ExtractRuntimeFile(archive, directory, "punktfunk-host.exe");
-                ExtractRuntimeFile(archive, directory, "punktfunk-capture-worker.exe");
-                ExtractRuntimeFile(archive, directory, "punktfunk-client-windows.exe");
-                ExtractRuntimeFile(archive, directory, "punktfunk-session.exe");
-                ExtractRuntimeFile(archive, directory, "SDL3.dll");
-                ExtractRuntimeFile(archive, directory, "Assets/lucide.ttf");
-                ExtractRuntimeFile(archive, directory, "Microsoft.WindowsAppRuntime.Bootstrap.dll");
-                ExtractRuntimeFile(archive, directory, "WindowsAppRuntimeInstall.exe");
-            }
-            return directory;
+            return InstallRuntime(root, bundle);
         }
     }
 
-    private static void ExtractRuntimeFile(ZipArchive archive, string directory, string name)
+    // Firewall rules follow executable paths. Replace the complete runtime before starting any child.
+    internal static string InstallRuntime(string root, Stream bundle)
     {
-        string path = Path.Combine(directory, name);
-        if (File.Exists(path)) return;
-        var entry = archive.GetEntry(name);
-        if (entry == null) throw new IOException("missing " + name);
-        Directory.CreateDirectory(Path.GetDirectoryName(path));
-        string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        try
+        Directory.CreateDirectory(root);
+        string current = Path.Combine(root, "Current");
+        string previous = Path.Combine(root, "Previous");
+        using (var gate = new FileStream(Path.Combine(root, "install.lock"), FileMode.OpenOrCreate,
+            FileAccess.ReadWrite, FileShare.None))
+        using (var sha = SHA256.Create())
         {
-            using (var input = entry.Open())
-            using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write))
-                input.CopyTo(output);
-            try { File.Move(temp, path); }
-            catch (IOException) { if (!File.Exists(path)) throw; }
+            if (!Directory.Exists(current) && Directory.Exists(previous))
+                Directory.Move(previous, current);
+            string id = BitConverter.ToString(sha.ComputeHash(bundle)).Replace("-", "");
+            string stamp = Path.Combine(current, "bundle.sha256");
+            if (File.Exists(stamp) && File.ReadAllText(stamp) == id
+                && RuntimeFiles.All(name => File.Exists(Path.Combine(current, name))))
+                return current;
+
+            string staging = Path.Combine(root, "stage-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(staging);
+            try
+            {
+                bundle.Position = 0;
+                using (var archive = new ZipArchive(bundle, ZipArchiveMode.Read, true))
+                {
+                    foreach (string name in RuntimeFiles)
+                    {
+                        var entry = archive.GetEntry(name);
+                        if (entry == null || entry.Length == 0) throw new IOException("missing " + name);
+                        string path = Path.Combine(staging, name);
+                        Directory.CreateDirectory(Path.GetDirectoryName(path));
+                        using (var input = entry.Open())
+                        using (var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write))
+                        {
+                            input.CopyTo(output);
+                            if (output.Length != entry.Length) throw new IOException("incomplete " + name);
+                        }
+                    }
+                }
+                File.WriteAllText(Path.Combine(staging, "bundle.sha256"), id);
+                if (Directory.Exists(previous)) RemoveRuntime(previous);
+                if (Directory.Exists(current)) Directory.Move(current, previous);
+                try { Directory.Move(staging, current); }
+                catch
+                {
+                    if (!Directory.Exists(current) && Directory.Exists(previous))
+                        Directory.Move(previous, current);
+                    throw;
+                }
+                return current;
+            }
+            catch (InvalidDataException error) { throw new IOException("read runtime archive", error); }
+            finally
+            {
+                if (Directory.Exists(staging)) RemoveRuntime(staging);
+            }
         }
-        finally { File.Delete(temp); }
+    }
+
+    // Leave unrelated files alone even if a previous installation was interrupted.
+    private static void RemoveRuntime(string directory)
+    {
+        foreach (string name in RuntimeFiles) File.Delete(Path.Combine(directory, name));
+        File.Delete(Path.Combine(directory, "bundle.sha256"));
+        string assets = Path.Combine(directory, "Assets");
+        if (Directory.Exists(assets)) Directory.Delete(assets);
+        Directory.Delete(directory);
     }
 }
 
