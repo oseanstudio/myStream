@@ -3,6 +3,9 @@ name: Publish myStream packages
 on:
   workflow_call:
     inputs:
+      assets:
+        type: string
+        required: true
       revision:
         type: string
         required: true
@@ -21,23 +24,26 @@ jobs:
           pattern: myStream-*
           merge-multiple: true
           path: ${{ runner.temp }}/preview
-      - name: Publish the combined preview
+      - name: Publish rebuilt packages
         env:
           GH_TOKEN: ${{ github.token }}
           REVISION: ${{ inputs.revision }}
+          ASSETS: ${{ inputs.assets }}
         run: |
           cd "$RUNNER_TEMP/preview"
           # Keep the filenames the installed updaters look for.
-          assets=(myStream.exe myStream-macOS.zip myStream-iOS.ipa myStream-client-linux-x64.tar.gz)
+          mapfile -t assets < <(jq -er '.[]' <<< "$ASSETS")
+          (( ${#assets[@]} > 0 ))
           for asset in "${assets[@]}"; do test -s "$asset"; done
           notes="$RUNNER_TEMP/preview-notes.md"
-          cat > "$notes" <<'EOF'
+          python3 "$GITHUB_WORKSPACE/.github/sync/release_links.py" > "$notes"
+          cat >> "$notes" <<'EOF'
           - **Windows** — Save **myStream.exe** in a folder you can write to and open it. The app includes the Windows host.
           - **macOS** - Move myStream to Applications. Use **Check for Updates** on the home screen or in the myStream menu. To stream one app, open it on Windows, select the PC marked **Choose what to stream** on Mac, and pick the app under **Open Windows apps**. Right-click its Dock icon and choose **Options > Keep in Dock**.
           - **iPhone and iPad** - Sideload `myStream-iOS.ipa` with your Apple account.
           - **Linux** — Extract both x64 files together into a folder you own. Updates use Python 3 at `/usr/bin/python3`.
 
-          The [build artifacts](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}) also include the Windows MSI and standalone Linux and Apple silicon hosts.
+          Depending on which platforms changed, the [build artifacts](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}) also include the Windows MSI and standalone Linux and Apple silicon hosts.
 
           Desktop apps check this repository’s GitHub releases automatically, including previews. Automatic installation is optional. Choose **Automatically install updates on quit** in the Windows tray or Mac app menu. On Linux, open **Check for updates** and enable automatic installation for the next launch.
 

@@ -3,8 +3,12 @@ name: Release myStream preview
 on:
   push:
     branches: [main]
-    paths-ignore: ['plugins/**', '.gitmodules', '.github/README.md']
   workflow_dispatch:
+    inputs:
+      full:
+        description: Rebuild every platform
+        type: boolean
+        default: true
 
 concurrency:
   group: mystream-release-${{ github.ref }}
@@ -14,26 +18,62 @@ permissions:
   contents: read
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      mac: ${{ steps.plan.outputs.mac }}
+      iphone: ${{ steps.plan.outputs.iphone }}
+      hosts: ${{ steps.plan.outputs.hosts }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+      assets: ${{ steps.plan.outputs.assets }}
+      publish: ${{ steps.plan.outputs.publish }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Test package selection
+        run: python3 -m unittest discover -s .github/sync -p test_build_plan.py
+      - name: Select changed packages
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/sync/build_plan.py ${{ inputs.full && '--full' || '' }}
+
   mac:
+    needs: plan
+    if: needs.plan.outputs.mac == 'true'
     uses: ./.github/workflows/macos.yml
     with:
       revision: ${{ github.sha }}
 
   iphone:
+    needs: plan
+    if: needs.plan.outputs.iphone == 'true'
     uses: ./.github/workflows/ios.yml
     with:
       revision: ${{ github.sha }}
 
   hosts:
+    needs: plan
+    if: needs.plan.outputs.hosts == 'true'
     uses: ./.github/workflows/hosts.yml
     with:
       revision: ${{ github.sha }}
+      matrix_json: ${{ needs.plan.outputs.matrix }}
 
   publish:
-    needs: [mac, iphone, hosts]
-    if: github.repository == 'oseanstudio/myStream' && github.ref == 'refs/heads/main'
+    needs: [plan, mac, iphone, hosts]
+    if: >-
+      always() && !cancelled() && needs.plan.result == 'success' &&
+      (needs.plan.outputs.mac != 'true' || needs.mac.result == 'success') &&
+      (needs.plan.outputs.iphone != 'true' || needs.iphone.result == 'success') &&
+      (needs.plan.outputs.hosts != 'true' || needs.hosts.result == 'success') &&
+      needs.plan.outputs.publish == 'true' &&
+      github.repository == 'oseanstudio/myStream' && github.ref == 'refs/heads/main'
     uses: ./.github/workflows/publish.yml
     permissions:
       contents: write
     with:
       revision: ${{ github.sha }}
+      assets: ${{ needs.plan.outputs.assets }}
