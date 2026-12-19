@@ -24,6 +24,7 @@
         "@types/bun": "latest",
         "@types/howler": "^2.2.13",
         "@types/react": "^19.2.18",
+        "@unom/style": "^0.5.0",
         "@vitejs/plugin-react": "^6.1.0",
         "react": "^19.2.8",
         "react-dom": "^19.2.8",
@@ -40,7 +41,7 @@
         "@unom/style": "^0.4.4 || ^0.5.0",
         "class-variance-authority": "^0.7.1",
         "lucide-react": "^1.34.0",
-        "motion": "^13.1.1",
+        "motion": "^13.1.1 || ^14.0.0",
         "radix-ui": "^1.6.7",
         "react": "^19.2.8",
         "react-dom": "^19.2.8",
@@ -803,7 +804,7 @@
 
     "@typescript/typescript-win32-x64": ["@typescript/typescript-win32-x64@7.0.2", "", { "os": "win32", "cpu": "x64" }, "sha512-0BQ3HkAHHlKLSp1qRvf3SUhGpGsDuhB/jgFw75guyqbxJqEaS0Cw/VFO8i2nHglJUzQCRtMMR/IBAKE3ETMC4g=="],
 
-    "@unom/style": ["@unom/style@0.4.4", "https://git.unom.io/api/packages/unom/npm/%40unom%2Fstyle/-/0.4.4/style-0.4.4.tgz", { "peerDependencies": { "motion": "^12" } }, "sha512-M45nihK+LGyxwy2mmHYRKggaocTt+EKNVFNaMpTvTaIUpozi7bmKIkbM2/enMYS0/UYTaZrBSZs/a0nPXqkAKw=="],
+    "@unom/style": ["@unom/style@0.5.0", "https://git.unom.io/api/packages/unom/npm/@unom/style/-/style-0.5.0.tgz", { "peerDependencies": { "motion": "^12" } }, "sha512-nuLprPzwPAKZ98a2ZiAfkjFKJ02L8DkGu7JNe7Wo8AhpZN6a15ei1t61HEV+gfp7NWY0oyYG1I4EhbizxvMc4A=="],
 
     "@vitejs/plugin-react": ["@vitejs/plugin-react@6.1.0", "", { "dependencies": { "@rolldown/pluginutils": "^1.0.1" }, "peerDependencies": { "@rolldown/plugin-babel": "^0.1.7 || ^0.2.0", "babel-plugin-react-compiler": "^1.0.0", "oxc-transform-react": "^0.145.0", "vite": "^8.0.0" }, "optionalPeers": ["@rolldown/plugin-babel", "babel-plugin-react-compiler", "oxc-transform-react"] }, "sha512-qd2BzUBehkov86WFhg0JkEFEYyCLG9uPCe6qWTY/kRlss9OvJrOF2UbIWT7p+8IzZHkEu0DNGHc4HSv+JdDLsw=="],
 

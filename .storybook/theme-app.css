@@ -1,0 +1,7 @@
+/* The theme the unom apps run on (`@unom/style`), with both colour schemes. Storybook loads it
+   instead of `src/styles/theme.css` when started with STORYBOOK_THEME=app. */
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "@unom/style/static/theme.css";
+
+@source "../src/**/*.{ts,tsx}";
