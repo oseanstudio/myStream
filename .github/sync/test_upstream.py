@@ -1,3 +1,5 @@
+from contextlib import redirect_stdout
+import io
 import os
 from pathlib import Path
 import tempfile
@@ -9,6 +11,10 @@ import upstream
 
 class SnapshotTests(unittest.TestCase):
     def setUp(self):
+        # Keep fixture notices out of the live GitHub Actions annotations.
+        capture = redirect_stdout(io.StringIO())
+        capture.__enter__()
+        self.addCleanup(capture.__exit__, None, None, None)
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
