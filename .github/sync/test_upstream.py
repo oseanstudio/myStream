@@ -68,13 +68,40 @@ class SnapshotTests(unittest.TestCase):
         config = self.repo / ".github" / "sync"
         config.mkdir(parents=True)
         with patch.object(upstream, "CONFIG", config), patch.object(upstream, "open_pr") as open_pr:
-            with self.assertRaisesRegex(RuntimeError, "overlaps downstream"):
-                upstream.sync_release("v1.1.0", incoming, self.baseline)
-            open_pr.assert_called_once()
+            with patch.dict(os.environ, GITHUB_STEP_SUMMARY=str(self.root / "summary")):
+                for _ in range(2):
+                    self.assertIsNone(upstream.sync_release("v1.1.0", incoming, self.baseline))
+                    self.assertEqual(upstream.git("rev-parse", "HEAD"), local)
+                    self.assertEqual(upstream.git("status", "--porcelain"), "")
+            self.assertIn("held for review", (self.root / "summary").read_text())
+            self.assertEqual(open_pr.call_count, 2)
         review = self.remote_tip("automation/snapshot-punktfunk-v1.1.0")
         self.assertEqual(upstream.git("show", "-s", "--format=%P", review), local)
         self.assertFalse(upstream.ancestor(incoming, review))
         self.assertEqual(Path("shared.txt").read_text(encoding="utf-8"), "local edit\n")
+
+    def test_conflict_keeps_stable_pin_and_allows_plugin_sync(self):
+        import json
+        incoming = self.commit("shared.txt", "upstream change", "release")
+        local = self.downstream("shared.txt", "local edit")
+        config = self.repo / ".github" / "sync"
+        config.mkdir(parents=True)
+        record = config / "stable-release.json"
+        pin = dict(version="v1.0.0", revision=self.baseline, source_baseline=self.baseline)
+        record.write_text(json.dumps(pin))
+        output = self.root / "output"
+        with (patch.object(upstream, "CONFIG", config), patch.object(upstream, "open_pr"),
+              patch.object(upstream, "mirror_core_head"), patch.object(upstream, "sync_plugins") as plugins,
+              patch.object(upstream, "latest_release", return_value="v1.1.0"),
+              patch.object(upstream, "fetch_release", return_value=incoming),
+              patch.dict(os.environ, GITHUB_OUTPUT=str(output), GITHUB_STEP_SUMMARY=str(self.root / "summary")),
+              patch("sys.argv", ["upstream.py"])):
+            upstream.main()
+        plugins.assert_called_once()
+        self.assertEqual(json.loads(record.read_text()), pin)
+        self.assertIn("core_changed=false", output.read_text())
+        self.assertIn(f"revision={local}", output.read_text())
+        self.assertIn("version=v1.0.0", output.read_text())
 
     def test_upstream_automation_changes_are_held_for_review(self):
         incoming = self.commit(".github/workflows/other.yml", "upstream workflow", "workflow")

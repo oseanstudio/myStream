@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import tempfile
 from urllib.request import Request, urlopen
 
 
@@ -178,12 +179,17 @@ def open_conflict_pr(version, upstream, reason):
     )
     ref = f"refs/heads/{branch}"
     if not git("ls-remote", "--refs", "origin", ref):
-        report = CONFIG / f"review-{version}.md"
-        report.write_text(body, encoding="utf-8")
-        git("add", "--", str(report))
-        git("commit", "-m", title)
-        git("push", "origin", f"HEAD:{ref}")
-    open_pr("main", branch, title, body)
+        # The plugin commit must never inherit the review report.
+        report = (CONFIG / f"review-{version}.md").relative_to(Path.cwd()).as_posix()
+        blob = command("git", "hash-object", "-w", "--stdin", input=body).stdout.strip()
+        with tempfile.TemporaryDirectory() as directory:
+            env = dict(os.environ, GIT_INDEX_FILE=str(Path(directory) / "index"))
+            command("git", "read-tree", "HEAD", env=env)
+            command("git", "update-index", "--add", "--cacheinfo", f"100644,{blob},{report}", env=env)
+            tree = command("git", "write-tree", env=env).stdout.strip()
+        review = git("commit-tree", tree, "-p", "HEAD", "-m", title)
+        git("push", "origin", f"{review}:{ref}")
+    return open_pr("main", branch, title, body)
 
 
 def open_pr(base, branch, title, body):
@@ -192,10 +198,11 @@ def open_pr(base, branch, title, body):
                        "--json", "url", "--jq", ".[0].url").stdout.strip()
     if existing:
         print(existing)
-        return
+        return existing
     result = command("gh", "pr", "create", "--repo", repo, "--base", base, "--head", branch,
                      "--draft", "--title", title, "--body", body)
     print(result.stdout.strip())
+    return result.stdout.strip()
 
 
 def fetch_release(version):
@@ -249,8 +256,13 @@ def sync_release(version, incoming, baseline):
                     incoming, check=False)
     if merge.returncode == 1:
         reason = "The release overlaps downstream edits."
-        open_conflict_pr(version, incoming, reason)
-        raise RuntimeError(reason)
+        review = open_conflict_pr(version, incoming, reason)
+        message = f"Punktfunk {version} held for review. {reason} {review}"
+        print(f"::notice::{message}")
+        if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
+            with open(summary, "a", encoding="utf-8") as output:
+                print(message, file=output)
+        return None
     merge.check_returncode()
     tree = merge.stdout.splitlines()[0]
     git("read-tree", "-m", "-u", "HEAD", tree)
@@ -278,13 +290,16 @@ def main():
             if tuple(map(int, version[1:].split("."))) < previous_version:
                 raise RuntimeError(f"latest upstream release moved backwards to {version}")
             baseline = sync_release(version, incoming, previous["source_baseline"])
-            stable = dict(version=version, revision=incoming, source_baseline=baseline)
-            record.write_text(json.dumps(stable, indent=2) + "\n", encoding="utf-8")
-            git("add", "--", str(record))
-            verb = "import" if baseline != previous["source_baseline"] else "record"
-            git("commit", "-m", f"chore(upstream): {verb} Punktfunk {version}",
-                "-m", f"Source: {PROJECT}\nUpstream-Revision: {incoming}")
-            core_changed = True
+            if baseline is None:
+                version = previous["version"]
+            else:
+                stable = dict(version=version, revision=incoming, source_baseline=baseline)
+                record.write_text(json.dumps(stable, indent=2) + "\n", encoding="utf-8")
+                git("add", "--", str(record))
+                verb = "import" if baseline != previous["source_baseline"] else "record"
+                git("commit", "-m", f"chore(upstream): {verb} Punktfunk {version}",
+                    "-m", f"Source: {PROJECT}\nUpstream-Revision: {incoming}")
+                core_changed = True
     sync_plugins()
     revision = git("rev-parse", "HEAD")
     if args.plugins_only:
