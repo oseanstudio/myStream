@@ -1,12 +1,15 @@
 //! Display + capture + encoder bring-up for one session: [`build_pipeline`] and its bounded
-//! retry, the Welcome-time [`prepare_display`], and [`open_session_encoder`], which every
-//! rebuild path (mode switch, capture loss, bitrate fallback) goes through.
+//! retry, and the Welcome-time [`prepare_display`]. The encoder opens through
+//! [`open_session_encoder`], which every rebuild path (mode switch, capture loss, bitrate
+//! fallback) goes through.
 
 use super::*;
 #[cfg(target_os = "linux")]
 use crate::capture::OutputLease;
+use crate::encode_recovery::{build_with_retry, first_frame, idd_retry_hold};
 use crate::native::bitrate::EncDerive;
 use crate::native::geometry::{Geometry, Intent};
+use crate::session_plan::open_session_encoder;
 
 /// One built pipeline. `bitrate_kbps` is the rate the encoder actually opened at.
 pub(in crate::native) struct Pipeline {
@@ -268,21 +271,12 @@ pub(in crate::native) fn spawn_display_prep(
         .ok()
 }
 
-/// A first attempt's first-frame budget, or the display's own
-/// [`first_frame_wait`](crate::vdisplay::VirtualDisplay::first_frame_wait) when longer. Later
-/// attempts wait the capturer's own default.
-const FIRST_ATTEMPT_FRAME_BUDGET: std::time::Duration = std::time::Duration::from_millis(2500);
-
-/// Retry transient first-frame races. Permanent errors short-circuit, except a driver with no
-/// render device, which gets one adapter reload first ([`cycled_driver_for`]). Each failed
-/// attempt drops its capturer so the next create is clean. `supersedes` is the lease this
-/// build replaces (create-before-drop): without it the registry counts the old lease as a live
-/// sibling and the new display extends the group instead of heading it. `attempts` are the
-/// attempt numbers to run: attempt 1 takes [`FIRST_ATTEMPT_FRAME_BUDGET`], every other the
-/// capturer's default. A try that fails while the display's app is still starting
-/// ([`first_frame_wait`](crate::vdisplay::VirtualDisplay::first_frame_wait)) costs no attempt.
-/// Every try after the first checks `stop` before it starts. On Linux a build that fails for
-/// good on a GPU with no encoder says so, for the client to read.
+/// [`build_pipeline`] over `attempts`, retried as [`build_with_retry`] rules. `supersedes` is
+/// the lease this build replaces (create-before-drop): without it the registry counts the old
+/// lease as a live sibling and the new display extends the group instead of heading it. An
+/// IDD-push capture keeps one lease across attempts ([`idd_retry_hold`]). Every try after the
+/// first checks `stop` before it starts. On Linux a build that fails for good on a GPU with no
+/// encoder says so, for the client to read.
 pub(super) fn build_pipeline_with_retry(
     vd: &mut Box<dyn crate::vdisplay::VirtualDisplay>,
     req: &BuildRequest,
@@ -292,170 +286,22 @@ pub(super) fn build_pipeline_with_retry(
     attempts: std::ops::RangeInclusive<u32>,
     trace: Option<&crate::bringup::Trace>,
 ) -> Result<Pipeline> {
-    // IDD-push: hold one lease across attempts so a failed capturer drop does not Lingering-preempt.
-    let _retry_hold = if matches!(
-        req.plan.capture,
-        crate::session_plan::CaptureBackend::IddPush
-    ) {
-        Some(
-            crate::vdisplay::registry::acquire(
-                vd,
-                display_mode_for(req.intent.mode(), vd.kind()),
-                req.who,
-                req.glass,
-                quit.clone(),
-                None,
-            )
-            .context("acquire virtual output for the session (retry-hold lease)")?,
-        )
-    } else {
-        None
-    };
-    let mut backoff = std::time::Duration::from_millis(500);
-    let (first, last) = (*attempts.start(), *attempts.end());
-    let mut attempt = first;
-    for tries in 1u32.. {
-        if (attempt > 1 || tries > 1) && stop.load(Ordering::SeqCst) {
-            anyhow::bail!(
-                "session ended (client disconnected) during pipeline build — aborting retries \
-                 after {} tries",
-                first + tries - 2
-            );
-        }
-        let first_frame_budget = (attempt == 1).then_some(FIRST_ATTEMPT_FRAME_BUDGET);
-        match build_pipeline(vd, req, quit, supersedes, first_frame_budget, trace) {
-            Ok(pipe) => {
-                if tries > 1 {
-                    tracing::info!(attempt, tries, "pipeline up after retry");
-                }
-                return Ok(pipe);
-            }
-            Err(e) => {
-                let chain = format!("{e:#}");
-                let permanent = is_permanent_build_error(&chain) && !cycled_driver_for(&e);
-                // A display whose app still starts is blank for that reason, not for a fault.
-                let starting = !permanent && vd.first_frame_wait().is_some();
-                if permanent || (attempt == last && !starting) {
-                    let why = if permanent {
-                        "permanent"
-                    } else {
-                        "out of retries"
-                    };
-                    #[cfg(target_os = "linux")]
-                    let e = crate::session_gpu::name_missing_encoder(
-                        &req.terms.encoder,
-                        req.plan.codec,
-                        e,
-                    );
-                    return Err(e).with_context(|| {
-                        format!("pipeline build failed ({why}) after {attempt} attempt(s)")
-                    });
-                }
-                if starting {
-                    tracing::info!(
-                        attempt,
-                        tries,
-                        "no picture yet while the display's app starts — waiting again"
-                    );
-                } else {
-                    tracing::warn!(
-                        attempt,
-                        max = last,
-                        backoff_ms = backoff.as_millis() as u64,
-                        error = %chain,
-                        "pipeline build failed — retrying"
-                    );
-                    attempt += 1;
-                }
-                std::thread::sleep(backoff);
-                backoff = (backoff * 2).min(std::time::Duration::from_secs(2));
-            }
-        }
-    }
-    unreachable!("the final attempt returns inside the loop")
-}
-
-/// A driver that cannot create its render device fails every open until the adapter reloads
-/// into a fresh WUDFHost, so that failure earns one reload and a retry. At most once a minute
-/// host-wide: the rebuild loop calls this once per build.
-#[cfg(target_os = "windows")]
-fn cycled_driver_for(e: &anyhow::Error) -> bool {
-    const COOLDOWN: std::time::Duration = std::time::Duration::from_secs(60);
-    static LAST: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
-    if !is_driver_no_device(e) {
-        return false;
-    }
-    {
-        let mut last = LAST.lock().unwrap_or_else(|p| p.into_inner());
-        if last.is_some_and(|t| t.elapsed() < COOLDOWN) {
-            return false;
-        }
-        *last = Some(std::time::Instant::now());
-    }
-    match crate::vdisplay::driver::force_driver_cycle_if_sole() {
-        Ok(()) => {
-            tracing::warn!("driver adapter reloaded for a missing render device — retrying");
-            true
-        }
-        Err(e) => {
-            tracing::warn!(
-                error = %format!("{e:#}"),
-                "driver cycle for a missing render device did not run"
-            );
-            false
-        }
-    }
-}
-
-#[cfg(not(target_os = "windows"))]
-fn cycled_driver_for(_: &anyhow::Error) -> bool {
-    false
-}
-
-/// `SET_ENCODE` answered `NO_DEVICE` for a render device that would not create. A missing
-/// swap-chain is Windows' decision, which a reload does not change.
-#[cfg(target_os = "windows")]
-fn is_driver_no_device(e: &anyhow::Error) -> bool {
-    e.downcast_ref::<pf_capture::DriverEncodeOpenError>()
-        .is_some_and(|d| {
-            d.status == pf_driver_proto::encode::SET_ENCODE_NO_DEVICE && !d.is_no_swap_chain()
-        })
-}
-
-/// Permanent = retrying cannot help this session. Match our English prefix, not KWin's translated payload.
-pub(super) fn is_permanent_build_error(chain: &str) -> bool {
-    const PERMANENT: &[&str] = &[
-        "virtual displays require linux",
-        "unknown punktfunk_compositor",
-        "compositor not detected",
-        "kwin virtual output failed",
-        "must be a node id",
-        "is it installed",
-        "capture/encoder negotiation mismatch",
-        "driver encoder open failed",
-        // A backend compiled out cannot appear on a retry, and each one costs
-        // the user's real monitor a disable/restore cycle.
-        "this build left out",
-        // A pinned monitor the host does not have. Retrying holds the client on a
-        // black screen for the whole backoff before saying so.
-        "no monitor named",
-        // Stock niri stays without virtual outputs until its owner installs biri.
-        "this niri has no virtual outputs",
-        // An output with no PipeWire node has nothing to fall back to.
-        "has no pipewire node",
-        // An Umbriel without virtual outputs stays so until it is updated.
-        "predates virtual outputs",
-        // Every request to this Umbriel fails the same way until the host is updated.
-        "parses neither request shape",
-        // A mango older than 0.17.1 stays so until it is updated.
-        "can't name a virtual output",
-        // A nested mango makes windows, not screens, for as long as it runs nested.
-        "its virtual outputs are windows",
-        // The screen's one stream stays in the other session's format while that one lives.
-        "shared capture is taken",
-    ];
-    let lower = chain.to_ascii_lowercase();
-    PERMANENT.iter().any(|p| lower.contains(p))
+    let mode = display_mode_for(req.intent.mode(), vd.kind());
+    let _retry_hold = idd_retry_hold(vd, req.plan.capture, mode, req.who, req.glass, quit.clone())?;
+    #[cfg(target_os = "linux")]
+    let for_good =
+        |e| crate::session_gpu::name_missing_encoder(&req.terms.encoder, req.plan.codec, e);
+    #[cfg(not(target_os = "linux"))]
+    let for_good = |e| e;
+    build_with_retry(
+        vd,
+        &|| stop.load(Ordering::SeqCst),
+        attempts,
+        &for_good,
+        |vd, first_frame_budget| {
+            build_pipeline(vd, req, quit, supersedes, first_frame_budget, trace)
+        },
+    )
 }
 
 /// Session mode with refresh × the display multiple ([`HostConfig::vdisplay_hz_mult_for`]) for
@@ -567,123 +413,6 @@ fn report_achieved_hz(
     }
 }
 
-/// Open the session's encoder for `frame` on `encoder`, the session's resolution, framed as the
-/// intent's `framing` says (`session_plan::open_encoder_fitted`), with the plan's chunking, slice
-/// ceiling and the capturer's ring depth applied, and return the framing it encodes.
-/// `bitrate_bps` prices each framing it opens; depth and HDR are what the source composes now
-/// (`session_plan::live_depth`). A remote-encoder source gets the driver's or worker's encoder
-/// instead, framed only for a view on the driver, its wire-index domain continuing at
-/// `wire_seq_base` (the loop's `au_seq`). Both stream loops open here: GameStream's plan carries
-/// the client's own slice count.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn open_session_encoder(
-    encoder: &crate::encode::Resolved,
-    plan: &crate::session_plan::SessionPlan,
-    capturer: &dyn crate::capture::Capturer,
-    frame: &crate::capture::CapturedFrame,
-    framing: Option<(punktfunk_core::video_fit::VideoFit, (u32, u32))>,
-    hz: u32,
-    bitrate_bps: impl Fn(&punktfunk_core::video_fit::Reframe) -> u64,
-    bit_depth: u8,
-    client_hdr: Option<pf_frame::HdrMeta>,
-    wire_seq_base: u32,
-) -> Result<(
-    Box<dyn crate::encode::Encoder>,
-    punktfunk_core::video_fit::Reframe,
-)> {
-    open_session_encoder_with(
-        encoder,
-        plan,
-        capturer,
-        frame,
-        framing,
-        hz,
-        bitrate_bps,
-        bit_depth,
-        client_hdr,
-        wire_seq_base,
-        crate::encode::open_video,
-    )
-}
-
-/// [`open_session_encoder`] through `open_video`, which a test replaces. The encoder runs where
-/// `capturer` says ([`SessionPlan::captured_by`](crate::session_plan::SessionPlan::captured_by)),
-/// whatever the plan predicted before the display opened.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn open_session_encoder_with(
-    encoder: &crate::encode::Resolved,
-    plan: &crate::session_plan::SessionPlan,
-    capturer: &dyn crate::capture::Capturer,
-    frame: &crate::capture::CapturedFrame,
-    framing: Option<(punktfunk_core::video_fit::VideoFit, (u32, u32))>,
-    hz: u32,
-    bitrate_bps: impl Fn(&punktfunk_core::video_fit::Reframe) -> u64,
-    bit_depth: u8,
-    client_hdr: Option<pf_frame::HdrMeta>,
-    wire_seq_base: u32,
-    mut open_video: impl FnMut(
-        &crate::encode::Resolved,
-        crate::encode::OpenParams,
-    ) -> Result<Box<dyn crate::encode::Encoder>>,
-) -> Result<(
-    Box<dyn crate::encode::Encoder>,
-    punktfunk_core::video_fit::Reframe,
-)> {
-    let plan = &plan.captured_by(capturer);
-    let captured = (frame.width, frame.height);
-    if plan.capture.encodes_remotely() {
-        // Only the display driver frames on the far side, and only a view: a mirrored head and a
-        // capture worker's joiner encode at their own size.
-        let driver = plan.capture == crate::session_plan::CaptureBackend::IddPush;
-        return crate::session_plan::open_encoder_fitted(
-            captured,
-            framing.filter(|_| driver && !plan.mirrored),
-            |framing| {
-                crate::windows::idd::open_driver_encoder(
-                    plan,
-                    capturer,
-                    framing,
-                    hz,
-                    bitrate_bps(&framing),
-                    bit_depth,
-                    client_hdr,
-                    wire_seq_base,
-                )
-            },
-        );
-    }
-    let (hdr, bit_depth) =
-        crate::session_plan::live_depth(plan.hdr, capturer.colour().hdr_meta.is_some(), bit_depth);
-    let (mut enc, framed) =
-        crate::session_plan::open_encoder_fitted(captured, framing, |framing| {
-            let (width, height) = framing.out;
-            open_video(
-                encoder,
-                crate::encode::OpenParams {
-                    codec: plan.codec,
-                    format: frame.format,
-                    width,
-                    height,
-                    fps: hz,
-                    bitrate_bps: bitrate_bps(&framing),
-                    cuda: frame.is_cuda(),
-                    bit_depth,
-                    hdr,
-                    chroma: plan.chroma,
-                    cursor_blend: plan.cursor_blend,
-                    slices: plan.slices,
-                    full_range: plan.full_range(hdr, bit_depth),
-                },
-            )
-        })?;
-    if let Some(c) = plan.wire_chunk {
-        enc.set_wire_chunking(c);
-    }
-    // The host submits one frame in flight; an NVENC never told so pipelines two.
-    enc.set_input_ring_depth(1);
-    Ok((enc, framed))
-}
-
 /// Acquire a display at `req`'s mode and attach capture and an encoder to it. On Linux the
 /// capture's fused-convert probe starts beside the acquire (`prewarm_fused_convert`).
 pub(super) fn build_pipeline(
@@ -728,7 +457,7 @@ pub(super) fn reattach_pipeline(
         lease.into_output(keepalive),
         req,
         display_mode,
-        Some(FIRST_ATTEMPT_FRAME_BUDGET),
+        Some(crate::encode_recovery::FIRST_ATTEMPT_FRAME_BUDGET),
         None,
     )
 }
@@ -763,6 +492,8 @@ fn attach_pipeline(
     let mode = intent.mode();
     #[cfg(target_os = "linux")]
     let reused_gen = vout.reused_gen;
+    #[cfg(not(target_os = "linux"))]
+    let reused_gen = None;
     #[cfg(target_os = "linux")]
     let lease = OutputLease::of(&vout);
     let pool_gen = vout.pool_gen;
@@ -800,23 +531,7 @@ fn attach_pipeline(
     if let Some(feed) = capturer.feed() {
         feed.set_active(true);
     }
-    // A display still starting its app gets the rest of that start, still provisional.
-    let first = capturer.next_frame(match first_frame_budget {
-        Some(b) => {
-            pf_capture::FirstFrame::Provisional(vd.first_frame_wait().map_or(b, |w| w.max(b)))
-        }
-        None => pf_capture::FirstFrame::Default,
-    });
-    let frame = match first.context("first frame") {
-        Ok(f) => f,
-        Err(e) => {
-            #[cfg(target_os = "linux")]
-            if let Some(g) = reused_gen {
-                crate::vdisplay::registry::mark_failed(g);
-            }
-            return Err(e);
-        }
-    };
+    let frame = first_frame(&**vd, &mut *capturer, first_frame_budget, reused_gen)?;
     if let Some(t) = trace {
         t.mark("first_frame");
     }
@@ -876,6 +591,8 @@ mod tests {
     use super::*;
     use crate::capture::Capturer;
     use crate::native::bitrate::pyrowave_mode_kbps;
+    use crate::session_plan::open_session_encoder_with;
+    use crate::session_plan::tests::plan;
     use pf_vdisplay::{Compositor, DisplayKind};
 
     /// The stream runs at the display's own cadence where the display runs the session's
@@ -924,137 +641,6 @@ mod tests {
         assert_eq!(display_rate(&out, asked), (30, 30_000));
         out.preferred_mode = None;
         assert_eq!(display_rate(&out, asked), (60, 59_940));
-    }
-
-    /// Encodes nothing.
-    struct NullEnc;
-
-    impl crate::encode::Encoder for NullEnc {
-        fn submit(&mut self, _frame: &crate::capture::CapturedFrame) -> Result<()> {
-            Ok(())
-        }
-        fn poll(&mut self) -> Result<Option<crate::encode::EncodedFrame>> {
-            Ok(None)
-        }
-        fn flush(&mut self) -> Result<()> {
-            Ok(())
-        }
-    }
-
-    fn plan(
-        chroma: crate::encode::ChromaFormat,
-        hdr: bool,
-        slices: u32,
-    ) -> crate::session_plan::SessionPlan {
-        crate::session_plan::SessionPlan {
-            capture: crate::session_plan::CaptureBackend::Portal,
-            topology: crate::session_plan::SessionTopology::SingleProcess,
-            encoder: crate::session_plan::EncoderBackend::Software,
-            bit_depth: if hdr { 10 } else { 8 },
-            hdr,
-            chroma,
-            codec: crate::encode::Codec::H265,
-            wire_chunk: None,
-            pyrowave_bpp: 0.0,
-            cursor_blend: true,
-            cursor_forward: false,
-            gamescope_cursor: false,
-            sdr10_native: false,
-            slices,
-            mirrored: false,
-            rgb_full_range: crate::encode::RgbFullRange::BOTH,
-            studio_asked: crate::session_plan::StudioAsk::default(),
-        }
-    }
-
-    /// Native opens a 4:4:4 HDR session at its own depth and a rate per encoded size;
-    /// GameStream a 4:2:0 one at the client's slice count, the frame's depth and one rate.
-    /// Over a source gone SDR the HDR session opens 8-bit SDR.
-    #[test]
-    fn both_loops_open_the_encoder_their_plan_names() {
-        let frame = crate::capture::SyntheticCapturer::new(64, 32, 60)
-            .next_frame(pf_capture::FirstFrame::Default)
-            .expect("a synthetic frame");
-        // A source lit HDR.
-        let cap = pf_capture::FakeCapturer {
-            colour: pf_capture::ColourFacts {
-                hdr_meta: Some(pf_frame::hdr::generic_hdr10()),
-                sdr_fp16: false,
-            },
-            ..Default::default()
-        };
-        let want = |plan: &crate::session_plan::SessionPlan, hz, bitrate_bps, bit_depth| {
-            crate::encode::OpenParams {
-                codec: plan.codec,
-                format: frame.format,
-                width: 64,
-                height: 32,
-                fps: hz,
-                bitrate_bps,
-                cuda: false,
-                bit_depth,
-                hdr: plan.hdr,
-                chroma: plan.chroma,
-                cursor_blend: true,
-                slices: plan.slices,
-                full_range: plan.full_range(plan.hdr, bit_depth),
-            }
-        };
-        let encoder = crate::encode::resolve();
-        let open = |plan: &crate::session_plan::SessionPlan,
-                    hz,
-                    bitrate_bps: fn(&punktfunk_core::video_fit::Reframe) -> u64,
-                    bit_depth| {
-            let mut asked = Vec::new();
-            let (_, reframe) = open_session_encoder_with(
-                &encoder,
-                plan,
-                &cap,
-                &frame,
-                None,
-                hz,
-                bitrate_bps,
-                bit_depth,
-                None,
-                1,
-                |_, v| {
-                    asked.push(v);
-                    Ok(Box::new(NullEnc))
-                },
-            )
-            .expect("an encoder");
-            assert!(reframe.is_full());
-            asked
-        };
-        let native = plan(
-            crate::encode::ChromaFormat::Yuv444,
-            true,
-            crate::session_plan::DEFAULT_SLICES,
-        );
-        let asked = open(&native, 120, |f| u64::from(f.out.0 * f.out.1), 10);
-        assert_eq!(asked, [want(&native, 120, 64 * 32, 10)]);
-        let gamestream = plan(crate::encode::ChromaFormat::Yuv420, false, 4);
-        let asked = open(&gamestream, 60, |_| 16_287_878, 8);
-        assert_eq!(asked, [want(&gamestream, 60, 16_287_878, 8)]);
-
-        let sdr = crate::capture::SyntheticCapturer::new(64, 32, 60);
-        let (_, _) = open_session_encoder_with(
-            &encoder,
-            &native,
-            &sdr,
-            &frame,
-            None,
-            120,
-            |f| u64::from(f.out.0 * f.out.1),
-            10,
-            None,
-            1,
-            |_, v| {
-                assert_eq!((v.hdr, v.bit_depth), (false, 8), "an SDR source");
-                Ok(Box::new(NullEnc))
-            },
-        )
-        .expect("an encoder");
     }
 
     /// An HEVC session at 1080p60 on this host's encode resolution.
@@ -1231,96 +817,6 @@ mod tests {
         // A mirrored head is asked for no rate: it runs its own. A gamescope head too.
         let display = display_mode_for(session, DisplayKind::Mirror(Gamescope));
         assert_eq!((display.millihz(), display.refresh_mhz), (mult(60_000), 0));
-    }
-
-    #[test]
-    fn permanent_errors_short_circuit_retry() {
-        assert!(is_permanent_build_error(
-            "create virtual output: KWin virtual output failed: Could not find output"
-        ));
-        assert!(is_permanent_build_error(
-            "create virtual output: KWin virtual output failed: Não foi possível encontrar saída"
-        ));
-        assert!(is_permanent_build_error(
-            "unknown PUNKTFUNK_COMPOSITOR 'foo' (kwin|wlroots|mutter|gamescope)"
-        ));
-        assert!(is_permanent_build_error(
-            "spawn gamescope (is it installed? `apt install gamescope`)"
-        ));
-        assert!(is_permanent_build_error("virtual displays require Linux"));
-        assert!(is_permanent_build_error(
-            "first frame: shared capture is taken in another format: no PipeWire frame within 10s"
-        ));
-        assert!(is_permanent_build_error(
-            "open capture: direct capture refused and the backend has no PipeWire node: no \
-             ext_image_copy_capture_manager_v1"
-        ));
-        assert!(is_permanent_build_error(
-            "create virtual output: umbriel has no output-destroy: it predates virtual outputs \
-             (2026-09-28); update it"
-        ));
-        assert!(is_permanent_build_error(
-            "create virtual output: mango 0.16.2 can't name a virtual output; update it to 0.17.1 \
-             or newer"
-        ));
-        assert!(is_permanent_build_error(
-            "create virtual output: mango runs nested (WL-1): its virtual outputs are windows, not \
-             screens"
-        ));
-        assert!(!is_permanent_build_error(
-            "create virtual output: KWin created the virtual output disabled and refused to \
-             stream it (stream_virtual_output failed: Não foi possível encontrar saída); enabled \
-             it over output management (head Virtual-punktfunk-a1b2) — the retry picks up the \
-             configuration KWin just persisted"
-        ));
-        assert!(!is_permanent_build_error(
-            "first frame: no PipeWire frame within 10s (node 42): format negotiation never completed"
-        ));
-        assert!(!is_permanent_build_error(
-            "create virtual output: timed out creating the KWin virtual output"
-        ));
-        assert!(is_permanent_build_error(
-            "open video encoder: hevc on NVIDIA needs the direct-SDK NVENC backend, which this \
-             build left out — build with --features punktfunk-host/nvenc"
-        ));
-        assert!(is_permanent_build_error(
-            "create virtual output: no monitor named \"HDMI-A-3\" — this host has: HDMI-A-1"
-        ));
-        assert!(is_permanent_build_error(
-            "create virtual output: umbriel parses neither request shape this host sends: update \
-             the host"
-        ));
-        assert!(!is_permanent_build_error("open NVENC: device busy"));
-    }
-
-    /// Stock niri does not grow virtual outputs between attempts. Reads the real error's chain.
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn stock_niri_is_permanent() {
-        let chain = format!(
-            "{:#}",
-            anyhow::Error::new(pf_vdisplay::NoVirtualOutputs).context("create virtual output")
-        );
-        assert!(is_permanent_build_error(&chain), "{chain}");
-    }
-
-    #[cfg(target_os = "windows")]
-    #[test]
-    fn driver_no_device_is_found_through_the_context_chain() {
-        use pf_driver_proto::encode::{SET_ENCODE_NO_BACKEND, SET_ENCODE_NO_DEVICE};
-        let open = |status, name: &str| {
-            anyhow::Error::new(pf_capture::DriverEncodeOpenError {
-                backends: [1, 0, 0, 0],
-                status,
-                error: 0x8007_000Eu32 as i32,
-                name: name.into(),
-            })
-            .context("open video encoder")
-        };
-        assert!(is_driver_no_device(&open(SET_ENCODE_NO_DEVICE, "d3d11")));
-        assert!(!is_driver_no_device(&open(SET_ENCODE_NO_BACKEND, "d3d11")));
-        // A dark console display: Windows never assigned a swap-chain. No reload.
-        assert!(!is_driver_no_device(&open(SET_ENCODE_NO_DEVICE, "noswap")));
     }
 
     use crate::native::handshake::tests::mode;
