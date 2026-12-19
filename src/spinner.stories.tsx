@@ -30,3 +30,8 @@ export const OnDark: Story = {
 		</div>
 	),
 };
+
+/** `label` names the spinner for a screen reader in the page's language. The default is "Loading". */
+export const Labelled: Story = {
+	render: () => <Spinner className="size-8" label="Wird geladen" />,
+};

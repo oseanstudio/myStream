@@ -57,3 +57,21 @@ export const Clamping: Story = {
 };
 
 export const Disabled: Story = { render: () => <Host disabled /> };
+
+/** Opt-in `size="sm"`, as on `InputText`. */
+export const Small: Story = {
+	render: () => {
+		const [value, setValue] = useState(12);
+		return (
+			<div className="flex w-72 items-center gap-2">
+				<InputNumber
+					value={value}
+					onChange={setValue}
+					size="sm"
+					aria-label="Small"
+				/>
+				<InputNumber value={value} onChange={setValue} aria-label="Default" />
+			</div>
+		);
+	},
+};

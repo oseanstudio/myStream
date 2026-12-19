@@ -105,3 +105,27 @@ export const InAFormRow: Story = {
 		</div>
 	),
 };
+
+/** Opt-ins: `block` makes the trigger `w-full`, `wash` highlights the item with `bg-primary/15`. */
+export const BlockAndWash: Story = {
+	render: () => (
+		<div className="w-72">
+			<Select defaultValue="steamgriddb">
+				<SelectTrigger block>
+					<SelectValue />
+				</SelectTrigger>
+				<SelectContent>
+					<SelectItem wash value="auto">
+						auto
+					</SelectItem>
+					<SelectItem wash value="steamgriddb">
+						steamgriddb
+					</SelectItem>
+					<SelectItem wash value="libretro">
+						libretro
+					</SelectItem>
+				</SelectContent>
+			</Select>
+		</div>
+	),
+};

@@ -28,8 +28,12 @@ const REST = 0; // reduced-motion: park flat (widest lens, no depth) = the brand
 
 export function Spinner({
 	className,
+	label = "Loading",
 	...props
-}: React.HTMLAttributes<HTMLDivElement>) {
+}: React.HTMLAttributes<HTMLDivElement> & {
+	/** What a screen reader announces (`aria-label`); pass it in the page's language. */
+	label?: string;
+}) {
 	const reduce = useReducedMotion();
 	const ref = useRef<HTMLDivElement>(null);
 	const sizeRef = useRef(0);
@@ -80,7 +84,7 @@ export function Spinner({
 		<div
 			ref={ref}
 			role="status"
-			aria-label="Loading"
+			aria-label={label}
 			className={cn("relative inline-block size-6 isolate", className)}
 			{...props}
 		>

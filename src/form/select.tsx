@@ -42,11 +42,14 @@ function SelectValue({
 function SelectTrigger({
 	className,
 	size = "default",
+	block = false,
 	children,
 	style,
 	...props
 }: React.ComponentProps<typeof SelectPrimitive.Trigger> & {
 	size?: "sm" | "default";
+	/** Opt-in: fill the row (`w-full`), as a form field does, instead of hugging the value. */
+	block?: boolean;
 }) {
 	const mat = useMaterial("select");
 	return (
@@ -82,6 +85,7 @@ function SelectTrigger({
 				"*:data-[slot=select-value]:line-clamp-1 *:data-[slot=select-value]:flex *:data-[slot=select-value]:items-center",
 				"*:data-[slot=select-value]:gap-2 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
 				mat.enabled && "material",
+				block && "w-full",
 				className,
 			)}
 			{...props}
@@ -167,8 +171,12 @@ function SelectItem({
 	className,
 	children,
 	onMouseEnter,
+	wash = false,
 	...props
-}: React.ComponentProps<typeof SelectPrimitive.Item>) {
+}: React.ComponentProps<typeof SelectPrimitive.Item> & {
+	/** Opt-in: highlight with the primary wash (`bg-primary/15`) instead of the grey. */
+	wash?: boolean;
+}) {
 	const { play } = useSound("hover");
 
 	return (
@@ -184,6 +192,7 @@ function SelectItem({
 				"text-sm outline-hidden select-none data-disabled:pointer-events-none data-disabled:opacity-50",
 				"[&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 *:[span]:last:flex",
 				"*:[span]:last:items-center *:[span]:last:gap-2",
+				wash && "focus:bg-primary/15 focus:text-foreground",
 				className,
 			)}
 			{...props}
