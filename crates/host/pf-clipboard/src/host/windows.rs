@@ -739,11 +739,10 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
 mod tests {
     use super::*;
 
-    /// No clipboard is open on this thread, so the hand-over is refused: the forced failure
-    /// between the allocation and the transfer. The block is freed on the way out.
+    /// Windows may read the terminated UTF-16 string before it rejects the closed clipboard.
     #[test]
     fn a_block_the_clipboard_refuses_is_an_error() {
-        assert!(publish(CF_UNICODETEXT.0 as u32, b"x").is_err());
+        assert!(publish(CF_UNICODETEXT.0 as u32, &winfmt::text_to_utf16(b"x")).is_err());
     }
 
     #[test]
