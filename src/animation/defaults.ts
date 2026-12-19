@@ -68,4 +68,7 @@ export const defaultAnimationTheme: AnimationTheme = {
 		},
 	},
 	dialog: {},
+	sheet: {
+		transition: { type: "spring", bounce: 0, duration: 0.4 },
+	},
 };
