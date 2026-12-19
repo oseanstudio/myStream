@@ -183,3 +183,8 @@
 	url = https://git.unom.io/unom/website.git
 	branch = main
 	shallow = true
+[submodule "plugins/app-kit"]
+	path = plugins/app-kit
+	url = https://git.unom.io/unom/app-kit.git
+	branch = main
+	shallow = true

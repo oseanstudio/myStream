@@ -1,5 +1,12 @@
 [
   {
+    "name": "app-kit",
+    "upstream": "https://git.unom.io/unom/app-kit.git",
+    "branch": "main",
+    "revision": "3f866e58d59a1cb80b9dd06461879184722f2ae8",
+    "status": "upstream link"
+  },
+  {
     "name": "app-ui",
     "upstream": "https://git.unom.io/unom/app-ui.git",
     "branch": "main",
@@ -100,7 +107,7 @@
     "name": "punktfunk-plugin-index",
     "upstream": "https://git.unom.io/unom/punktfunk-plugin-index.git",
     "branch": "main",
-    "revision": "a82a725771daf63f4be61279a336e33227e87d64",
+    "revision": "d4bcc9c76850e3410afc36afa1813116cb6be126",
     "status": "upstream link"
   },
   {
@@ -240,7 +247,7 @@
     "name": "style",
     "upstream": "https://git.unom.io/unom/style.git",
     "branch": "master",
-    "revision": "e23e687b8bb824fd7c34f10aed1c8c62dabef2b3",
+    "revision": "cbfb32ebc7d4d77094b18aba09d4bb579eef6f8e",
     "status": "mirror"
   },
   {
