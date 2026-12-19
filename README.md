@@ -76,3 +76,16 @@ stylesheet:
 
 `--secondary` is quiet text here, as `@unom/ui` reads it; a nested surface is `bg-muted` or
 `bg-neutral-accent`. Change `--brand` only, then re-check contrast in both schemes.
+
+### Charts
+
+`--chart-1` to `--chart-5` (`fill-chart-1`, `bg-chart-2`, …) are the series colours: the brand,
+then four hues turned from it, so they follow `--brand`. Each clears 3:1 on a card in both
+schemes. They carry no meaning: money in and out, or good and bad, are `success` and
+`destructive`.
+
+### Print
+
+Paper is light. The dark tokens and Tailwind's `dark:` utilities apply on screens only, so a
+page printed from a dark-mode screen comes out dark on white. Use Tailwind's `print:` variant
+for what a printed page hides or rearranges.

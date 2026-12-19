@@ -41,6 +41,15 @@
 	--destructive: oklch(0.48 0.2 25);
 	--destructive-foreground: #ffffff;
 
+	/* Series colours for charts: the brand, then four hues turned from it, so the palette follows
+	   any brand. Each clears 3:1 on a card, and for the unom brand none sits on a meaning colour.
+	   Money in and out are not series: use `success` and `destructive`. */
+	--chart-1: var(--brand);
+	--chart-2: oklch(from var(--brand) 0.6 0.13 calc(h + 185));
+	--chart-3: oklch(from var(--brand) 0.55 0.11 calc(h + 275));
+	--chart-4: oklch(from var(--brand) 0.57 0.16 calc(h + 70));
+	--chart-5: oklch(from var(--brand) 0.42 0.13 calc(h + 330));
+
 	/* @unom/ui's names for the same palette. `--secondary` is QUIET TEXT there (tabs, empty
 	   states, table heads), never a surface: a nested surface is `bg-muted` or `bg-neutral-accent`. */
 	--main: var(--foreground);
@@ -55,7 +64,8 @@
 	--font-display: var(--font-sans);
 }
 
-@media (prefers-color-scheme: dark) {
+/* Screens only: paper is light, so a dark-mode screen still prints dark text on white. */
+@media screen and (prefers-color-scheme: dark) {
 	:root {
 		--background: color-mix(in oklab, var(--brand) 11%, #070707);
 		--foreground: oklch(0.985 0 0);
@@ -75,6 +85,25 @@
 		--warning: oklch(0.82 0.13 80);
 		--destructive: oklch(0.72 0.17 22);
 		--destructive-foreground: var(--background);
+
+		--chart-1: var(--brand-light);
+		--chart-2: oklch(from var(--brand) 0.84 0.14 calc(h + 185));
+		--chart-3: oklch(from var(--brand) 0.75 0.11 calc(h + 275));
+		--chart-4: oklch(from var(--brand) 0.76 0.15 calc(h + 70));
+		--chart-5: oklch(from var(--brand) 0.62 0.13 calc(h + 330));
+	}
+}
+
+/* `dark:` utilities follow the same rule as the tokens above. */
+@custom-variant dark {
+	@media screen and (prefers-color-scheme: dark) {
+		@slot;
+	}
+}
+
+@media print {
+	:root {
+		color-scheme: light;
 	}
 }
 
@@ -113,6 +142,11 @@
 	--color-border: var(--border);
 	--color-input: var(--input);
 	--color-ring: var(--ring);
+	--color-chart-1: var(--chart-1);
+	--color-chart-2: var(--chart-2);
+	--color-chart-3: var(--chart-3);
+	--color-chart-4: var(--chart-4);
+	--color-chart-5: var(--chart-5);
 
 	--color-main: var(--main);
 	--color-secondary: var(--secondary);
