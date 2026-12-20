@@ -8,12 +8,15 @@ export type CodeBlockProps = {
 	children: string;
 	/** Show a copy-to-clipboard button in the top-right corner. */
 	copy?: boolean;
+	/** The copy button's `aria-label`, before and after a copy. Defaults are English. */
+	labels?: { copy: string; copied: string };
 	className?: string;
 };
 
 const CodeBlock: FC<CodeBlockProps> = ({
 	children,
 	copy = false,
+	labels = { copy: "Copy to clipboard", copied: "Copied" },
 	className,
 }) => {
 	const [copied, setCopied] = useState(false);
@@ -45,7 +48,7 @@ const CodeBlock: FC<CodeBlockProps> = ({
 			{copy && (
 				<button
 					type="button"
-					aria-label={copied ? "Copied" : "Copy to clipboard"}
+					aria-label={copied ? labels.copied : labels.copy}
 					onClick={onCopy}
 					className="absolute top-1.5 right-1.5 rounded-md p-1.5 text-secondary transition-colors hover:bg-neutral-highlight/40 hover:text-main"
 				>

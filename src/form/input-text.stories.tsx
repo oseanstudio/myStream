@@ -43,3 +43,14 @@ export const WithAButton: Story = {
 		</div>
 	),
 };
+
+/** Opt-in `size="sm"`: 2.25rem and `text-sm`, for dense forms and table cells. The default is untouched. */
+export const Small: Story = {
+	render: (args) => (
+		<div className="flex w-full max-w-xl items-center gap-2">
+			<InputText {...args} size="sm" aria-label="Small" />
+			<InputText {...args} aria-label="Default" />
+			<Button size="sm">Add</Button>
+		</div>
+	),
+};

@@ -1,16 +1,18 @@
 import * as React from "react";
 import { cn } from "@/lib/utils";
-import { InputText } from "./input-text";
+import { type InputSize, InputText } from "./input-text";
 
 type Props = Omit<
 	React.ComponentProps<"input">,
-	"value" | "onChange" | "type"
+	"value" | "onChange" | "type" | "size"
 > & {
 	value: number;
 	onChange: (value: number) => void;
 	min?: number;
 	max?: number;
 	step?: number | string;
+	/** Opt-in height, as on `InputText`: `default` or `sm`. A number is the native `size` attribute. */
+	size?: InputSize | number;
 };
 
 const InputNumber = React.forwardRef<HTMLInputElement, Props>(

@@ -37,3 +37,12 @@ export const LongLine: Story = {
 		</div>
 	),
 };
+
+/** `labels` names the copy button in the page's language. */
+export const GermanLabels: Story = {
+	args: {
+		children: "bun add @unom/ui",
+		copy: true,
+		labels: { copy: "In die Zwischenablage kopieren", copied: "Kopiert" },
+	},
+};

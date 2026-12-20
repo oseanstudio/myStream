@@ -1,6 +1,11 @@
 import { ease } from "@unom/style";
 import { stagger } from "motion/react";
-import type { AnimationTheme } from "./types";
+import type { AnimationTheme, AnimationToken } from "./types";
+
+/** What a sheet slides with when the theme has no `sheet` token. */
+export const defaultSheetAnimation: AnimationToken = {
+	transition: { type: "spring", bounce: 0, duration: 0.4 },
+};
 
 export const defaultAnimationTheme: AnimationTheme = {
 	button: {
@@ -68,4 +73,5 @@ export const defaultAnimationTheme: AnimationTheme = {
 		},
 	},
 	dialog: {},
+	sheet: defaultSheetAnimation,
 };

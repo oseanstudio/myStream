@@ -82,3 +82,19 @@ export const EnterAnimation: Story = {
 		);
 	},
 };
+
+/** Opt-in `quiet`: the unchecked border in the quiet text colour, which a field border is not on a card. */
+export const Quiet: Story = {
+	render: () => (
+		<div className="flex flex-col gap-3">
+			{[false, true].map((quiet) => (
+				<div key={String(quiet)} className="flex items-center gap-4 text-sm">
+					<Checkbox quiet={quiet} aria-label={quiet ? "Quiet" : "Default"} />
+					<Checkbox quiet={quiet} defaultChecked aria-label="Checked" />
+					<Checkbox quiet={quiet} disabled aria-label="Disabled" />
+					<span>{quiet ? "quiet" : "default"}</span>
+				</div>
+			))}
+		</div>
+	),
+};
