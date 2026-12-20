@@ -33,8 +33,11 @@ export type AnimationTheme = {
 	emptyStateIcon: AnimationToken;
 	section: SectionAnimationToken;
 	dialog: AnimationToken;
-	/** `transition` is the slide in; `variants` (`from`, `enter`, `exit`) replace the slide itself. */
-	sheet: AnimationToken;
+	/**
+	 * `transition` is the slide in; `variants` (`from`, `enter`, `exit`) replace the slide itself.
+	 * A theme that leaves it out gets `defaultSheetAnimation`.
+	 */
+	sheet?: AnimationToken;
 };
 
 export type PartialAnimationTheme = {

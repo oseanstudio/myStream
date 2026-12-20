@@ -11,6 +11,7 @@ import {
 import { Dialog as DialogPrimitive } from "radix-ui";
 import type * as React from "react";
 import { createContext, useContext } from "react";
+import { defaultSheetAnimation } from "@/animation/defaults";
 import { useAnimation } from "@/animation/provider";
 import { useControllableState } from "@/hooks/useControllableState";
 import { cn } from "@/lib/utils";
@@ -122,7 +123,7 @@ function SheetContent({
 }: SheetContentProps) {
 	const open = useContext(SheetOpenContext);
 	const reduce = !!useReducedMotion();
-	const token = useAnimation("sheet");
+	const token = useAnimation("sheet") ?? defaultSheetAnimation;
 
 	return (
 		<AnimatePresence>
