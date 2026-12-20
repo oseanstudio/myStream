@@ -28,6 +28,18 @@ forms and shell that accounts, translate, improve and the console each copied by
 need `radix-ui` ^1.6.7 as a peer (`@unom/ui` already does), and `motion` 13 or 14. `@unom/ui` 0.11
 or 0.12 and `@unom/style` 0.5 or 0.6 both work.
 
+The 0.6.0 blocks are the pickers, the chart and the small flow pieces: `combobox`, `multi-select`,
+`tag-input`, `command`, `chart`, `file-dropzone`, `sortable-list`, `stepper` and `timeline`. The
+peer ranges of 0.5.0 still hold, with three exceptions that only matter to the blocks named:
+`combobox`, `multi-select` and `tag-input` open their list in `@unom/ui`'s `popover`, which
+exists from 0.12; `chart` takes its series colours from `--chart-1` to `--chart-5`, which
+`@unom/style` has from 0.6. `command` needs the optional peer `cmdk` ^1.1 and `chart` the
+optional peer `recharts` ^3; an app that imports neither never installs them.
+
+0.6.0 also adds to blocks of 0.5.0, all optional and none changing what it did: `DataTable`
+columns take `phone`, `isEmpty` and `truncate`; `CopyField` takes `multiline`; `Field` gives out
+its label's id; `SettingsGroup` and `SettingsRow` draw with the theme's tokens only.
+
 ## Subpath exports
 
 - `@unom/app-ui/button`, `/card`, `/badge`, `/dialog` — `@unom/ui`'s primitives with the house
@@ -49,15 +61,45 @@ or 0.12 and `@unom/style` 0.5 or 0.6 both work.
 - `@unom/app-ui/data-table` — `<DataTable<Row>>`: a controlled table for server-driven lists:
   sortable headers, selection with Shift-click ranges and a bulk bar, rows as links, row tone,
   busy rows, a sticky header, a totals row. Columns marked `wide` fold under the first cell on a
-  phone. `/table` holds the parts (`WIDE`, `RowDetails`, `MotionTableRow`), `/pagination` the
+  phone. A column with `phone: "hide"` is dropped there instead of folded; a folded line leaves
+  out an empty cell (`isEmpty(row)`; by default a cell that renders nothing, an empty string or a
+  lone dash); `truncate` cuts a column to one line with its text in `title`, and wants a `width`.
+  `/table` holds the parts (`WIDE`, `RowDetails`, `MotionTableRow`), `/pagination` the
   `Pagination` and `LoadMore` that go under it, `/filter-bar` the search and filters above it.
 - `@unom/app-ui/menu` — `Menu`, `MenuItem`, `MenuChoice`, `MenuCheck`, `RowMenu`: Radix's
   dropdown in the house tokens, painting above dialogs.
 - `@unom/app-ui/field` — `<Field>` (label, hint, error, optional mark wired to one control by a
-  render prop), `FieldRow`, `FormSection`.
+  render prop), `FieldRow`, `FormSection`. The render prop's second argument holds `labelId`, and
+  `useField()` gives it further down, for a group of controls that `aria-labelledby` the label.
 - `@unom/app-ui/callout`, `/description-list`, `/copy`, `/problem` — a tinted notice, a `dl`
-  grid, `CopyButton` and `CopyField`, and the card for a page that cannot show what was asked.
+  grid, `CopyButton` and `CopyField` (`multiline` wraps a long command in a box with the button
+  in its corner), and the card for a page that cannot show what was asked.
 - `@unom/app-ui/segmented` — `<Segmented>`: one of up to four values, every option visible.
+- `@unom/app-ui/combobox` — `<Combobox>`: one value from a list that is given (`options`) or
+  asked for (`onSearch(query, signal)`, debounced; an answer that arrives late is dropped and
+  the request it came from is aborted). The first options show before anyone types; `onCreate`
+  adds a `Create "text"` row; loading, empty and error lines and a footer are slots. The input is
+  the ARIA combobox and keeps focus; clear is a labelled button. Needs `@unom/ui` 0.12.
+  `/multi-select` (`<MultiSelect>`: chips in the field, Backspace removes the last) and
+  `/tag-input` (`<TagInput>`: free text becomes a chip on Enter or a comma, suggestions are
+  optional, duplicates are refused quietly, `max` and `maxLength`) share its search contract.
+- `@unom/app-ui/command` — `<CommandPalette>`: the console's palette over `cmdk`, with groups and
+  items as data and an async `onSearch` group. `useCommandShortcut` binds Cmd+K or Ctrl+K and
+  `useShortcutLabel` names it. Needs the optional peer `cmdk`.
+- `@unom/app-ui/chart` — `<ChartFrame>` (title, description, fixed aspect, empty state, a
+  visually hidden table of the same numbers) around one `recharts` chart, with `BarSeries`,
+  `LineSeries`, `ChartXAxis`, `ChartYAxis`, `ChartGrid`, `ChartLegend` and `ChartTooltip` in
+  the theme's colours. No animation under reduced motion. Needs the optional peer `recharts`.
+- `@unom/app-ui/file-dropzone` — `<FileDropzone>`: `accept`, `maxSize`, `multiple`; a refused
+  file reaches `onReject` with a reason code and the app words it. The picker is a real button.
+  It uploads nothing: `onFiles` gets the files. `<AttachmentList>` lists what was added, with
+  open, remove and uploading or failed rows.
+- `@unom/app-ui/sortable-list` — `<SortableList>`: a pointer drag by the handle and a keyboard
+  path (Space lifts, Up and Down move, Space drops, Escape puts back), each step said in a live
+  region in the sentences the app passes.
+- `@unom/app-ui/stepper`, `/timeline` — `<Stepper>` (steps as data, `aria-current="step"`,
+  stacked on a phone) and `<Timeline>` (dated events with icon, title, body and actor; the
+  time as `<time>` with its absolute value and a relative text).
 - `@unom/app-ui/footer` — `<FooterView>`: the punktfunk footer (link sections,
   socials, tagline). Presentational; data fetching stays in each app's route
   loader. Pass `resolveHref` to rebase root-relative links onto another origin
@@ -65,8 +107,9 @@ or 0.12 and `@unom/style` 0.5 or 0.6 both work.
 - `@unom/app-ui/plugin-shell` — `<PluginShell>`: the in-iframe app frame for
   plugin UIs — staggered pill tab strip, Section-wrapped content column,
   optional standalone header + toaster.
-- `@unom/app-ui/settings` — `<SettingsGroup>` + `<SettingsRow>`: a titled card
-  of divided label/control rows with a footer slot.
+- `@unom/app-ui/settings` — `<SettingsGroup>` + `<SettingsRow>`: a titled house card of divided
+  label/control rows with a footer slot. Label and hint sit left and the control, as wide as its
+  content, at the row's end from `sm`; below `sm` it stacks. Theme tokens only.
 - `@unom/app-ui/stat-card` — `<StatCard>`: one metric on the house card; numeric values roll
   through `AnimateNumber`, tones tint icon + value, `trend` and `footer` sit under it.
 - `@unom/app-ui/confirm-dialog` — `<ConfirmDialog>`: the question, its

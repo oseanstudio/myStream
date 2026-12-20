@@ -34,6 +34,24 @@ export type DataTableColumn<Row> = {
 	 * rides the first cell's details line under its header. The first column is never `wide`.
 	 */
 	wide?: boolean | DataTableBreakpoint;
+	/**
+	 * What a narrower screen does with the column: `"fold"` (the default) shows its value on the
+	 * first cell's details line, `"hide"` drops it. `"hide"` on a column that is not `wide` makes it
+	 * `wide`, from `md`.
+	 */
+	phone?: "fold" | "hide";
+	/**
+	 * Whether the row has nothing for this column, so a folded line leaves it out instead of
+	 * printing "City —". Without it a cell that renders nothing, `null`, an empty string or a
+	 * lone dash is empty; any other element is not.
+	 */
+	isEmpty?: (row: Row) => boolean;
+	/**
+	 * One line: the cell is cut with an ellipsis, and a text or number cell carries its whole
+	 * value as its `title`. A cut column counts for no width of its own, so say how much it may
+	 * have with `width` (`"30%"`, `"16rem"`); the other columns keep theirs.
+	 */
+	truncate?: boolean;
 	/** A CSS width for the column, e.g. `"8rem"`. */
 	width?: string;
 	/** The column's cell in the totals row. */
@@ -156,7 +174,17 @@ const LINK =
 
 const breakpointOf = <Row,>(
 	c: DataTableColumn<Row>,
-): DataTableBreakpoint | null => (c.wide === true ? "md" : c.wide || null);
+): DataTableBreakpoint | null =>
+	c.wide === true ? "md" : c.wide || (c.phone === "hide" ? "md" : null);
+
+const NO_VALUE = new Set(["", "-", "–", "—"]);
+
+/** A cell that shows nothing: no content, an empty string or a lone dash. */
+const isBlank = (node: ReactNode): boolean =>
+	node == null ||
+	typeof node === "boolean" ||
+	(typeof node === "string" && NO_VALUE.has(node.trim())) ||
+	(Array.isArray(node) && node.every(isBlank));
 
 const tierOf = (bp: DataTableBreakpoint | null) =>
 	bp === null ? 0 : TIERS.indexOf(bp);
@@ -216,7 +244,9 @@ export function DataTable<Row>({
 		{ column: first, at: null },
 		...rest.map((column) => ({ column, at: breakpointOf(column) })),
 	];
-	const folded = columns.filter((c) => c.at !== null);
+	const folded = columns.filter(
+		(c) => c.at !== null && c.column.phone !== "hide",
+	);
 	const foldedUntil = TIERS[
 		Math.max(1, ...folded.map((c) => tierOf(c.at)))
 	] as DataTableBreakpoint;
@@ -476,6 +506,30 @@ export function DataTable<Row>({
 									)}
 									{columns.map(({ column, at }, i) => {
 										const content = column.cell(row);
+										const inner =
+											i === 0 && link
+												? cloneElement(link, {
+														className: cn(
+															link.props.className as string | undefined,
+															LINK,
+														),
+														children: content,
+														...(busy
+															? { tabIndex: -1, "aria-disabled": true }
+															: {}),
+													})
+												: content;
+										// What a narrow screen shows under the first cell.
+										const details =
+											i === 0
+												? folded.flatMap((f) => {
+														const value = f.column.cell(row);
+														const empty = f.column.isEmpty
+															? f.column.isEmpty(row)
+															: isBlank(value);
+														return empty ? [] : [{ f, value }];
+													})
+												: [];
 										return (
 											<td
 												key={column.id}
@@ -484,6 +538,7 @@ export function DataTable<Row>({
 													(column.numeric || column.align === "end") &&
 														"text-end",
 													column.numeric && "whitespace-nowrap tabular-nums",
+													column.truncate && "max-w-0",
 													i === 0 &&
 														!selection &&
 														cn("pl-padding-card md:pl-padding-card", tone),
@@ -491,29 +546,30 @@ export function DataTable<Row>({
 													at && CELL_AT[at],
 												)}
 											>
-												{i === 0 && link
-													? cloneElement(link, {
-															className: cn(
-																link.props.className as string | undefined,
-																LINK,
-															),
-															children: content,
-															...(busy
-																? { tabIndex: -1, "aria-disabled": true }
-																: {}),
-														})
-													: content}
-												{i === 0 && folded.length > 0 && (
+												{column.truncate ? (
+													<span
+														className="block truncate"
+														title={
+															typeof content === "string" ||
+															typeof content === "number"
+																? String(content)
+																: undefined
+														}
+													>
+														{inner}
+													</span>
+												) : (
+													inner
+												)}
+												{details.length > 0 && (
 													<RowDetails wrap until={foldedUntil}>
-														{folded.map((f) => (
+														{details.map(({ f, value }) => (
 															<span
 																key={f.column.id}
 																className={DETAIL_UNTIL[f.at ?? "md"]}
 															>
 																{f.column.header}{" "}
-																<span className="text-foreground">
-																	{f.column.cell(row)}
-																</span>
+																<span className="text-foreground">{value}</span>
 															</span>
 														))}
 													</RowDetails>

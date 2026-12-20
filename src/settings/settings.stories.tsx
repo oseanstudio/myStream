@@ -3,6 +3,7 @@ import { AnimatedButton } from "@unom/ui/button";
 import { InputText } from "@unom/ui/form/input-text";
 import { Switch } from "@unom/ui/form/switch";
 import { useState } from "react";
+import { Segmented } from "../segmented";
 import { SettingsGroup, SettingsRow } from "./index";
 
 const meta: Meta<typeof SettingsGroup> = {
@@ -87,4 +88,62 @@ export const VerticalRows: Story = {
 			</SettingsRow>
 		</SettingsGroup>
 	),
+};
+
+/** German, controls of different widths: each is as wide as it needs to be, at the row's end. */
+export const Rechnungen: Story = {
+	render: () => {
+		const [mahnung, setMahnung] = useState(true);
+		const [kreis, setKreis] = useState("RE");
+		return (
+			<SettingsGroup
+				title="Rechnungen"
+				description="Gilt für alle neuen Rechnungen; bestehende bleiben unverändert."
+				className="max-w-2xl"
+				footer={<AnimatedButton>Speichern</AnimatedButton>}
+			>
+				<SettingsRow
+					label="Automatische Zahlungserinnerung"
+					description="Erinnert Kunden an offene Rechnungen, sobald das Zahlungsziel verstrichen ist."
+					htmlFor="mahnung"
+				>
+					<Switch id="mahnung" checked={mahnung} onCheckedChange={setMahnung} />
+				</SettingsRow>
+				<SettingsRow
+					label="Zahlungsziel in Tagen"
+					description="Wird auf jeder neuen Rechnung vorgeschlagen."
+					htmlFor="ziel"
+				>
+					<InputText
+						id="ziel"
+						defaultValue="14"
+						inputMode="numeric"
+						className="w-24"
+					/>
+				</SettingsRow>
+				<SettingsRow label="Nummernkreis" htmlFor="kreis">
+					<Segmented
+						label="Nummernkreis"
+						value={kreis}
+						onPick={setKreis}
+						options={[
+							["RE", "RE-2026-"],
+							["R", "R-"],
+						]}
+					/>
+				</SettingsRow>
+				<SettingsRow
+					label="Absender-Adresse"
+					description="Steht im Kopf jeder Rechnung."
+					htmlFor="absender"
+					vertical
+				>
+					<InputText
+						id="absender"
+						defaultValue="Tischlerei Jörg Albrecht, Rübezahlweg 14, 50667 Köln"
+					/>
+				</SettingsRow>
+			</SettingsGroup>
+		);
+	},
 };

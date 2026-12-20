@@ -438,10 +438,12 @@ function PhoneNav({
 												</Button>
 											</D.Close>
 										</div>
+										{/* The list ends in a short fade and an inset, so a row or heading that scrolls
+										    under the footer fades out instead of showing half, and the last row rests clear of it. */}
 										{/* biome-ignore lint/a11y/noStaticElementInteractions: a tap on any link inside closes the list; the links are the controls. */}
 										{/* biome-ignore lint/a11y/useKeyWithClickEvents: Enter on a link arrives here as its click. */}
 										<div
-											className="overflow-y-auto"
+											className="scroll-pb-6 overflow-y-auto pb-6 [-webkit-mask-image:linear-gradient(to_bottom,#000_calc(100%-1.5rem),transparent)] [mask-image:linear-gradient(to_bottom,#000_calc(100%-1.5rem),transparent)]"
 											onClick={(e) => {
 												if ((e.target as Element).closest("a")) setOpen(false);
 											}}

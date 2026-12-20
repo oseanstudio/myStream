@@ -82,25 +82,44 @@ export const CopyButton: FC<{
 	);
 };
 
-/** A read-only value in a monospaced box that truncates, with its copy button. */
+/**
+ * A read-only value in a monospaced box, with its copy button. One line that truncates (the whole
+ * value is the tooltip), or with `multiline` a box that wraps, so a long command shows whole.
+ */
 export const CopyField: FC<{
 	value: string;
 	/** Names the value, above the box. */
 	label?: ReactNode;
 	labels: CopyLabels;
+	/** Wrap the value, line breaks kept, and put the button in the box's top corner. */
+	multiline?: boolean;
 	onCopy?: (copied: boolean) => void;
 	className?: string;
-}> = ({ value, label, labels, onCopy, className }) => (
+}> = ({ value, label, labels, multiline = false, onCopy, className }) => (
 	<div className={cn("min-w-0 space-y-1", className)}>
 		{label && <p className="text-xs text-muted-foreground">{label}</p>}
-		<div className="flex items-center gap-2">
-			<code
-				className="min-w-0 flex-1 truncate rounded-md bg-muted px-3 py-2.5 font-mono text-xs"
-				title={value}
-			>
-				{value}
-			</code>
-			<CopyButton value={value} labels={labels} onCopy={onCopy} />
-		</div>
+		{multiline ? (
+			<div className="relative">
+				<pre className="whitespace-pre-wrap wrap-anywhere rounded-md bg-muted py-2.5 pr-12 pl-3 font-mono text-xs">
+					{value}
+				</pre>
+				<CopyButton
+					value={value}
+					labels={labels}
+					onCopy={onCopy}
+					className="absolute top-1 right-1"
+				/>
+			</div>
+		) : (
+			<div className="flex items-center gap-2">
+				<code
+					className="min-w-0 flex-1 truncate rounded-md bg-muted px-3 py-2.5 font-mono text-xs"
+					title={value}
+				>
+					{value}
+				</code>
+				<CopyButton value={value} labels={labels} onCopy={onCopy} />
+			</div>
+		)}
 	</div>
 );

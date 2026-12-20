@@ -2,7 +2,13 @@
 
 import { Label } from "@unom/ui/form/label";
 import { cn } from "@unom/ui/lib/utils";
-import { type FC, type ReactNode, useId } from "react";
+import {
+	createContext,
+	type FC,
+	type ReactNode,
+	useContext,
+	useId,
+} from "react";
 
 /** What a control needs to be wired to its field: spread it on the control. */
 export type FieldControlProps = {
@@ -11,9 +17,24 @@ export type FieldControlProps = {
 	"aria-invalid"?: true;
 };
 
+/** What a field knows about itself, for a control that is not one input. */
+export type FieldIds = {
+	/** The id the label's `htmlFor` points at. */
+	id: string;
+	/** The label's own id: a group of controls points `aria-labelledby` at it. */
+	labelId: string;
+};
+
+const FieldContext = createContext<FieldIds | null>(null);
+
+/** The enclosing `Field`'s ids, or `null` outside one. */
+export const useField = () => useContext(FieldContext);
+
 /**
  * One labelled control: the label, an optional mark, a hint and an error, tied to the control
  * by id. `children` is a render prop, so any control works: `{(ids) => <InputText {...ids} />}`.
+ * Its second argument holds `labelId`, for a group of controls that the label names:
+ * `{(_, { labelId }) => <div role="group" aria-labelledby={labelId}>…</div>}`.
  */
 export const Field: FC<{
 	label: ReactNode;
@@ -28,7 +49,7 @@ export const Field: FC<{
 	/** The control's id, when it must be a known one. */
 	id?: string;
 	className?: string;
-	children: (ids: FieldControlProps) => ReactNode;
+	children: (ids: FieldControlProps, field: FieldIds) => ReactNode;
 }> = ({
 	label,
 	hint,
@@ -42,6 +63,7 @@ export const Field: FC<{
 	const auto = useId();
 	const id = givenId ?? auto;
 	const horizontal = orientation === "horizontal";
+	const labelId = `${id}-label`;
 	const hintId = `${id}-hint`;
 	const errorId = `${id}-error`;
 	// Vertical, the error replaces the hint; horizontal, they sit on different sides.
@@ -49,13 +71,17 @@ export const Field: FC<{
 	const described = [showHint && hintId, !!error && errorId]
 		.filter(Boolean)
 		.join(" ");
-	const control = children({
-		id,
-		...(described ? { "aria-describedby": described } : {}),
-		...(error ? { "aria-invalid": true as const } : {}),
-	});
+	const field = { id, labelId };
+	const control = children(
+		{
+			id,
+			...(described ? { "aria-describedby": described } : {}),
+			...(error ? { "aria-invalid": true as const } : {}),
+		},
+		field,
+	);
 	const labelNode = (
-		<Label htmlFor={id}>
+		<Label id={labelId} htmlFor={id}>
 			{label}
 			{optional && (
 				<span className="font-normal text-muted-foreground">
@@ -75,32 +101,33 @@ export const Field: FC<{
 			{error}
 		</p>
 	);
-	if (horizontal) {
-		return (
-			<div
-				className={cn(
-					"grid gap-x-8 gap-y-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] sm:items-start",
-					className,
-				)}
-			>
-				<div className="flex min-w-0 flex-col gap-1.5 sm:pt-1">
-					{labelNode}
-					{hintNode}
+	return (
+		<FieldContext.Provider value={field}>
+			{horizontal ? (
+				<div
+					className={cn(
+						"grid gap-x-8 gap-y-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] sm:items-start",
+						className,
+					)}
+				>
+					<div className="flex min-w-0 flex-col gap-1.5 sm:pt-1">
+						{labelNode}
+						{hintNode}
+					</div>
+					<div className="min-w-0 space-y-2">
+						{control}
+						{errorNode}
+					</div>
 				</div>
-				<div className="min-w-0 space-y-2">
+			) : (
+				<div className={cn("min-w-0 space-y-2", className)}>
+					{labelNode}
 					{control}
 					{errorNode}
+					{hintNode}
 				</div>
-			</div>
-		);
-	}
-	return (
-		<div className={cn("min-w-0 space-y-2", className)}>
-			{labelNode}
-			{control}
-			{errorNode}
-			{hintNode}
-		</div>
+			)}
+		</FieldContext.Provider>
 	);
 };
 
