@@ -23,9 +23,10 @@ promise-style dialogs. They need `@unom/ui` ≥ 0.11 and the theme in
 `@unom/style/static/theme.css`; add `@source "../node_modules/@unom/app-ui/dist/**/*.{js,mjs}"`
 to the app's stylesheet so Tailwind keeps their classes.
 
-The data-heavy app pieces (invoicing, bookkeeping) are the menu, tables, lists, forms and shell
-that accounts, translate, improve and the console each copied by hand. They also
-need `radix-ui` ^1.6.7 as a peer (`@unom/ui` already does), and `motion` 13 or 14.
+The 0.5.0 blocks are the data-heavy app pieces (invoicing, bookkeeping): the menu, tables, lists,
+forms and shell that accounts, translate, improve and the console each copied by hand. They also
+need `radix-ui` ^1.6.7 as a peer (`@unom/ui` already does), and `motion` 13 or 14. `@unom/ui` 0.11
+or 0.12 and `@unom/style` 0.5 or 0.6 both work.
 
 ## Subpath exports
 
@@ -34,11 +35,12 @@ need `radix-ui` ^1.6.7 as a peer (`@unom/ui` already does), and `motion` 13 or 1
   soft ring and no inset of its own (`CardHeader`, `CardContent` (`flush`), … own it); `Badge`
   defaults to `primary`; `DialogContent` is the surface in its portal and overlay, centred,
   its sections staggered in.
-- `@unom/app-ui/stagger` — `Stagger`, `staggerProps(gap)`, `ROW`, `ROW_GAP`, `STAGGER_GAP`: the
-  house cadence for lists and groups, capped at ten siblings.
+- `@unom/app-ui/stagger` — `Stagger`, `staggerProps(gap)`, `capped(gap)`, `ROW`, `FADE`,
+  `ROW_EXIT`, `CARD_EXIT`, `ROW_GAP`, `STAGGER_GAP`: the house cadence for lists and groups,
+  capped at ten siblings.
 - `@unom/app-ui/query-state` — `<QueryState>`: spinner, failure with Retry, or the server's
   refusal, then `children`. The app passes its `labels` and a `refusal(error)` reader once, in a
-  local binding.
+  local binding. `retryable(error)` shows a refusal with Retry; `delayMs` holds the spinner back.
 - `@unom/app-ui/app-shell` — `<AppShell>`: the sidebar (icon rail from `sm`, full from `lg`),
   the phone's bottom bar with a More list, a skip link and the content column. The app passes
   `nav` as data and `renderLink` for its router; it knows no router itself. `<AppFrame>` is the
@@ -65,8 +67,8 @@ need `radix-ui` ^1.6.7 as a peer (`@unom/ui` already does), and `motion` 13 or 1
   optional standalone header + toaster.
 - `@unom/app-ui/settings` — `<SettingsGroup>` + `<SettingsRow>`: a titled card
   of divided label/control rows with a footer slot.
-- `@unom/app-ui/stat-card` — `<StatCard>`: one metric on translucent chrome;
-  numeric values roll through `AnimateNumber`, tones tint icon + value.
+- `@unom/app-ui/stat-card` — `<StatCard>`: one metric on the house card; numeric values roll
+  through `AnimateNumber`, tones tint icon + value, `trend` and `footer` sit under it.
 - `@unom/app-ui/confirm-dialog` — `<ConfirmDialog>`: the question, its
   consequence, Cancel and the action; an async `onConfirm` drives a pending
   state and the dialog closes on resolve, stays open on reject. Children render
