@@ -100,6 +100,7 @@ export const Bounds: Story = {
 	render: () => <Decimal initial="25" allowNegative min="-10" max="100" />,
 };
 
+/** The sign sits where the locale puts it: before the figure in en-US, after it in de-DE. */
 export const Money: Story = {
 	render: () => (
 		<div className="flex w-full max-w-xl flex-col gap-4">
@@ -132,6 +133,35 @@ export const Money: Story = {
 					/>
 				))}
 			</div>
+		</div>
+	),
+};
+
+/** The same rule for other locales and currencies: `CHF 1’234.50` in de-CH, `1 234,50 €` in fr-FR. */
+export const MoneySignPosition: Story = {
+	render: () => (
+		<div className="flex w-full max-w-xl flex-col gap-3">
+			{[
+				["en-US", "USD"],
+				["en-GB", "GBP"],
+				["de-DE", "EUR"],
+				["de-CH", "CHF"],
+				["fr-FR", "EUR"],
+				["ja-JP", "JPY"],
+			].map(([locale, currency]) => (
+				<div key={locale} className="flex flex-col gap-1.5">
+					<Label htmlFor={`m-${locale}`}>
+						{locale} {currency}
+					</Label>
+					<InputMoney
+						id={`m-${locale}`}
+						locale={locale ?? "en-US"}
+						currency={currency ?? "USD"}
+						value="1234.5"
+						onValueChange={() => {}}
+					/>
+				</div>
+			))}
 		</div>
 	),
 };

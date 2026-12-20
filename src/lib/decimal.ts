@@ -264,3 +264,52 @@ export function clampDecimal(
 	}
 	return value;
 }
+
+/** How `locale` writes an amount in one currency. */
+export type CurrencyFormat = {
+	/** Most fraction digits: 2 for EUR, 0 for JPY, 3 for KWD. */
+	scale: number;
+	/** Fraction digits always shown. */
+	minScale: number;
+	/** The sign (`€`) or the code (`EUR`), as `display` asks. */
+	label: string;
+	/** Whether the locale puts the label before the figure (`$1.00` in `en-US`) or after it (`1,00 €` in `de-DE`). */
+	before: boolean;
+};
+
+const currencies = new Map<string, CurrencyFormat>();
+
+/** The fraction digits, sign and sign position `Intl` has for `currency` in `locale`. */
+export function currencyFormat(
+	locale: string,
+	currency: string,
+	display: "symbol" | "code" = "symbol",
+): CurrencyFormat {
+	const key = `${locale}|${currency}|${display}`;
+	let found = currencies.get(key);
+	if (!found) {
+		try {
+			const fmt = new Intl.NumberFormat(locale, {
+				style: "currency",
+				currency,
+				currencyDisplay: display,
+				numberingSystem: "latn",
+			});
+			const options = fmt.resolvedOptions();
+			const parts = fmt.formatToParts(1);
+			const at = (type: Intl.NumberFormatPartTypes) =>
+				parts.findIndex((p) => p.type === type);
+			found = {
+				scale: options.maximumFractionDigits ?? 2,
+				minScale: options.minimumFractionDigits ?? 2,
+				label: parts[at("currency")]?.value ?? currency,
+				before: at("currency") < at("integer"),
+			};
+		} catch {
+			// Not a currency code `Intl` knows the shape of.
+			found = { scale: 2, minScale: 2, label: currency, before: false };
+		}
+		currencies.set(key, found);
+	}
+	return found;
+}

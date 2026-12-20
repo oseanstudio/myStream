@@ -4,6 +4,7 @@ import type * as React from "react";
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
 	clampDecimal,
+	currencyFormat,
 	formatDecimal,
 	normalizeDecimal,
 	parseDecimal,
@@ -238,66 +239,36 @@ function InputDecimal({
 	);
 }
 
-type CurrencyInfo = { scale: number; minScale: number; label: string };
-
-const currencies = new Map<string, CurrencyInfo>();
-
-/** A currency's fraction digits and its sign or code, as `Intl` has them for the locale. */
-function currencyInfo(
-	locale: string,
-	currency: string,
-	display: "symbol" | "code",
-): CurrencyInfo {
-	const key = `${locale}|${currency}|${display}`;
-	let info = currencies.get(key);
-	if (!info) {
-		try {
-			const fmt = new Intl.NumberFormat(locale, {
-				style: "currency",
-				currency,
-				currencyDisplay: display,
-			});
-			const options = fmt.resolvedOptions();
-			info = {
-				scale: options.maximumFractionDigits ?? 2,
-				minScale: options.minimumFractionDigits ?? 2,
-				label:
-					fmt.formatToParts(0).find((part) => part.type === "currency")
-						?.value ?? currency,
-			};
-		} catch {
-			// Not a currency code `Intl` knows the shape of.
-			info = { scale: 2, minScale: 2, label: currency };
-		}
-		currencies.set(key, info);
-	}
-	return info;
-}
-
 export type InputMoneyProps = InputDecimalProps & {
-	/** ISO 4217 code. Sets the fraction digits (2 for EUR, 0 for JPY, 3 for KWD) and the suffix. */
+	/** ISO 4217 code. Sets the fraction digits (2 for EUR, 0 for JPY, 3 for KWD) and the currency sign. */
 	currency: string;
-	/** What the suffix shows: the sign (`€`) or the code (`EUR`). Default `symbol`. */
+	/** What the sign shows: the symbol (`€`) or the code (`EUR`). Default `symbol`. */
 	currencyDisplay?: "symbol" | "code";
 };
 
-/** `InputDecimal` for an amount in one currency: its fraction digits, and its sign after the number. */
+/**
+ * `InputDecimal` for an amount in one currency: its fraction digits, and its sign where the
+ * locale puts it: before the figure in `en-US` (`$1,234.50`), after it in `de-DE` (`1.234,50 €`).
+ * A `prefix` or `suffix` on that side replaces the sign; `null` leaves it out.
+ */
 function InputMoney({
 	currency,
 	currencyDisplay = "symbol",
 	locale,
 	scale,
 	minScale,
+	prefix,
 	suffix,
 	...props
 }: InputMoneyProps) {
-	const info = currencyInfo(locale, currency, currencyDisplay);
+	const info = currencyFormat(locale, currency, currencyDisplay);
 	return (
 		<InputDecimal
 			locale={locale}
 			scale={scale ?? info.scale}
 			minScale={minScale ?? info.minScale}
-			suffix={suffix === undefined ? info.label : suffix}
+			prefix={info.before && prefix === undefined ? info.label : prefix}
+			suffix={!info.before && suffix === undefined ? info.label : suffix}
 			{...props}
 		/>
 	);
@@ -313,8 +284,10 @@ function InputPercent({
 }
 
 export {
+	type CurrencyFormat,
 	clampDecimal,
 	compareDecimal,
+	currencyFormat,
 	type DecimalSeparators,
 	decimalSeparators,
 	type FormatDecimalOptions,

@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
 	clampDecimal,
 	compareDecimal,
+	currencyFormat,
 	decimalSeparators,
 	formatDecimal,
 	normalizeDecimal,
@@ -339,5 +340,53 @@ describe("clampDecimal", () => {
 		expect(clampDecimal("15", "0")).toBe("15");
 		expect(clampDecimal("-15", undefined, "10")).toBe("-15");
 		expect(clampDecimal("100.01", "0", "100.00")).toBe("100");
+	});
+});
+
+describe("currencyFormat", () => {
+	test("puts the sign where the locale does", () => {
+		expect(currencyFormat("en-US", "USD")).toEqual({
+			scale: 2,
+			minScale: 2,
+			label: "$",
+			before: true,
+		});
+		expect(currencyFormat("de-DE", "EUR")).toEqual({
+			scale: 2,
+			minScale: 2,
+			label: "\u20ac",
+			before: false,
+		});
+		expect(currencyFormat("fr-FR", "EUR").before).toBe(false);
+		expect(currencyFormat("en-US", "EUR").before).toBe(true);
+		expect(currencyFormat("de-CH", "CHF").before).toBe(true);
+	});
+
+	test("takes the code instead of the sign when asked", () => {
+		expect(currencyFormat("en-US", "EUR", "code").label).toBe("EUR");
+		expect(currencyFormat("de-DE", "USD", "code")).toMatchObject({
+			label: "USD",
+			before: false,
+		});
+	});
+
+	test("reads the fraction digits from the currency", () => {
+		expect(currencyFormat("en-US", "JPY")).toMatchObject({
+			scale: 0,
+			minScale: 0,
+		});
+		expect(currencyFormat("en-US", "KWD")).toMatchObject({
+			scale: 3,
+			minScale: 3,
+		});
+	});
+
+	test("falls back to two digits and the code for an unknown currency", () => {
+		expect(currencyFormat("en-US", "not a code")).toEqual({
+			scale: 2,
+			minScale: 2,
+			label: "not a code",
+			before: false,
+		});
 	});
 });
