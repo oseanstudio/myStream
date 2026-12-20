@@ -2,7 +2,7 @@
 
 import { cn } from "@unom/ui/lib/utils";
 import { ArrowDown, ArrowUp, ChevronsUpDown, X } from "lucide-react";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, motion, type Variants } from "motion/react";
 import {
 	type CSSProperties,
 	cloneElement,
@@ -143,6 +143,13 @@ const SURFACE_FROM_SM = {
 	card: "sm:bg-card",
 	background: "sm:bg-background",
 } as const;
+// Labels, not object targets: the bar's buttons inherit a label and play their own entrance
+// with it. An object `initial` here leaves them stuck at scale 0 when the bar mounts late.
+const BAR: Variants = {
+	from: { opacity: 0, y: 6 },
+	enter: { opacity: 1, y: 0 },
+	exit: ROW_EXIT,
+};
 // The row's link: its `::after` covers the row, and carries the focus ring.
 const LINK =
 	"outline-none after:absolute after:inset-0 focus-visible:after:rounded-sm focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring";
@@ -300,9 +307,10 @@ export function DataTable<Row>({
 						)}
 					>
 						<motion.div
-							initial={{ opacity: 0, y: 6 }}
-							animate={{ opacity: 1, y: 0 }}
-							exit={ROW_EXIT}
+							variants={BAR}
+							initial="from"
+							animate="enter"
+							exit="exit"
 							className={cn(
 								"flex flex-wrap items-center gap-x-3 gap-y-1 max-sm:rounded-card max-sm:border max-sm:bg-neutral-accent max-sm:py-2 max-sm:pr-2 max-sm:pl-4",
 								"sm:absolute sm:top-0 sm:right-0 sm:left-[calc(var(--spacing-padding-card)+1.75rem)] sm:min-h-10 sm:pr-[calc(var(--spacing-padding-card)-0.625rem)]",
