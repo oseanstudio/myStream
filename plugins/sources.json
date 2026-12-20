@@ -3,14 +3,14 @@
     "name": "app-kit",
     "upstream": "https://git.unom.io/unom/app-kit.git",
     "branch": "main",
-    "revision": "3f866e58d59a1cb80b9dd06461879184722f2ae8",
+    "revision": "82f3fc8639ec0f62aa6b6d457b86f90344226b4a",
     "status": "upstream link"
   },
   {
     "name": "app-ui",
     "upstream": "https://git.unom.io/unom/app-ui.git",
     "branch": "main",
-    "revision": "37df6359938656d2fbfae61bbf6ed400afac3652",
+    "revision": "b031af6863565fc8caab18176c8530298ea165ee",
     "status": "mirror"
   },
   {
@@ -261,7 +261,7 @@
     "name": "ui",
     "upstream": "https://git.unom.io/unom/ui.git",
     "branch": "main",
-    "revision": "78069873eb2776701b7d4ccd07d5bae34830b0a7",
+    "revision": "4a6561ebb37c958cf10ee8e32a090d06b1c7620b",
     "status": "mirror"
   },
   {
