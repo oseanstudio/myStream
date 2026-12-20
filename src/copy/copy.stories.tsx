@@ -43,3 +43,27 @@ export const Fields: Story = {
 		</div>
 	),
 };
+
+/** `multiline`: a long command wraps, with its line breaks, and the button sits in the corner. */
+export const Multiline: Story = {
+	render: () => (
+		<div className="grid max-w-md gap-4 p-4">
+			<CopyField
+				multiline
+				label="Installation"
+				value={
+					"curl -fsSL https://get.example.com/agent.sh | sh -s -- --token unom_live_9f2c7a1e4b8d4c6aa0e53b7d1f8c2e46 --region eu-central --name buero-koeln-01"
+				}
+				labels={labels}
+			/>
+			<CopyField
+				multiline
+				label="Docker"
+				value={
+					"docker run -d --name agent \\\n  -e TOKEN=unom_live_9f2c7a1e \\\n  ghcr.io/unom/agent:latest"
+				}
+				labels={labels}
+			/>
+		</div>
+	),
+};
