@@ -36,6 +36,10 @@ exists from 0.12; `chart` takes its series colours from `--chart-1` to `--chart-
 `@unom/style` has from 0.6. `command` needs the optional peer `cmdk` ^1.1 and `chart` the
 optional peer `recharts` ^3; an app that imports neither never installs them.
 
+0.6.0 also adds to blocks of 0.5.0, all optional and none changing what it did: `DataTable`
+columns take `phone`, `isEmpty` and `truncate`; `CopyField` takes `multiline`; `Field` gives out
+its label's id; `SettingsGroup` and `SettingsRow` draw with the theme's tokens only.
+
 ## Subpath exports
 
 - `@unom/app-ui/button`, `/card`, `/badge`, `/dialog` — `@unom/ui`'s primitives with the house
@@ -57,14 +61,19 @@ optional peer `recharts` ^3; an app that imports neither never installs them.
 - `@unom/app-ui/data-table` — `<DataTable<Row>>`: a controlled table for server-driven lists:
   sortable headers, selection with Shift-click ranges and a bulk bar, rows as links, row tone,
   busy rows, a sticky header, a totals row. Columns marked `wide` fold under the first cell on a
-  phone. `/table` holds the parts (`WIDE`, `RowDetails`, `MotionTableRow`), `/pagination` the
+  phone. A column with `phone: "hide"` is dropped there instead of folded; a folded line leaves
+  out an empty cell (`isEmpty(row)`; by default a cell that renders nothing, an empty string or a
+  lone dash); `truncate` cuts a column to one line with its text in `title`, and wants a `width`.
+  `/table` holds the parts (`WIDE`, `RowDetails`, `MotionTableRow`), `/pagination` the
   `Pagination` and `LoadMore` that go under it, `/filter-bar` the search and filters above it.
 - `@unom/app-ui/menu` — `Menu`, `MenuItem`, `MenuChoice`, `MenuCheck`, `RowMenu`: Radix's
   dropdown in the house tokens, painting above dialogs.
 - `@unom/app-ui/field` — `<Field>` (label, hint, error, optional mark wired to one control by a
-  render prop), `FieldRow`, `FormSection`.
+  render prop), `FieldRow`, `FormSection`. The render prop's second argument holds `labelId`, and
+  `useField()` gives it further down, for a group of controls that `aria-labelledby` the label.
 - `@unom/app-ui/callout`, `/description-list`, `/copy`, `/problem` — a tinted notice, a `dl`
-  grid, `CopyButton` and `CopyField`, and the card for a page that cannot show what was asked.
+  grid, `CopyButton` and `CopyField` (`multiline` wraps a long command in a box with the button
+  in its corner), and the card for a page that cannot show what was asked.
 - `@unom/app-ui/segmented` — `<Segmented>`: one of up to four values, every option visible.
 - `@unom/app-ui/combobox` — `<Combobox>`: one value from a list that is given (`options`) or
   asked for (`onSearch(query, signal)`, debounced; an answer that arrives late is dropped and
@@ -98,8 +107,9 @@ optional peer `recharts` ^3; an app that imports neither never installs them.
 - `@unom/app-ui/plugin-shell` — `<PluginShell>`: the in-iframe app frame for
   plugin UIs — staggered pill tab strip, Section-wrapped content column,
   optional standalone header + toaster.
-- `@unom/app-ui/settings` — `<SettingsGroup>` + `<SettingsRow>`: a titled card
-  of divided label/control rows with a footer slot.
+- `@unom/app-ui/settings` — `<SettingsGroup>` + `<SettingsRow>`: a titled house card of divided
+  label/control rows with a footer slot. Label and hint sit left and the control, as wide as its
+  content, at the row's end from `sm`; below `sm` it stacks. Theme tokens only.
 - `@unom/app-ui/stat-card` — `<StatCard>`: one metric on the house card; numeric values roll
   through `AnimateNumber`, tones tint icon + value, `trend` and `footer` sit under it.
 - `@unom/app-ui/confirm-dialog` — `<ConfirmDialog>`: the question, its
