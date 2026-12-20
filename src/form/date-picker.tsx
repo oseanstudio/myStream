@@ -3,7 +3,7 @@
 import { CalendarIcon } from "lucide-react";
 import type * as React from "react";
 import { forwardRef, useState } from "react";
-import { Calendar, type CalendarLabels } from "@/calendar";
+import { Calendar, type CalendarLabels, focusCalendarDay } from "@/calendar";
 import {
 	formatTypedDate,
 	isIsoDate,
@@ -212,7 +212,11 @@ function DatePicker({
 					{name && <input type="hidden" name={name} value={current ?? ""} />}
 				</div>
 			</PopoverAnchor>
-			<PopoverContent align="end" className="w-auto p-0">
+			<PopoverContent
+				align="end"
+				className="w-auto p-0"
+				onOpenAutoFocus={focusCalendarDay}
+			>
 				<Calendar
 					autoFocus
 					value={current}

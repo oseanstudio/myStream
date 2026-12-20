@@ -3,7 +3,7 @@
 import { CalendarIcon } from "lucide-react";
 import type * as React from "react";
 import { useId, useState } from "react";
-import { Calendar, type CalendarLabels } from "@/calendar";
+import { Calendar, type CalendarLabels, focusCalendarDay } from "@/calendar";
 import {
 	type DateRange,
 	formatDateRange,
@@ -135,11 +135,12 @@ function DateRangePicker({
 			<PopoverContent
 				align="start"
 				className="flex w-auto flex-col gap-0 p-0 sm:flex-row"
+				onOpenAutoFocus={focusCalendarDay}
 			>
 				{presets && presets.length > 0 && (
 					<ul
 						data-slot="date-range-presets"
-						className="flex shrink-0 flex-row gap-1 overflow-x-auto border-b p-2 sm:w-40 sm:flex-col sm:overflow-visible sm:border-e sm:border-b-0"
+						className="flex shrink-0 flex-row flex-wrap gap-1 border-b p-2 sm:w-40 sm:flex-col sm:flex-nowrap sm:border-e sm:border-b-0"
 					>
 						{presets.map((preset) => {
 							const active = isSameRange(preset.range, value);
@@ -162,7 +163,8 @@ function DateRangePicker({
 					</ul>
 				)}
 				<div className="flex flex-col">
-					<div className="grid grid-cols-2 gap-2 px-3 pt-3">
+					{/* w-0 min-w-full: the two fields take the calendar's width and do not widen the panel. */}
+					<div className="grid w-0 min-w-full grid-cols-2 gap-2 px-3 pt-3">
 						<div className="flex min-w-0 flex-col gap-1">
 							<label
 								htmlFor={fromId}
@@ -202,6 +204,7 @@ function DateRangePicker({
 					</div>
 					<Calendar
 						autoFocus
+						className="self-center"
 						value={pending ?? value.from}
 						rangeStart={pending ?? value.from}
 						rangeEnd={pending ? null : value.to}

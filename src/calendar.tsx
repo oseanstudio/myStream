@@ -490,4 +490,19 @@ function Calendar({
 	);
 }
 
-export { Calendar };
+/**
+ * For `PopoverContent onOpenAutoFocus` around a `Calendar`: focus goes to the day the keyboard is
+ * on, not to the first control. Inside a dialog the popover would otherwise take the month button.
+ */
+function focusCalendarDay(event: Event) {
+	const day = (
+		event.currentTarget as HTMLElement | null
+	)?.querySelector<HTMLElement>(
+		"[data-slot=calendar] [data-active][tabindex='0']",
+	);
+	if (!day) return;
+	event.preventDefault();
+	day.focus();
+}
+
+export { Calendar, focusCalendarDay };
