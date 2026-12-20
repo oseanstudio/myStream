@@ -347,7 +347,7 @@ export const WithSearchHeader: Story = {
 						value={q}
 						onValueChange={setQ}
 						labels={{ label: "Suchen", clear: "Suche leeren" }}
-						placeholder="Rechnung, Kunde oder Beleg suchen"
+						placeholder="Rechnung suchen"
 					/>
 				}
 				labels={labels}

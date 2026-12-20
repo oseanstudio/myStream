@@ -218,9 +218,9 @@ export const AppShell: FC<AppShellProps> = ({
 							MAX[maxWidth],
 						)}
 					>
-						<div className="flex min-w-0 items-center sm:hidden">{brand}</div>
+						<div className="flex shrink-0 items-center sm:hidden">{brand}</div>
 						{header && (
-							<div className="ml-auto flex min-w-0 items-center gap-2 sm:ml-0 sm:flex-1">
+							<div className="flex min-w-0 flex-1 items-center justify-end gap-2 sm:justify-start">
 								{header}
 							</div>
 						)}
