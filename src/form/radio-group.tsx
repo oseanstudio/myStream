@@ -55,8 +55,12 @@ type MotionSafeRadioItemProps = Omit<
 	"onDrag" | "onDragStart" | "onDragEnd" | "onAnimationStart"
 >;
 
+// `motion` gives anything with `whileTap` `tabIndex=0`. The group's roving focus owns it: one tab
+// stop for the whole group, so Tab leaves it and the arrows move inside.
 const RadioItem = forwardRef<HTMLButtonElement, MotionSafeRadioItemProps>(
-	(props, ref) => <RadioGroupPrimitive.Item ref={ref} {...props} />,
+	({ tabIndex: _motion, ...props }, ref) => (
+		<RadioGroupPrimitive.Item ref={ref} {...props} />
+	),
 );
 RadioItem.displayName = "RadioItem";
 
