@@ -262,6 +262,8 @@ function SidebarLink({
 			variants={RISE}
 			whileHover={{ scale: 1.02 }}
 			whileTap={{ scale: 0.98 }}
+			// motion makes a pressable element a tab stop; the link inside is the one.
+			tabIndex={-1}
 			// The rail's tooltip, where the label is not drawn.
 			title={entry.label}
 		>
@@ -355,6 +357,7 @@ function PhoneNav({
 								key={entry.id}
 								variants={TAB_RISE}
 								whileTap={PRESS}
+								tabIndex={-1}
 								className="flex min-w-0 flex-1"
 							>
 								{renderLink(entry, {
@@ -529,7 +532,7 @@ function MoreRow({
 }) {
 	const Icon = entry.icon;
 	return (
-		<motion.li variants={ROW} whileTap={ROW_PRESS}>
+		<motion.li variants={ROW} whileTap={ROW_PRESS} tabIndex={-1}>
 			{renderLink(entry, {
 				className: cn(
 					MORE_ROW,
