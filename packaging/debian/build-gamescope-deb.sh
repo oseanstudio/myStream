@@ -118,7 +118,8 @@ fi
   echo "Maintainer: unom <packages@unom.io>"
   echo "Section: utils"
   echo "Priority: optional"
-  [ -n "$DEPS" ] && echo "Depends: $DEPS"
+  # libcap2-bin: the postinst's setcap. Debian 13 does not install it by default.
+  echo "Depends: libcap2-bin${DEPS:+, $DEPS}"
   # Not a hard dependency in either direction: the host works without this binary (SDR,
   # host-composited cursor), and someone may want the binary for their own capture consumer.
   echo "Recommends: punktfunk-host"
@@ -142,6 +143,17 @@ fi
   echo " beside your gamescope package's rather than replacing it; your system gamescope is"
   echo " untouched."
 } > "$STAGE/DEBIAN/control"
+
+# dpkg carries no file capability, so the postinst grants it, on each upgrade too. Without it
+# gamescope runs at normal GPU priority. On AMD a game that fills the GPU then slows the capture.
+cat > "$STAGE/DEBIAN/postinst" <<'EOF'
+#!/bin/sh
+set -e
+if [ "$1" = configure ]; then
+    setcap 'cap_sys_nice=eip' /usr/bin/punktfunk-gamescope 2>/dev/null || true
+fi
+EOF
+chmod 0755 "$STAGE/DEBIAN/postinst"
 
 mkdir -p dist
 OUT="dist/${PKG}_${VERSION}_${DEB_ARCH}.deb"

@@ -3,6 +3,7 @@
 #
 #   usr/bin/punktfunk-host           MUST carry no capability, ever.   -> hard fail
 #   usr/bin/punktfunk-encode-worker  MUST carry exactly cap_sys_nice=ep -> hard fail
+#   usr/bin/punktfunk-gamescope      a sysext image: exactly cap_sys_nice=eip -> hard fail
 #
 # WHY THIS EXISTS. KWin identifies a Wayland client by resolving its /proc/<pid>/exe and matching
 # it against an installed .desktop's Exec=, and the kernel refuses that readlink to any reader
@@ -35,6 +36,8 @@ set -euo pipefail
 HOST_REL='usr/bin/punktfunk-host'
 WORKER_REL='usr/bin/punktfunk-encode-worker'
 WANT_WORKER_CAPS='cap_sys_nice=ep'
+GAMESCOPE_REL='usr/bin/punktfunk-gamescope'
+WANT_GAMESCOPE_CAPS='cap_sys_nice=eip'
 
 RC=0
 err() { printf '::error::%s\n' "$*" >&2; }
@@ -219,6 +222,13 @@ check_rpm() {
   assert_matrix "$label" "$(caps_norm "$host_caps")" "$(caps_norm "$worker_caps")" "$worker_present"
 }
 
+# Reads one attribute only: writing an image's security.selinux needs CAP_SYS_ADMIN, which a CI
+# container lacks, and unsquashfs stops at the first file it can't label.
+unsquash_caps() {  # unsquash_caps <dest> <image> [file...]
+  local dest="$1" image="$2"; shift 2
+  unsquashfs -no-progress -xattrs-include '^security.capability' -d "$dest" "$image" "$@" >/dev/null
+}
+
 # Prove the reader is not blind BEFORE trusting an empty read from a squashfs. A check that cannot
 # see a capability would pass the exact image it exists to reject, so: stage a file, cap it, squash
 # it, unsquash it, read it back. If that round trip loses the capability (no CAP_SETFCAP in the
@@ -234,7 +244,7 @@ squashfs_reader_is_honest() {
     rm -rf "$probe"; return 1
   fi
   mksquashfs "$probe/tree" "$img" -noappend -quiet >/dev/null 2>&1 || { rm -rf "$probe"; return 1; }
-  unsquashfs -no-progress -xattrs -d "$out" "$img" >/dev/null 2>&1 || { rm -rf "$probe"; return 1; }
+  unsquash_caps "$out" "$img" || { rm -rf "$probe"; return 1; }
   got="$(caps_norm "$(getcap "$out/capped" 2>/dev/null | sed 's/^[^ ]* //')")"
   # Positive control AND negative control: it must see the capability that is there, and must not
   # invent one that is not.
@@ -245,7 +255,8 @@ squashfs_reader_is_honest() {
 
 check_sysext_raw() {
   local raw="$1" label; label="$(basename "$raw")"
-  local tmp list host_caps worker_caps worker_present=0
+  local tmp list f host_caps worker_caps gamescope_caps worker_present=0 rc=0
+  local -a files=()
   for t in unsquashfs mksquashfs getcap setcap; do
     command -v "$t" >/dev/null 2>&1 || { err "$label: missing $t — cannot read the image's capabilities"; return 1; }
   done
@@ -264,12 +275,27 @@ check_sysext_raw() {
     *) if [ "$worker_present" = 0 ]; then note "--  $label: no host and no worker inside, skipping"; return 0; fi ;;
   esac
   tmp="$(mktemp -d)"
-  unsquashfs -no-progress -xattrs -d "$tmp/x" "$raw" "$HOST_REL" "$WORKER_REL" >/dev/null 2>&1 || true
+  for f in "$HOST_REL" "$WORKER_REL" "$GAMESCOPE_REL"; do
+    grep -qxF "$f" <<<"$list" && files+=("$f")
+  done
+  # A file that was not unpacked reads as "no capability", which is the host's passing verdict.
+  if ! unsquash_caps "$tmp/x" "$raw" "${files[@]}"; then
+    err "$label: couldn't unpack ${files[*]} — refusing to judge files that were not read."
+    rm -rf "$tmp"; return 1
+  fi
   host_caps=""; worker_caps=""
   [ -f "$tmp/x/$HOST_REL" ]   && host_caps="$(getcap "$tmp/x/$HOST_REL" 2>/dev/null | sed 's/^[^ ]* //')"
   [ -f "$tmp/x/$WORKER_REL" ] && worker_caps="$(getcap "$tmp/x/$WORKER_REL" 2>/dev/null | sed 's/^[^ ]* //')"
+  if [ -f "$tmp/x/$GAMESCOPE_REL" ]; then
+    gamescope_caps="$(caps_norm "$(getcap "$tmp/x/$GAMESCOPE_REL" 2>/dev/null | sed 's/^[^ ]* //')")"
+    if [ "$gamescope_caps" != "$WANT_GAMESCOPE_CAPS" ]; then
+      err "$label: $GAMESCOPE_REL carries '${gamescope_caps:-<none>}', expected '$WANT_GAMESCOPE_CAPS'."
+      rc=1
+    fi
+  fi
   rm -rf "$tmp"
-  assert_matrix "$label" "$(caps_norm "$host_caps")" "$(caps_norm "$worker_caps")" "$worker_present"
+  assert_matrix "$label" "$(caps_norm "$host_caps")" "$(caps_norm "$worker_caps")" "$worker_present" || rc=1
+  return "$rc"
 }
 
 # --- self-test ---------------------------------------------------------------------------------

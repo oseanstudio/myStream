@@ -392,6 +392,9 @@ pub(crate) async fn serve(
         #[cfg(target_os = "windows")]
         crate::audio::pad_endpoint::on_health_change(crate::diagnostics::catalog::push_pad_audio);
         install_shutdown_restore();
+    } else {
+        // The door holds no session or display to give back. Its unit starts it again.
+        exit_on_stop(&STOP, &STOP_CODE, |code| std::process::exit(code));
     }
     // Headless CLI: surface the PIN if armed at startup. The console arms on demand.
     let st = np.status();
@@ -683,7 +686,8 @@ static STOP: tokio::sync::Notify = tokio::sync::Notify::const_new();
 /// The status a [`STOP`] exits with.
 static STOP_CODE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 
-/// Stops this host as its stop signal would: the box is given back first.
+/// Stops this host as its stop signal would. A seat host gives the box back first; a door
+/// holds nothing and exits at once.
 #[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
 pub(crate) fn stop_self() -> Result<(), String> {
     stop_exiting(0)
@@ -695,6 +699,20 @@ pub(crate) fn stop_exiting(code: i32) -> Result<(), String> {
     STOP_CODE.store(code, Ordering::SeqCst);
     STOP.notify_one();
     Ok(())
+}
+
+/// Runs `exit` with `code` once `stop` wakes: all a door's stop does. The door passes
+/// [`STOP`] and [`STOP_CODE`].
+fn exit_on_stop(
+    stop: &'static tokio::sync::Notify,
+    code: &'static std::sync::atomic::AtomicI32,
+    exit: impl FnOnce(i32) + Send + 'static,
+) {
+    tokio::spawn(async move {
+        stop.notified().await;
+        tracing::info!("door stopping for host.restart");
+        exit(code.load(Ordering::SeqCst));
+    });
 }
 
 /// Catch `SIGTERM`/`SIGINT` or [`stop_exiting`], end the live sessions, give the box back, then
@@ -1693,6 +1711,16 @@ struct Agreed {
     screens: Option<Vec<v2msg::Screen>>,
 }
 
+/// Whether device `fp`'s display slot follows its mode (`identity: per-client-mode`), so a
+/// live resize would resolve a different slot.
+fn slot_follows_the_mode(
+    store: &crate::vdisplay::policy::DisplayPolicyStore,
+    fp: Option<[u8; 32]>,
+) -> bool {
+    store.identity_for(fp.map(hex::encode).as_deref())
+        == Some(crate::vdisplay::policy::Identity::PerClientMode)
+}
+
 /// The handshake under [`HANDSHAKE_TIMEOUT`], then [`Phase::BringUp`](crate::lifecycle::Phase).
 async fn negotiate_session(
     scope: &mut SessionScope,
@@ -1735,16 +1763,17 @@ async fn negotiate_session(
         host_mbps = n.host_link.link_mbps,
         "link facts of both ends"
     );
-    // Live reconfigure is off for gamescope (resize must not relaunch the title),
+    // Live reconfigure is off for gamescope (resize must not relaunch the title), this device's
     // `identity: per-client-mode` (resize would resolve a different slot) and a monitor
     // mirror (physical head ignores the requested mode). The tenure is the handshake's: a
     // console change mid-session must not change this session's answer. A `join` session is
     // asked at each switch, by its display's hold.
     let tenure = n.terms.tenure;
     let live_reconfig_ok = {
-        let per_client_mode_identity = crate::vdisplay::policy::prefs()
-            .configured_effective()
-            .is_some_and(|e| e.identity == crate::vdisplay::policy::Identity::PerClientMode);
+        let per_client_mode_identity = slot_follows_the_mode(
+            crate::vdisplay::policy::prefs(),
+            scope.conn().peer_fingerprint(),
+        );
         reconfig_allowed(
             n.terms.compositor,
             per_client_mode_identity,
