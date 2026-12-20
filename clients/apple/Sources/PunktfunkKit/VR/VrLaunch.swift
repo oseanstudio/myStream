@@ -1,6 +1,6 @@
-// What the Mac app needs around a VR stream: whether this build may read the headset, whether a
-// headset is plugged in, the connect a VR stream dials, how each end reads, and the VR lines of
-// the stats overlay. `VrStreamDriver` ties them to the app.
+// What the Mac app needs around a VR stream: whether this build may read the headset, what this
+// Mac sees of a headset and when a started stream may open it, the connect a VR stream dials, how
+// each end reads, and the VR lines of the stats overlay. `VrStreamDriver` ties them to the app.
 
 #if os(macOS)
 import AppKit
@@ -30,55 +30,188 @@ enum VrUsbAccess {
     }()
 }
 
-/// Watches for a plugged-in PS VR2: its display online and its USB interfaces registered. It only
-/// watches and sends the headset nothing. `onChange` runs on the main thread with both facts.
-@MainActor
-final class VrHeadsetWatch {
-    private var display = VrDisplay.find() != nil
-    private var usb = false
-    private let onChange: (_ display: Bool, _ usb: Bool) -> Void
-    private var device: Psvr2Device?
-    private var observer: NSObjectProtocol?
+/// What this Mac sees of a PS VR2.
+struct VrHeadsetFacts: Equatable {
+    /// Its USB interfaces are registered.
+    var usb = false
+    var display = VrDisplay.Place.nowhere
 
-    init(onChange: @escaping (_ display: Bool, _ usb: Bool) -> Void) {
-        self.onChange = onChange
-        observer = NotificationCenter.default.addObserver(
-            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.update(display: VrDisplay.find() != nil) }
-        }
-        device = Psvr2Device { [weak self] present in
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.update(usb: present) } }
-        }
-        onChange(display, usb)
-    }
+    /// A stream can open the headset and take its display.
+    var complete: Bool { usb && display == .desktop }
+    var seen: Bool { usb || display != .nowhere }
 
-    private func update(display: Bool? = nil, usb: Bool? = nil) {
-        self.display = display ?? self.display
-        self.usb = usb ?? self.usb
-        onChange(self.display, self.usb)
+    /// What to tell the player to see to; nil when `complete`. Without USB a display off the
+    /// desktop counts for nothing: the headset may be off.
+    var missing: VrHeadsetMissing? {
+        switch (usb, display) {
+        case (true, .desktop): nil
+        case (true, .offDesktop): .desktop
+        case (true, .nowhere): .display
+        case (false, .desktop): .usb
+        case (false, _): .headset
+        }
     }
 }
 
-/// The connect a VR stream dials: the saved host's pins, HEVC, and PyroWave where this Mac
-/// decodes it. The player's codec pick decides between the two; any other pick reads as HEVC.
+/// What a VR stream that waits for the headset still needs.
+public enum VrHeadsetMissing: Sendable, Equatable {
+    /// The headset is off or not connected.
+    case headset
+    /// Its display is there, its USB is not.
+    case usb
+    /// Its USB is there, its display is not.
+    case display
+    /// macOS keeps its display off the desktop, where no app can draw on it.
+    case desktop
+
+    var message: String {
+        switch self {
+        case .headset: String(localized: L10n.appleVrWaitHeadsetBody)
+        case .usb: String(localized: L10n.appleVrWaitUsbBody)
+        case .display: String(localized: L10n.appleVrWaitDisplayBody)
+        case .desktop: String(localized: L10n.appleVrWaitDesktopBody)
+        }
+    }
+}
+
+/// When a started VR stream may open the headset. The facts and a clock in seconds go in, the
+/// step comes out; `VrStreamDriver` does what it says. It notes facts between streams too, so a
+/// start with the headset already up opens it at once.
+struct VrHeadsetWait {
+    enum Step: Equatable {
+        case open
+        /// Keep waiting; nil while there is nothing yet to tell the player to do.
+        case wait(VrHeadsetMissing?)
+    }
+
+    /// The age at which facts count. macOS can take a display off the desktop again up to a
+    /// second after it came, and the headset's USB and display come one after the other.
+    static let settleS = 2.0
+    /// Opens tried for a headset that came up during the wait, before its end is shown.
+    static let opens = 3
+
+    private(set) var facts = VrHeadsetFacts()
+    private var since = -TimeInterval.infinity
+    private var waited = false
+    private var opened = 0
+    private var shown: VrHeadsetMissing?
+
+    mutating func note(_ facts: VrHeadsetFacts, at now: TimeInterval) {
+        guard facts != self.facts else { return }
+        self.facts = facts
+        since = now
+        if !facts.complete { opened = 0 }
+    }
+
+    /// A new stream was asked for.
+    mutating func begin() {
+        (waited, opened, shown) = (false, 0, nil)
+    }
+
+    mutating func step(at now: TimeInterval) -> Step {
+        let settled = now - since >= Self.settleS
+        if facts.complete, settled {
+            opened += 1
+            return .open
+        }
+        waited = true
+        if facts.complete { shown = nil } else if settled { shown = facts.missing }
+        return .wait(shown)
+    }
+
+    /// Whether a stream that ended before it dialed the host waits for the headset again. One
+    /// that lost the headset does. One that could not open it does while the headset may still be
+    /// starting: it came up during this wait, and tries are left.
+    mutating func waitsAgain(after end: VrStreamEnd, at now: TimeInterval) -> Bool {
+        guard end != .stopped else { return false }
+        let lost = end == .headsetLeft || end == .displayGone
+        guard !facts.complete || ((waited || lost) && opened < Self.opens) else { return false }
+        since = now
+        (waited, shown) = (true, nil)
+        return true
+    }
+}
+
+/// Watches what this Mac sees of a PS VR2. It only watches and sends the headset nothing.
+/// `onChange` runs on the main thread with the facts.
+@MainActor
+final class VrHeadsetWatch {
+    private var facts = VrHeadsetFacts(display: VrDisplay.place())
+    private let onChange: (VrHeadsetFacts) -> Void
+    private var device: Psvr2Device?
+    private var observer: NSObjectProtocol?
+
+    init(onChange: @escaping (VrHeadsetFacts) -> Void) {
+        self.onChange = onChange
+        observer = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [weak self] _ in MainActor.assumeIsolated { self?.lookAgain() } }
+        device = Psvr2Device { [weak self] present in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self?.facts.usb = present
+                    self?.lookAgain()
+                }
+            }
+        }
+        onChange(facts)
+    }
+
+    /// Reads where the display is. macOS posts nothing for one it keeps off the desktop, so a
+    /// waiting stream asks.
+    func lookAgain() {
+        facts.display = VrDisplay.place()
+        onChange(facts)
+    }
+}
+
+/// The connect a VR stream dials: the saved host's pins and what the session's settings ask for,
+/// as far as a headset can take it.
 public enum VrDial {
+    /// HEVC, and PyroWave where this Mac decodes it. The player's codec pick decides between the
+    /// two; any other pick reads as HEVC.
     static func codecs(setting: String, pyroWave: Bool) -> (offered: UInt8, preferred: UInt8) {
         let offered = PunktfunkConnection.codecHEVC | (pyroWave ? PunktfunkConnection.codecPyroWave : 0)
         let pick = PunktfunkConnection.codecByte(setting)
         return (offered, offered & pick == pick && pick != 0 ? pick : 0)
     }
 
-    /// Blocks on the handshake: never on the main thread.
+    /// The window session's own offer for `settings`, at the headset's `mode`. A VR stream is
+    /// 8-bit SDR whatever the settings say: the host streams no other (`open_vr`), and
+    /// `VrRenderer.convert` keeps 8 bits. Of the video caps only 4:4:4 goes out.
+    static func offer(
+        _ settings: EffectiveSettings, mode: (width: UInt32, height: UInt32, hz: UInt32),
+        pyroWave: Bool, hw444: @autoclosure () -> Bool
+    ) -> ConnectOffer {
+        var sdr = settings
+        sdr.tenBitSdr = false
+        var offer = ConnectOffer.resolve(
+            sdr, mode: mode, displayHDR: false, pyroWave: pyroWave, av1: false,
+            hw444EightBit: hw444(), hw444TenBit: false, mac: false)
+        (offer.videoCodecs, offer.preferredCodec) = codecs(setting: settings.codec, pyroWave: pyroWave)
+        offer.videoCaps &= PunktfunkConnection.videoCap444
+        return offer
+    }
+
+    /// Blocks on the handshake: never on the main thread. The connection's settings name the
+    /// preset to the host and carry the PyroWave quality; no host screen is asked for.
     public static func connect(
-        host: StoredHost, headset: VrHeadset, width: UInt32, height: UInt32, refreshHz: UInt32,
-        identity: ClientIdentity?, pq: PQTrust?, codec: String
+        host: StoredHost, settings: EffectiveSettings, headset: VrHeadset,
+        width: UInt32, height: UInt32, refreshHz: UInt32, identity: ClientIdentity?, pq: PQTrust?
     ) throws -> PunktfunkConnection {
-        let (offered, preferred) = codecs(setting: codec, pyroWave: MetalWaveletDecoder.supported)
+        let ask = Self.offer(
+            settings, mode: (width, height, refreshHz), pyroWave: MetalWaveletDecoder.supported,
+            hw444: Stage444Probe.hwDecode444_8bit)
+        var settings = settings
+        settings.hostScreen = ""
         return try PunktfunkConnection(
-            host: host.address, port: host.port, width: width, height: height,
-            refreshHz: refreshHz, pinSHA256: host.pinnedSHA256, identity: identity, pq: pq,
-            videoCodecs: offered, preferredCodec: preferred, vrHeadset: headset)
+            host: host.address, port: host.port, width: ask.width, height: ask.height,
+            refreshHz: ask.hz, pinSHA256: host.pinnedSHA256, identity: identity, pq: pq,
+            bitrateKbps: ask.bitrateKbps, videoCaps: ask.videoCaps,
+            audioChannels: ask.audioChannels,
+            audioRateHz: ask.audioRateHz, audioBits: ask.audioBits,
+            videoCodecs: ask.videoCodecs, preferredCodec: ask.preferredCodec,
+            clientCaps: ask.clientCaps, settings: settings, vrHeadset: headset)
     }
 }
 

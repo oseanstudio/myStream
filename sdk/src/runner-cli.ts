@@ -22,6 +22,7 @@
 // plugin store (crates/host/punktfunk-host/src/plugin_host/store), which installs one reviewed version
 // of a package that may live on somebody else's registry — but they are ordinary CLI flags too.
 import { Effect, Fiber } from "effect";
+import { compileUnit, UNCOMPILABLE_EXIT, Uncompilable } from "./compile.js";
 import { publishedMgmtUrl } from "./config.js";
 import { installLogShipper } from "./log-ship.js";
 import {
@@ -152,6 +153,38 @@ switch (process.argv[2]) {
 	}
 }
 
+/**
+ * macOS has no parent-death signal: a sandboxed child whose runner died ends itself within a
+ * second, before the restarted runner starts it again.
+ */
+const endWithRunner = (): void => {
+	if (process.platform !== "darwin") return;
+	const parent = process.ppid;
+	setInterval(() => {
+		if (process.ppid !== parent) process.exit(1);
+	}, 1000).unref();
+};
+
+// ---- one plugin's compile, inside the compile sandbox (spawned by the supervisor) --------------
+//
+// Writes the program file `--out` names, and nothing else: the work folder is the only path the
+// sandbox can write. One stderr line says why a compile failed (compile.ts logs it).
+const compileEntry = arg("--compile-unit");
+if (compileEntry) {
+	endWithRunner();
+	try {
+		await compileUnit(compileEntry, arg("--out") ?? "", process.argv[1] ?? "");
+		process.exit(0);
+	} catch (e) {
+		if (e instanceof Uncompilable) {
+			console.error(e.message);
+			process.exit(UNCOMPILABLE_EXIT);
+		}
+		console.error(`compile ${compileEntry}: ${e instanceof Error ? e.message : e}`);
+		process.exit(1);
+	}
+}
+
 // ---- one unit, inside its sandbox (spawned by the supervisor; never run by hand) --------------
 //
 // The other half of a sandbox: `bwrap` or `sandbox-exec` re-execs this bundle with one unit to run,
@@ -165,14 +198,7 @@ if (runUnit) {
 	// socket: it has no bind to put it at the fixed path.
 	const uiPort = Number(process.env.PUNKTFUNK_UI_PORT);
 	if (uiPort > 0) redirectUiServe(uiPort, process.env.PUNKTFUNK_UI_SOCKET);
-	// macOS has no parent-death signal: a plugin whose runner died ends itself within a second,
-	// before the restarted runner starts it again.
-	if (process.platform === "darwin") {
-		const parent = process.ppid;
-		setInterval(() => {
-			if (process.ppid !== parent) process.exit(1);
-		}, 1000).unref();
-	}
+	endWithRunner();
 	// Set only for a Windows container, whose page goes over the host's channel on its pipe.
 	const channel = process.env.PUNKTFUNK_UI_CHANNEL;
 	const pipe = process.env.PUNKTFUNK_MGMT_UNIX;

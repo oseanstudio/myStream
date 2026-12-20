@@ -360,6 +360,10 @@ export const probeBindFd = async (
  * either it does not start. Where `options.bindByFd` says so for its route, a folder inside a
  * write grant or `/tmp` binds by handle ({@link openNestedBinds}).
  *
+ * With a current compiled file (`options.compiled`), the child runs that program instead of the
+ * runner bundle. One that exits at start, unless this runner stopped it, is started as before at
+ * once, with no crash counted (`CompiledPlugins.launch` in compile.ts).
+ *
  * Resolves when the child exits; a non-zero exit fails the effect, which is what makes the
  * supervisor restart it with the same backoff an in-process failure gets.
  */
@@ -453,6 +457,7 @@ export const runSandboxed = (
 		const byFd = options.bindByFd?.[manifest.network ? "network" : "plain"]
 			? openNestedBinds(optionalBinds(manifest, { home, configDir: config }, grants), id, log)
 			: undefined;
+		const aot = options.compiled?.launch(unit);
 		let child: ChildProcess;
 		try {
 			const [cmd, args] = sandboxCommand(
@@ -477,7 +482,7 @@ export const runSandboxed = (
 				),
 				tools?.unshare,
 			);
-			child = spawn(cmd, [...args, process.execPath, ...unitArgv(unit), "--stop-on-eof"], {
+			child = spawn(cmd, [...args, process.execPath, ...unitArgv(unit, aot?.file), "--stop-on-eof"], {
 				env: sandboxEnv(os.homedir()),
 				stdio: sandboxStdio(net !== undefined, byFd?.fds),
 			});
@@ -492,6 +497,7 @@ export const runSandboxed = (
 		if (tools && net) {
 			const failed = (why: string): void => {
 				log(`[runner] ${id}: its network did not come up — ${why}`, "error");
+				aot?.stop();
 				stopNet?.();
 				void stopUnitChild(child);
 			};
@@ -504,11 +510,20 @@ export const runSandboxed = (
 		});
 		child.on("exit", (code, signal) => {
 			release();
-			resume(exitOutcome("sandboxed plugin", code, signal, lastLines()));
+			const last = lastLines();
+			if (aot?.fallsBack(code, last)) {
+				log(`[runner] ${id}: its compiled form exited at start — running it as before`, "warn");
+				resume(runSandboxed(unit, manifest, options, log, find));
+				return;
+			}
+			resume(exitOutcome("sandboxed plugin", code, signal, last));
 		});
 		// Interruption (shutdown, a grant change) waits for the plugin's finalizers, its network and
 		// host proxy still up. `--die-with-parent` is the backstop if this runner is killed outright.
-		return Effect.promise(() => stopUnitChild(child).then(release));
+		return Effect.promise(() => {
+			aot?.stop();
+			return stopUnitChild(child).then(release);
+		});
 	});
 
 /**
@@ -735,9 +750,12 @@ export const stopUnitChild = (child: ChildProcess, graceMs = STOP_GRACE_MS): Pro
 export const runnerEntry = (): string =>
 	process.env.PUNKTFUNK_RUNNER_ENTRY ?? process.argv[1] ?? "";
 
-/** The argv tail every out-of-process shape runs: this runner, in `--run-unit` mode, on `unit`. */
-export const unitArgv = (unit: Unit): string[] => [
-	runnerEntry(),
+/**
+ * The argv tail every out-of-process shape runs: this runner, in `--run-unit` mode, on `unit`.
+ * With `aot`, Bun runs that compiled program (compile.ts) in place of the runner bundle.
+ */
+export const unitArgv = (unit: Unit, aot?: string): string[] => [
+	...(aot ? ["--aot-program-file", aot] : [runnerEntry()]),
 	"--run-unit",
 	unit.file,
 	"--unit-name",
