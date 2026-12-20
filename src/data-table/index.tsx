@@ -27,7 +27,7 @@ export type DataTableColumn<Row> = {
 	align?: "start" | "end";
 	/** A number or an amount: end-aligned, `tabular-nums`, never wrapped. */
 	numeric?: boolean;
-	/** Its header is a button that asks for the next sort through `onSort`. */
+	/** Its header is a button that asks for the next sort through `onSort`; without `onSort`, plain text. */
 	sortable?: boolean;
 	/**
 	 * Only a wide screen has room for it: hidden below `md` (or the named width), where its value
@@ -369,12 +369,14 @@ export function DataTable<Row>({
 						{columns.map(({ column, at }, i) => {
 							const end = column.numeric || column.align === "end";
 							const dir = sort?.id === column.id ? sort.dir : null;
+							// Without `onSort` a header is a name: a button that does nothing would lie.
+							const sortable = column.sortable && onSort !== undefined;
 							return (
 								<th
 									key={column.id}
 									scope="col"
 									aria-sort={
-										column.sortable
+										sortable
 											? dir === "asc"
 												? "ascending"
 												: dir === "desc"
@@ -394,12 +396,12 @@ export function DataTable<Row>({
 										sticky,
 									)}
 								>
-									{column.sortable ? (
+									{sortable ? (
 										<SortButton
 											dir={dir}
 											end={end}
 											onClick={() =>
-												onSort?.(
+												onSort(
 													dir === null
 														? { id: column.id, dir: "asc" }
 														: dir === "asc"

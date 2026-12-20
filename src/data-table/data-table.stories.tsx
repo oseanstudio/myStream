@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { Pencil, Trash2 } from "lucide-react";
+import { Check, Pencil, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Badge } from "../badge";
 import { Button } from "../button";
@@ -99,7 +99,9 @@ const rowMenu = (r: Invoice, busy: boolean) => (
 		<MenuItem>
 			<Pencil aria-hidden /> Bearbeiten
 		</MenuItem>
-		<MenuItem>Als bezahlt markieren</MenuItem>
+		<MenuItem>
+			<Check aria-hidden /> Als bezahlt markieren
+		</MenuItem>
 		<MenuSeparator />
 		<MenuItem destructive>
 			<Trash2 aria-hidden /> Löschen
