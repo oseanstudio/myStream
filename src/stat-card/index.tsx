@@ -1,22 +1,26 @@
 "use client";
 
 import { AnimateNumber } from "@unom/ui/animate-number";
-import { useAnimation } from "@unom/ui/animation";
 import { cn } from "@unom/ui/lib/utils";
 import { cva } from "class-variance-authority";
-import type { LucideIcon } from "lucide-react";
-import { motion } from "motion/react";
+import {
+	ArrowDownRight,
+	ArrowRight,
+	ArrowUpRight,
+	type LucideIcon,
+} from "lucide-react";
 import type { FC, ReactNode } from "react";
+import { Card, CardContent, CardFooter } from "../card";
 
 export type StatCardTone = "default" | "success" | "warn" | "error";
 
 const valueVariants = cva("text-2xl font-semibold tabular-nums", {
 	variants: {
 		tone: {
-			default: "text-main",
+			default: "text-foreground",
 			success: "text-success",
-			warn: "text-warn",
-			error: "text-error",
+			warn: "text-warning",
+			error: "text-destructive",
 		},
 	},
 	defaultVariants: { tone: "default" },
@@ -25,14 +29,43 @@ const valueVariants = cva("text-2xl font-semibold tabular-nums", {
 const iconVariants = cva("size-4 shrink-0", {
 	variants: {
 		tone: {
-			default: "text-brand",
+			default: "text-primary",
 			success: "text-success",
-			warn: "text-warn",
-			error: "text-error",
+			warn: "text-warning",
+			error: "text-destructive",
 		},
 	},
 	defaultVariants: { tone: "default" },
 });
+
+const trendVariants = cva(
+	"inline-flex items-center gap-0.5 text-xs font-medium tabular-nums",
+	{
+		variants: {
+			tone: {
+				default: "text-muted-foreground",
+				success: "text-success",
+				warn: "text-warning",
+				error: "text-destructive",
+			},
+		},
+		defaultVariants: { tone: "default" },
+	},
+);
+
+const TREND_ICON = {
+	up: ArrowUpRight,
+	down: ArrowDownRight,
+	flat: ArrowRight,
+} as const;
+
+export type StatCardTrend = {
+	/** The change in words or figures, sign included: "+4.2 %", "−3 since Monday". */
+	value: string;
+	direction: "up" | "down" | "flat";
+	/** Whether the change is good news is the caller's call: up is not always green. */
+	tone?: StatCardTone;
+};
 
 export type StatCardProps = {
 	label: string;
@@ -42,6 +75,10 @@ export type StatCardProps = {
 	hint?: string;
 	icon?: LucideIcon;
 	tone?: StatCardTone;
+	/** The change since the last period, beside the value. */
+	trend?: StatCardTrend;
+	/** A last line under the card's body, e.g. a link to the list behind the number. */
+	footer?: ReactNode;
 	className?: string;
 	/**
 	 * Makes the card a button — and only then does it lift on hover.
@@ -55,9 +92,9 @@ export type StatCardProps = {
 };
 
 /**
- * A single metric on translucent console chrome. Enters with the card animation token (staggered
- * by the surrounding Section). Interactive only when given an `onClick`, and it looks interactive
- * only when it is.
+ * A single metric on the house card. Enters with the card animation (staggered by the
+ * surrounding Section). Interactive only when given an `onClick`, and it looks interactive only
+ * when it is.
  */
 export const StatCard: FC<StatCardProps> = ({
 	label,
@@ -65,15 +102,15 @@ export const StatCard: FC<StatCardProps> = ({
 	hint,
 	icon: Icon,
 	tone = "default",
+	trend,
+	footer,
 	className,
 	onClick,
 }) => {
-	const token = useAnimation("card");
 	const interactive = onClick !== undefined;
+	const TrendIcon = trend ? TREND_ICON[trend.direction] : null;
 	return (
-		<motion.div
-			variants={token.variants}
-			transition={token.transition}
+		<Card
 			whileHover={interactive ? { scale: 1.02 } : undefined}
 			whileTap={interactive ? { scale: 0.99 } : undefined}
 			onClick={onClick}
@@ -90,24 +127,40 @@ export const StatCard: FC<StatCardProps> = ({
 					: undefined
 			}
 			className={cn(
-				"flex flex-col gap-1 rounded-card bg-neutral/40 p-padding-card ring-1 ring-accent/40",
 				interactive &&
 					"cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring",
 				className,
 			)}
 		>
-			<div className="flex items-center justify-between gap-2">
-				<span className="text-main/60 text-sm">{label}</span>
-				{Icon && <Icon className={iconVariants({ tone })} aria-hidden="true" />}
-			</div>
-			<div className={valueVariants({ tone })}>
-				{typeof value === "number" ? (
-					<AnimateNumber>{value}</AnimateNumber>
-				) : (
-					value
-				)}
-			</div>
-			{hint && <span className="text-main/50 text-xs">{hint}</span>}
-		</motion.div>
+			<CardContent className={cn("flex flex-col gap-1", footer && "pb-0")}>
+				<div className="flex items-center justify-between gap-2">
+					<span className="text-sm text-muted-foreground">{label}</span>
+					{Icon && (
+						<Icon className={iconVariants({ tone })} aria-hidden="true" />
+					)}
+				</div>
+				<div className="flex flex-wrap items-baseline gap-x-2">
+					<div className={valueVariants({ tone })}>
+						{typeof value === "number" ? (
+							<AnimateNumber>{value}</AnimateNumber>
+						) : (
+							value
+						)}
+					</div>
+					{trend && TrendIcon && (
+						<span className={trendVariants({ tone: trend.tone })}>
+							<TrendIcon className="size-3.5 shrink-0" aria-hidden="true" />
+							{trend.value}
+						</span>
+					)}
+				</div>
+				{hint && <span className="text-xs text-muted-foreground">{hint}</span>}
+			</CardContent>
+			{footer && (
+				<CardFooter className="text-xs text-muted-foreground">
+					{footer}
+				</CardFooter>
+			)}
+		</Card>
 	);
 };

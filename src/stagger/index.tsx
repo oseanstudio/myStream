@@ -9,10 +9,17 @@ export const STAGGER_GAP = 0.1;
 /** Rows are lighter than cards: a tighter gap, a shorter rise. */
 export const ROW_GAP = 0.05;
 export const ROW = { from: { opacity: 0, y: 6 }, enter: { opacity: 1, y: 0 } };
+/** For a part of a row that arrives after the row: a rise inside it would jolt the line. */
+export const FADE = { from: { opacity: 0 }, enter: { opacity: 1 } };
+
+/** Something leaving while the user watches. An object, so the element keeps inheriting. */
+export const ROW_EXIT = { opacity: 0, y: 6, transition: { duration: 0.15 } };
+export const CARD_EXIT = { opacity: 0, transition: { duration: 0.15 } };
 
 /** Past the tenth sibling the rest arrive with it: a long list must not take seconds to land. */
 const CAP = 10;
-const capped = (gap: number) => (i: number) => Math.min(i, CAP) * gap;
+/** A sibling's delay: `gap` per place before it, up to the cap. For a container of your own. */
+export const capped = (gap: number) => (i: number) => Math.min(i, CAP) * gap;
 
 /**
  * The stagger-container contract as props, for a specific element (`motion.ul`).

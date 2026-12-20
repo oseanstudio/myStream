@@ -1,6 +1,6 @@
 {
 	"name": "@unom/app-ui",
-	"version": "0.4.0",
+	"version": "0.5.0",
 	"license": "MIT",
 	"type": "module",
 	"description": "Composite, app-level UI blocks shared across unom/punktfunk apps (web apps, marketing site, docs, plugin UIs). One layer up from @unom/ui, which is primitives only.",
@@ -8,6 +8,10 @@
 		"dist"
 	],
 	"exports": {
+		"./app-shell": {
+			"types": "./dist/app-shell/index.d.mts",
+			"default": "./dist/app-shell/index.mjs"
+		},
 		"./badge": {
 			"types": "./dist/badge/index.d.mts",
 			"default": "./dist/badge/index.mjs"
@@ -15,6 +19,10 @@
 		"./button": {
 			"types": "./dist/button/index.d.mts",
 			"default": "./dist/button/index.mjs"
+		},
+		"./callout": {
+			"types": "./dist/callout/index.d.mts",
+			"default": "./dist/callout/index.mjs"
 		},
 		"./card": {
 			"types": "./dist/card/index.d.mts",
@@ -24,6 +32,18 @@
 			"types": "./dist/confirm-dialog/index.d.mts",
 			"default": "./dist/confirm-dialog/index.mjs"
 		},
+		"./copy": {
+			"types": "./dist/copy/index.d.mts",
+			"default": "./dist/copy/index.mjs"
+		},
+		"./data-table": {
+			"types": "./dist/data-table/index.d.mts",
+			"default": "./dist/data-table/index.mjs"
+		},
+		"./description-list": {
+			"types": "./dist/description-list/index.d.mts",
+			"default": "./dist/description-list/index.mjs"
+		},
 		"./dialog": {
 			"types": "./dist/dialog/index.d.mts",
 			"default": "./dist/dialog/index.mjs"
@@ -32,9 +52,29 @@
 			"types": "./dist/event-feed/index.d.mts",
 			"default": "./dist/event-feed/index.mjs"
 		},
+		"./field": {
+			"types": "./dist/field/index.d.mts",
+			"default": "./dist/field/index.mjs"
+		},
+		"./filter-bar": {
+			"types": "./dist/filter-bar/index.d.mts",
+			"default": "./dist/filter-bar/index.mjs"
+		},
 		"./footer": {
 			"types": "./dist/footer/index.d.mts",
 			"default": "./dist/footer/index.mjs"
+		},
+		"./menu": {
+			"types": "./dist/menu/index.d.mts",
+			"default": "./dist/menu/index.mjs"
+		},
+		"./page-header": {
+			"types": "./dist/page-header/index.d.mts",
+			"default": "./dist/page-header/index.mjs"
+		},
+		"./pagination": {
+			"types": "./dist/pagination/index.d.mts",
+			"default": "./dist/pagination/index.mjs"
 		},
 		"./path-list-editor": {
 			"types": "./dist/path-list-editor/index.d.mts",
@@ -43,6 +83,10 @@
 		"./plugin-shell": {
 			"types": "./dist/plugin-shell/index.d.mts",
 			"default": "./dist/plugin-shell/index.mjs"
+		},
+		"./problem": {
+			"types": "./dist/problem/index.d.mts",
+			"default": "./dist/problem/index.mjs"
 		},
 		"./query-state": {
 			"types": "./dist/query-state/index.d.mts",
@@ -64,6 +108,10 @@
 			"types": "./dist/stat-card/index.d.mts",
 			"default": "./dist/stat-card/index.mjs"
 		},
+		"./table": {
+			"types": "./dist/table/index.d.mts",
+			"default": "./dist/table/index.mjs"
+		},
 		"./package.json": "./package.json"
 	},
 	"scripts": {
@@ -78,11 +126,12 @@
 		"@icons-pack/react-simple-icons": "^13.15.1"
 	},
 	"peerDependencies": {
-		"@unom/style": "^0.4.4 || ^0.5.0",
-		"@unom/ui": "^0.11.0",
+		"@unom/style": "^0.5.0 || ^0.6.0",
+		"@unom/ui": "^0.11.0 || ^0.12.0",
 		"class-variance-authority": "^0.7.1",
 		"lucide-react": "^1.34.0",
-		"motion": "^13.1.1",
+		"motion": "^13.1.1 || ^14.0.0",
+		"radix-ui": "^1.6.7",
 		"react": "^19.0.0"
 	},
 	"devDependencies": {
@@ -96,6 +145,7 @@
 		"class-variance-authority": "^0.7.1",
 		"lucide-react": "^1.34.0",
 		"motion": "^13.1.1",
+		"radix-ui": "^1.6.7",
 		"react": "^19.2.8",
 		"react-dom": "^19.2.8",
 		"storybook": "^10.5.10",

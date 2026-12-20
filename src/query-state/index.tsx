@@ -1,3 +1,4 @@
+import { cn } from "@unom/ui/lib/utils";
 import { Spinner } from "@unom/ui/spinner";
 import type { ReactNode } from "react";
 import { Button } from "../button";
@@ -12,14 +13,17 @@ export type QueryStateLabels = {
 
 /**
  * Loading and failure for a query-backed block; `children` render once it has loaded.
- * A refusal shows the server's sentence and no Retry (it answers the same again); any other
- * failure shows `labels.failed` and Retry when `refetch` is given.
+ * A refusal shows the server's sentence and no Retry (it answers the same again), unless
+ * `retryable` says this one may pass; any other failure shows `labels.failed` and Retry when
+ * `refetch` is given.
  */
 export function QueryState({
 	isLoading,
 	error,
 	refetch,
 	refusal,
+	retryable,
+	delayMs = 0,
 	labels,
 	children,
 }: {
@@ -28,6 +32,10 @@ export function QueryState({
 	refetch?: () => void;
 	/** The server's sentence for an error it refused; `undefined` for any other failure. */
 	refusal?: (error: unknown) => string | undefined;
+	/** A refusal that may pass on a second try ("not ready yet"): its sentence, with Retry. */
+	retryable?: (error: unknown) => boolean;
+	/** The spinner fades in after this long, so an answer that comes sooner never flashes it. */
+	delayMs?: number;
 	labels: QueryStateLabels;
 	children: ReactNode;
 }) {
@@ -35,7 +43,11 @@ export function QueryState({
 		return (
 			<div
 				role="status"
-				className="flex min-h-40 flex-col items-center justify-center gap-3 text-sm text-muted-foreground"
+				className={cn(
+					"flex min-h-40 flex-col items-center justify-center gap-3 text-sm text-muted-foreground",
+					delayMs > 0 && "animate-in fade-in fill-mode-both duration-300",
+				)}
+				style={delayMs > 0 ? { animationDelay: `${delayMs}ms` } : undefined}
 			>
 				<Spinner className="size-8" aria-label={labels.loading} aria-hidden />
 				{labels.loading}
@@ -44,6 +56,7 @@ export function QueryState({
 	}
 	if (error) {
 		const refused = refusal?.(error);
+		const retry = refused === undefined || retryable?.(error) === true;
 		return (
 			<div
 				role="alert"
@@ -52,7 +65,7 @@ export function QueryState({
 				<p className="font-medium text-destructive">
 					{refused ?? labels.failed}
 				</p>
-				{refetch && refused === undefined && (
+				{refetch && retry && (
 					<Button
 						variant="outline"
 						size="sm"

@@ -23,6 +23,11 @@ promise-style dialogs. They need `@unom/ui` ≥ 0.11 and the theme in
 `@unom/style/static/theme.css`; add `@source "../node_modules/@unom/app-ui/dist/**/*.{js,mjs}"`
 to the app's stylesheet so Tailwind keeps their classes.
 
+The 0.5.0 blocks are the data-heavy app pieces (invoicing, bookkeeping): the menu, tables, lists,
+forms and shell that accounts, translate, improve and the console each copied by hand. They also
+need `radix-ui` ^1.6.7 as a peer (`@unom/ui` already does), and `motion` 13 or 14. `@unom/ui` 0.11
+or 0.12 and `@unom/style` 0.5 or 0.6 both work.
+
 ## Subpath exports
 
 - `@unom/app-ui/button`, `/card`, `/badge`, `/dialog` — `@unom/ui`'s primitives with the house
@@ -30,11 +35,28 @@ to the app's stylesheet so Tailwind keeps their classes.
   soft ring and no inset of its own (`CardHeader`, `CardContent` (`flush`), … own it); `Badge`
   defaults to `primary`; `DialogContent` is the surface in its portal and overlay, centred,
   its sections staggered in.
-- `@unom/app-ui/stagger` — `Stagger`, `staggerProps(gap)`, `ROW`, `ROW_GAP`, `STAGGER_GAP`: the
-  house cadence for lists and groups, capped at ten siblings.
+- `@unom/app-ui/stagger` — `Stagger`, `staggerProps(gap)`, `capped(gap)`, `ROW`, `FADE`,
+  `ROW_EXIT`, `CARD_EXIT`, `ROW_GAP`, `STAGGER_GAP`: the house cadence for lists and groups,
+  capped at ten siblings.
 - `@unom/app-ui/query-state` — `<QueryState>`: spinner, failure with Retry, or the server's
   refusal, then `children`. The app passes its `labels` and a `refusal(error)` reader once, in a
-  local binding.
+  local binding. `retryable(error)` shows a refusal with Retry; `delayMs` holds the spinner back.
+- `@unom/app-ui/app-shell` — `<AppShell>`: the sidebar (icon rail from `sm`, full from `lg`),
+  the phone's bottom bar with a More list, a skip link and the content column. The app passes
+  `nav` as data and `renderLink` for its router; it knows no router itself. `<AppFrame>` is the
+  frame of an app without a sidebar. Sets `--app-bottom-inset` for sticky-bottom blocks.
+- `@unom/app-ui/page-header` — `<PageHeader>`: the `h1`, its hint, actions, a back link, badges.
+- `@unom/app-ui/data-table` — `<DataTable<Row>>`: a controlled table for server-driven lists:
+  sortable headers, selection with Shift-click ranges and a bulk bar, rows as links, row tone,
+  busy rows, a sticky header, a totals row. Columns marked `wide` fold under the first cell on a
+  phone. `/table` holds the parts (`WIDE`, `RowDetails`, `MotionTableRow`), `/pagination` the
+  `Pagination` and `LoadMore` that go under it, `/filter-bar` the search and filters above it.
+- `@unom/app-ui/menu` — `Menu`, `MenuItem`, `MenuChoice`, `MenuCheck`, `RowMenu`: Radix's
+  dropdown in the house tokens, painting above dialogs.
+- `@unom/app-ui/field` — `<Field>` (label, hint, error, optional mark wired to one control by a
+  render prop), `FieldRow`, `FormSection`.
+- `@unom/app-ui/callout`, `/description-list`, `/copy`, `/problem` — a tinted notice, a `dl`
+  grid, `CopyButton` and `CopyField`, and the card for a page that cannot show what was asked.
 - `@unom/app-ui/segmented` — `<Segmented>`: one of up to four values, every option visible.
 - `@unom/app-ui/footer` — `<FooterView>`: the punktfunk footer (link sections,
   socials, tagline). Presentational; data fetching stays in each app's route
@@ -45,8 +67,8 @@ to the app's stylesheet so Tailwind keeps their classes.
   optional standalone header + toaster.
 - `@unom/app-ui/settings` — `<SettingsGroup>` + `<SettingsRow>`: a titled card
   of divided label/control rows with a footer slot.
-- `@unom/app-ui/stat-card` — `<StatCard>`: one metric on translucent chrome;
-  numeric values roll through `AnimateNumber`, tones tint icon + value.
+- `@unom/app-ui/stat-card` — `<StatCard>`: one metric on the house card; numeric values roll
+  through `AnimateNumber`, tones tint icon + value, `trend` and `footer` sit under it.
 - `@unom/app-ui/confirm-dialog` — `<ConfirmDialog>`: the question, its
   consequence, Cancel and the action; an async `onConfirm` drives a pending
   state and the dialog closes on resolve, stays open on reject. Children render
