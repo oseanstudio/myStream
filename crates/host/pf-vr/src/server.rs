@@ -16,8 +16,8 @@ use crate::pool::{BufHold, LentPool, PoolKind};
 use anyhow::{anyhow, bail, Context, Result};
 use pf_frame::{CapturedFrame, DmabufFrame, FramePayload, PixelFormat, Provenance};
 use pf_vr_proto::msg::{
-    decode, range, refuse, FormatModifier, FrameReady, Haptic, Health, Msg, Pool, Quit, Refuse,
-    Sender, SessionEnd, SessionStart, Welcome, MAX_MSG,
+    decode, device, range, refuse, FormatModifier, FrameReady, Haptic, Health, Msg, Pool, Quit,
+    Refuse, Sender, SessionEnd, SessionStart, Welcome, HAPTIC_HZ, MAX_MSG,
 };
 use pf_vr_proto::shm::PoseWriter;
 use pf_vr_proto::{monotonic_ns, seqpacket, MAX_POOL, VERSION, XB24, XB30};
@@ -28,7 +28,7 @@ use std::io;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
 /// How long a connection has to say hello.
@@ -117,12 +117,15 @@ pub(crate) struct Session {
     pub(crate) pool: Option<Arc<LentPool>>,
     /// The newest frame, until the loop takes it. A newer one drops it, which frees its buffer.
     pub(crate) mailbox: Option<CapturedFrame>,
+    /// The format of the frame the loop holds; `None` before the first.
+    pub(crate) holds: Option<PixelFormat>,
     /// Why the session can't deliver again.
     pub(crate) ended: Option<String>,
     pub(crate) active: bool,
     pub(crate) poked: bool,
     pub(crate) encoded: bool,
     pub(crate) log: VecDeque<VrFrameMeta>,
+    /// An encoder refused a buffer of the lent pool. Each pool's frames carry a flag of their own.
     pub(crate) rebuild: Arc<AtomicBool>,
     health: pf_zerocopy::ZeroCopyHealth,
     last_pts: u64,
@@ -145,6 +148,13 @@ impl Session {
     pub(crate) fn fourcc(&self) -> u32 {
         self.fourcc
     }
+
+    /// The newest frame, for the loop to hold.
+    pub(crate) fn take_frame(&mut self) -> Option<CapturedFrame> {
+        let frame = self.mailbox.take()?;
+        self.holds = Some(frame.format);
+        Some(frame)
+    }
 }
 
 impl State {
@@ -158,9 +168,26 @@ pub(crate) struct Hub {
     pub(crate) cond: Condvar,
     poses: Mutex<PoseWriter>,
     uid: u32,
+    /// [`VrServer::on_haptic`].
+    heard: OnceLock<Box<dyn Fn(bool) + Send + Sync>>,
 }
 
 impl Hub {
+    /// Queues `haptics` in `st`, then says so with the lock dropped. `driver` is whether the
+    /// driver is still there.
+    fn vibrate(&self, mut st: MutexGuard<'_, State>, haptics: &[Haptic], driver: bool) {
+        for h in haptics {
+            if st.haptics.len() == HAPTICS_KEPT {
+                st.haptics.pop_front();
+            }
+            st.haptics.push_back(*h);
+        }
+        drop(st);
+        if let Some(heard) = self.heard.get() {
+            heard(driver);
+        }
+    }
+
     pub(crate) fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -220,6 +247,7 @@ impl VrServer {
             cond: Condvar::new(),
             poses: Mutex::new(PoseWriter::create().context("create the pose plane")?),
             uid,
+            heard: OnceLock::new(),
         });
         let (wake_r, wake) = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC)
             .context("create the vr accept pipe")?;
@@ -263,6 +291,7 @@ impl VrServer {
             on: None,
             pool: None,
             mailbox: None,
+            holds: None,
             ended: None,
             active: true,
             poked: false,
@@ -303,7 +332,20 @@ impl VrServer {
         self.hub.lock().driver.is_some()
     }
 
-    /// The haptic pulses the driver sent since the last call, oldest first.
+    /// Call `heard` after every haptic that is ready to drain, with `true`, and after the driver
+    /// left, with `false`. It runs on the driver's reader thread and must not wait. One caller,
+    /// once.
+    pub fn on_haptic(&self, heard: impl Fn(bool) + Send + Sync + 'static) {
+        let _ = self.hub.heard.set(Box::new(heard));
+    }
+
+    /// Queue `h` as if the driver had sent it.
+    pub fn vibrate(&self, h: Haptic) {
+        self.hub.vibrate(self.hub.lock(), &[h], true);
+    }
+
+    /// The haptic pulses the driver sent since the last call, oldest first. A driver that left
+    /// has stopped both hands last.
     pub fn drain_haptics(&self) -> Vec<Haptic> {
         self.hub.lock().haptics.drain(..).collect()
     }
@@ -557,10 +599,8 @@ fn on_message(hub: &Hub, conn: &Arc<Conn>, msg: Msg) -> Result<(), String> {
         }
         Msg::FrameReady(ready) => on_ready(&mut st, conn, &ready)?,
         Msg::Haptic(h) => {
-            if st.haptics.len() == HAPTICS_KEPT {
-                st.haptics.pop_front();
-            }
-            st.haptics.push_back(h);
+            hub.vibrate(st, &[h], true);
+            return Ok(());
         }
         Msg::Health(h) => st.health = Some(h),
         Msg::OtherHeadset(h) => st.other_headset = h.active != 0,
@@ -571,14 +611,14 @@ fn on_message(hub: &Hub, conn: &Arc<Conn>, msg: Msg) -> Result<(), String> {
     Ok(())
 }
 
-/// The driver at `conn` left: its session ends.
+/// The driver at `conn` left: its session ends, and nothing vibrates for it any longer.
 fn gone(hub: &Hub, conn: &Arc<Conn>) {
     let mut st = hub.lock();
-    if st
+    let left = st
         .driver
         .as_ref()
-        .is_some_and(|d| Arc::ptr_eq(&d.conn, conn))
-    {
+        .is_some_and(|d| Arc::ptr_eq(&d.conn, conn));
+    if left {
         st.driver = None;
         st.other_headset = false;
         tracing::info!("vr driver disconnected");
@@ -590,7 +630,17 @@ fn gone(hub: &Hub, conn: &Arc<Conn>) {
         s.ended = Some("the vr driver disconnected".into());
         s.mailbox = None;
     }
-    drop(st);
+    if left {
+        let stop = |device| Haptic {
+            device,
+            frequency_hz: HAPTIC_HZ.0,
+            amplitude: 0.0,
+            duration_s: 0.0,
+        };
+        hub.vibrate(st, &[device::LEFT, device::RIGHT].map(stop), false);
+    } else {
+        drop(st);
+    }
     hub.cond.notify_all();
 }
 
@@ -620,13 +670,13 @@ fn start(st: &mut State) {
 
 /// Lend the session's driver a new pool in `fourcc`; it replaces the last. Before the session
 /// starts on a driver this records the fourcc its first pool takes. A pool that can't be
-/// allocated ends the session. A GBM allocation runs under the session lock, which stalls
-/// `try_latest` for as long as it takes.
+/// allocated leaves the last one lent; a first pool that can't be ends the session. A GBM
+/// allocation runs under the session lock, which stalls `try_latest` for as long as it takes.
 pub(crate) fn lend(st: &mut State, fourcc: u32) -> Result<()> {
     let Some(s) = st.session.as_mut() else {
         return Ok(());
     };
-    s.fourcc = fourcc;
+    let before = std::mem::replace(&mut s.fourcc, fourcc);
     let Some(driver) = st.driver.as_ref() else {
         return Ok(());
     };
@@ -664,13 +714,17 @@ pub(crate) fn lend(st: &mut State, fourcc: u32) -> Result<()> {
             let fds: Vec<BorrowedFd> = pool.fds.iter().map(|f| f.as_fd()).collect();
             driver.conn.send_fds(&Msg::Pool(pool.record), &fds);
             s.pool = Some(Arc::new(pool));
+            s.rebuild = Arc::default();
             Ok(())
         }
         Err(e) => {
             let e = e.context("lend a vr pool");
-            tracing::warn!(error = %format!("{e:#}"), "vr pool not lent");
-            s.ended = Some(format!("{e:#}"));
-            s.pool = None;
+            if s.pool.is_some() {
+                s.fourcc = before;
+            } else {
+                tracing::warn!(error = %format!("{e:#}"), "vr pool not lent");
+                s.ended = Some(format!("{e:#}"));
+            }
             Err(e)
         }
     }
@@ -750,6 +804,7 @@ fn on_ready(st: &mut State, conn: &Arc<Conn>, ready: &FrameReady) -> Result<(), 
         pose: ready.pose,
         target_ns: ready.target_ns,
         range: ready.range,
+        scene_float: ready.scene_float == 1,
         generation: ready.generation,
     });
     s.mailbox = Some(CapturedFrame {

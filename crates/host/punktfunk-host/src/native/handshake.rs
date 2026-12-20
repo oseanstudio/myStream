@@ -790,7 +790,7 @@ pub(super) async fn negotiate(
         "audio channels"
     );
 
-    let facts = FormatFacts::of(
+    let mut facts = FormatFacts::of(
         &hello,
         crate::session_plan::StudioAsk::of(&n.first.features),
         compositor,
@@ -800,6 +800,9 @@ pub(super) async fn negotiate(
         follows_source(&n.first.features, &tenure),
         mirrored(screen.as_ref()),
     );
+    if vr.is_some() {
+        facts = facts.of_vr();
+    }
     let studio_asked = facts.studio_asked;
     // The range a joiner must stream: a shared capture's own, on a display lit either way.
     let owner_stream = joined.as_ref().map(|d| d.stream_hdr());
@@ -1508,7 +1511,8 @@ async fn preempt_own(n: &Negotiation<'_>) {
 /// cannot serve refuses the connect with the reason ([`VrRefusal`]). A VR session another client
 /// holds is stolen under `mode_conflict: steal`, else this connect is refused as busy: the
 /// driver has one slot. A slot still held when this connect opens is busy too. `hello` then
-/// holds 8-bit SDR and no launch. `None` is a plain session.
+/// holds no launch, and no HDR unless the client follows a format epoch to a panel that goes
+/// above SDR white. `None` is a plain session.
 ///
 /// [`VrRefusal`]: super::stream::vr::VrRefusal
 async fn open_vr(
@@ -1561,7 +1565,13 @@ async fn open_vr(
     let Some(opened) = opened else {
         return Ok(None);
     };
-    hello.video_caps &= !punktfunk_core::quic::VIDEO_CAP_HDR;
+    let follows = n
+        .first
+        .features
+        .has(punktfunk_core::quic::v2::registry::FEATURE_FORMAT_EPOCH);
+    if !follows || headset.peak_over_sdr_white <= 1.0 {
+        hello.video_caps &= !punktfunk_core::quic::VIDEO_CAP_HDR;
+    }
     hello.launch = None;
     Ok(Some(opened))
 }
@@ -1906,6 +1916,8 @@ pub(super) struct FormatFacts {
     /// its content turns HDR or SDR. Only for a client that rebuilds its decoder at an epoch,
     /// on a capture the session does not share.
     pub(super) follows: bool,
+    /// The source is the VR driver, which draws SDR or PQ as the buffers it is lent say.
+    pub(super) vr: bool,
     /// Whether the source shows HDR content now, where it says ([`Self::follows_content`]).
     /// `Some(false)` streams SDR off a display lit in HDR. `None` streams what it is lit in.
     pub(super) content_hdr: Option<bool>,
@@ -1946,7 +1958,17 @@ impl FormatFacts {
             owner_format,
             mirrored: mirrored.map(str::to_owned),
             follows,
+            vr: false,
             content_hdr: None,
+        }
+    }
+
+    /// The facts of a VR session: its stream starts in SDR and can turn HDR with its game.
+    pub(super) fn of_vr(self) -> FormatFacts {
+        FormatFacts {
+            vr: true,
+            content_hdr: Some(false),
+            ..self
         }
     }
 
@@ -2031,8 +2053,8 @@ impl FormatFacts {
         // Source-aware: Linux HDR depends on the compositor just resolved. Gamescope and direct
         // capture fold in `hdr_capture_failed(VirtualOutput)`; GameStream's rtsp.rs check has no
         // twin here: that latch is per-source and this gate already used this session's source.
-        let capture_supports_hdr =
-            crate::capture::capturer_supports_hdr_for(compositor, gamescope_route, encoder)
+        let capture_supports_hdr = self.vr
+            || crate::capture::capturer_supports_hdr_for(compositor, gamescope_route, encoder)
                 && self.mirror_has_hdr();
         // An 8-bit desktop's SDR-10 only widens: a colour pass per frame for no source detail, and
         // the operator opts in (`sdr10_widen`). Our gamescope composites 10-bit SDR, and Windows 11
@@ -2097,9 +2119,8 @@ impl FormatFacts {
         // `can_encode_444`. HDR does not cost chroma (HEVC Main 4:4:4 10).
         let ingest_chain_supports_444 = codec == crate::encode::Codec::PyroWave
             || crate::capture::capturer_supports_444(encoder.ingests_rgb_444());
-        // macOS capture has no 10-bit full-chroma format, so a 10-bit session there stays 4:2:0.
-        let mac_ten_bit = cfg!(target_os = "macos") && bit_depth == 10;
-        let ingest_chain_supports_444 = ingest_chain_supports_444 && !mac_ten_bit;
+        let mac_sdr_10 = mac_sdr_10_stays_420(cfg!(target_os = "macos"), bit_depth, session_hdr);
+        let ingest_chain_supports_444 = ingest_chain_supports_444 && !mac_sdr_10;
         // Probe opens a tiny encoder, short-circuited. A negative latches until
         // restart — a GPU either supports HEVC 4:4:4 or it does not.
         let gpu_supports_444 = if matches!(
@@ -2109,7 +2130,7 @@ impl FormatFacts {
             && client_supports_444
             && ingest_chain_supports_444
         {
-            encoder.can_encode_444(codec)
+            encoder.can_encode_444_at_depth(codec, bit_depth)
         } else {
             false
         };
@@ -2120,8 +2141,8 @@ impl FormatFacts {
                 crate::encode::Codec::H265 | crate::encode::Codec::PyroWave
             ) {
                 "the negotiated codec only carries 4:2:0 — 4:4:4 needs HEVC or PyroWave"
-            } else if mac_ten_bit {
-                "a 10-bit session on macOS stays 4:2:0 — capture has no 10-bit full-chroma format"
+            } else if mac_sdr_10 {
+                "10-bit SDR on macOS stays 4:2:0"
             } else if !ingest_chain_supports_444 {
                 "this host's encoder backend can't ingest full chroma — 4:4:4 needs direct \
                  NVENC (NVIDIA) or the PyroWave codec"
@@ -2268,6 +2289,12 @@ fn linux_depth_under_444(
         "4:4:4 SDR from an 8-bit desktop held at 8 bits"
     );
     8
+}
+
+/// Whether a macOS session stays 4:2:0: macOS capture has no full-chroma buffer for 10-bit
+/// SDR. HDR 4:4:4 arrives as the white lift's P410.
+fn mac_sdr_10_stays_420(mac: bool, bit_depth: u8, session_hdr: bool) -> bool {
+    mac && bit_depth == 10 && !session_hdr
 }
 
 /// Codecs that carry 10-bit SDR. PyroWave on Linux widens 8-bit RGB to 10-bit codes in the
@@ -3073,6 +3100,16 @@ pub(crate) mod tests {
         );
         assert_eq!(linux_depth_under_444(8, Yuv444, false, true, H265), 8);
         assert_eq!(linux_depth_under_444(8, Yuv444, false, false, H265), 8);
+    }
+
+    /// On macOS only 10-bit SDR stays 4:2:0. HDR may take 4:4:4.
+    #[test]
+    fn only_mac_10_bit_sdr_stays_420() {
+        // (macOS, bit depth, HDR) → stays 4:2:0
+        assert!(!mac_sdr_10_stays_420(true, 10, true));
+        assert!(mac_sdr_10_stays_420(true, 10, false));
+        assert!(!mac_sdr_10_stays_420(true, 8, false));
+        assert!(!mac_sdr_10_stays_420(false, 10, false));
     }
 
     /// The Game Mode tile asks for gamescope whatever the device prefers; no other launch does.

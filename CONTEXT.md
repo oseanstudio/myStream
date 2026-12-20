@@ -137,6 +137,22 @@ decoders hand back written pixels. A Qualcomm decoder given its output-fence key
 once it has taken the input, with a fence that signals when the pixels are written. Moonlight's
 decode time ends at the hand-back; the `decode` stage ends when the pixels are written.
 
+**Service time**: what one frame takes of the host's encode loop in sync retrieve: the copy of
+the frame into the encoder, then the encoder's time on that frame alone. The wait before a frame
+is not in it.
+
+**Full frame**: a frame, not a keyframe, of at least three quarters of the bytes its rate gives
+one frame. Only a full frame shows what a rate costs the encoder. A **light frame** is under
+half, and shows what the encoder costs with nothing to do.
+
+**Encode headroom**: what a frame interval has left after the service time of a full frame, as
+the host reads it. A climb of the automatic bitrate is granted from it. Where it is gone, the
+host steps the rate down itself, and puts it back if the step bought no encode time.
+
+**Retrieve switch**: the host's change between taking each frame out of the encoder before the
+next goes in (sync retrieve) and keeping two in flight (pipelined retrieve). Pipelined holds the
+frame rate on an encoder that misses its interval, and adds latency.
+
 ## VR
 
 **VR session**: a session where both ends set the VR feature bit. The client has a headset; the
@@ -144,10 +160,24 @@ host runs SteamVR for it, and a driver there tells SteamVR that headset is plugg
 
 **Headset description**: what the client's hello says about its headset, so the driver can
 describe it to SteamVR: each eye's projection and offset, the panel's refresh rates, its peak
-over SDR white, and whether it tracks gaze and has controllers.
+over SDR white, and whether it tracks gaze.
 
-**Pose datagram**: one datagram from client to host with the newest head, controller and eye
-poses, sampled at one instant. The host keeps only the newest it has seen.
+**VR state**: the datagram from client to host with the newest of everything the client tracks:
+head, hands, gaze and controllers. A **complete** one leaves every refresh, and what it lacks is
+gone. One with only the controllers leaves the moment a button or touch changes. The host keeps
+the newest of each part.
+
+**Edge**: one press or one release of a button. VR state carries each button's count of them, so
+a tap that fell between two datagrams still shows.
+
+**VR output**: the datagram from host to client with what each hand's controller plays now: the
+newest pulse and the trigger effect. It repeats, so the next one heals a lost one.
+
+**Pulse**: one vibration of a VR controller, with a pitch, a strength and a length.
+
+**Trigger effect**: the resistance or vibration a game puts on a controller's trigger.
+
+**Waveform**: a vibration sent as sound samples.
 
 **Render pose**: the head pose a game drew a frame for, as SteamVR predicted it.
 
@@ -165,14 +195,18 @@ client sent.
 
 **Lent pool**: the buffers the host gives the VR driver to write frames into. Each pool has a
 **generation**, a number that grows with every new pool; a frame for an older generation is
-dropped. A buffer the host holds goes back to the driver when the encoder lets go of it.
+dropped. A buffer the host holds goes back to the driver when the encoder lets go of it. Ten-bit
+buffers make the driver write HDR, eight-bit ones SDR.
 
-**Pose plane**: shared memory the host writes the newest head, controller and eye poses into and
-the VR driver reads without a system call. A read returns one whole sample or none.
+**Pose plane**: shared memory the host writes the newest VR state into and the VR driver reads
+without a system call. A read returns one whole sample or none.
 
 **Tracking generation**: a number the client's head tracker raises each time it starts over, as
 after reports that arrive out of step. Poses of two generations are measured from different
 origins, so a frame drawn for one is never turned by a pose of the other. It stays off the wire.
+
+**Panel code**: the number, 0 to 1,023, that one colour of one pixel gets on the headset's panel.
+The Mac client writes its frames in panel codes, so macOS changes nothing on their way there.
 
 **Waiting room**: a dim, empty space with a floor and a horizon that the client draws in the
 headset, following the head, whenever no fresh frame is there to show. It also fills any part
