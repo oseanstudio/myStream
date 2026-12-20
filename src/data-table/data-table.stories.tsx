@@ -297,3 +297,116 @@ export const Phone: Story = {
 		);
 	},
 };
+
+type Customer = {
+	id: string;
+	name: string;
+	contact: string;
+	city: string;
+	group: "vip" | "regular" | "none";
+	note: string;
+};
+
+const CUSTOMERS: Customer[] = [
+	{
+		id: "k1",
+		name: "Müller & Söhne Gebäudereinigung GmbH",
+		contact: "Heike Müller",
+		city: "Köln",
+		group: "vip",
+		note: "Zahlt immer pünktlich, wünscht die Rechnung als PDF an buchhaltung@mueller-soehne.example und zusätzlich per Post",
+	},
+	{
+		id: "k2",
+		name: "Bäckerei Schröder",
+		contact: "Jonas Schröder",
+		city: "",
+		group: "regular",
+		note: "Kein Sitz in Deutschland eingetragen",
+	},
+	{
+		id: "k3",
+		name: "Ingenieurbüro Hoffmann-Weißenfels",
+		contact: "Dr. Anna Hoffmann",
+		city: "—",
+		group: "none",
+		note: "Rahmenvertrag bis Ende 2027, Abrechnung monatlich nach Aufwand, Stundensatz 120,00 Euro netto",
+	},
+	{
+		id: "k4",
+		name: "Stadtwerke Neustadt",
+		contact: "Sabine Koch",
+		city: "Neustadt an der Weinstraße",
+		group: "none",
+		note: "Bestellnummer auf jeder Rechnung angeben",
+	},
+	{
+		id: "k5",
+		name: "Café Ägäis",
+		contact: "Nikos Papadakis",
+		city: "Dresden",
+		group: "regular",
+		note: "",
+	},
+];
+
+const GROUP: Record<Customer["group"], string> = {
+	vip: "Stammkunde",
+	regular: "Kunde",
+	none: "Keine",
+};
+
+const customerColumns: DataTableColumn<Customer>[] = [
+	{
+		id: "name",
+		header: "Kunde",
+		cell: (r) => <span className="font-medium">{r.name}</span>,
+	},
+	// From `md` only: on a phone it is dropped, not folded.
+	{
+		id: "contact",
+		header: "Ansprechperson",
+		cell: (r) => r.contact,
+		phone: "hide",
+	},
+	// Folds under the name on a phone, unless the row has no city.
+	{ id: "city", header: "Ort", cell: (r) => r.city, wide: true },
+	// The cell shows a badge even for "none"; `isEmpty` says that is no group.
+	{
+		id: "group",
+		header: "Gruppe",
+		cell: (r) => <Badge variant="outline">{GROUP[r.group]}</Badge>,
+		isEmpty: (r) => r.group === "none",
+		wide: true,
+	},
+	// One line from `lg`, the whole text in its title; hidden below.
+	{
+		id: "note",
+		header: "Notiz",
+		cell: (r) => r.note,
+		wide: "lg",
+		phone: "hide",
+		truncate: true,
+		width: "28%",
+	},
+];
+
+/**
+ * Phone columns: Ansprechperson is hidden below `md`, an empty city or group leaves no line
+ * under the name, and Notiz is one cut line with its text in the title.
+ */
+export const PhoneColumns: Story = {
+	render: () => (
+		<Card className="max-w-6xl">
+			<CardContent flush>
+				<DataTable
+					label="Kunden"
+					columns={customerColumns}
+					rows={CUSTOMERS}
+					rowKey={(r: Customer) => r.id}
+					empty="Keine Kunden"
+				/>
+			</CardContent>
+		</Card>
+	),
+};
