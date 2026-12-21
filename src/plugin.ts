@@ -86,6 +86,7 @@ const defaultRoots = (): string[] => {
 /** What one `MicrosoftGame.config` yields, before the entry is assembled. */
 export interface GameConfig {
 	readonly identity: string;
+	/** Empty when the first `<Executable>` has no `Id`: the attribute is optional. */
 	readonly appId: string;
 	readonly title: string;
 	readonly storeId: string;
@@ -132,8 +133,7 @@ export const parseGameConfig = (
 	const first = (Array.isArray(execs) ? execs[0] : execs) as
 		| Record<string, unknown>
 		| undefined;
-	const appId = first?.["@Id"];
-	if (typeof appId !== "string" || !appId) return undefined;
+	const appId = typeof first?.["@Id"] === "string" ? first["@Id"] : "";
 	const exe = typeof first?.["@Name"] === "string" ? first["@Name"] : "";
 
 	const ddn = (root.ShellVisuals as Record<string, unknown> | undefined)?.[
@@ -186,16 +186,30 @@ const roots = (cfg: { roots?: readonly string[] }): string[] => [
 ];
 
 /**
- * Every GDK title under `all`, plus the config files we could SEE but not read. Split out of the
- * plugin body so the walk is testable against a temp tree — the kit wraps `scan`, so calling it
- * directly is not possible.
+ * The app id Windows registered for a GDK title whose config names none, from the
+ * `appxmanifest.xml` the packaging tools write beside it. Never guessed: Microsoft derives the
+ * default from the executable's name, and a wrong id is a tile that opens nothing.
+ */
+const manifestAppId = (content: string): string => {
+	const text = readTextCapped(
+		path.join(content, "appxmanifest.xml"),
+		MAX_MANIFEST_BYTES,
+	);
+	return (text && parseAppxManifest(text)?.appId) || "";
+};
+
+/**
+ * Every GDK title under `all`, plus the config files we could SEE but not read (`blocked`) and
+ * those with no app id to launch (`noAppId`). Split out of the plugin body so the walk is
+ * testable against a temp tree — the kit wraps `scan`, so calling it directly is not possible.
  */
 export const scanRoots = (
 	all: readonly string[],
-): { entries: ProviderEntry[]; blocked: string[] } => {
+): { entries: ProviderEntry[]; blocked: string[]; noAppId: string[] } => {
 	const entries: ProviderEntry[] = [];
 	const seen = new Set<string>();
 	const blocked: string[] = [];
+	const noAppId: string[] = [];
 	for (const root of all) {
 		for (const folder of listDir(root)) {
 			// The presence of Content\MicrosoftGame.config is the GAME marker — that is what
@@ -217,6 +231,11 @@ export const scanRoots = (
 
 			const g = parseGameConfig(text, folder);
 			if (!g) continue;
+			const appId = g.appId || manifestAppId(content);
+			if (!appId) {
+				noAppId.push(cfgPath);
+				continue;
+			}
 
 			// The host keyed entries by StoreId when present, else the PFN. The PFN is exactly what
 			// this plugin cannot resolve — so the Identity stands in for it. Both are stable per
@@ -234,7 +253,7 @@ export const scanRoots = (
 				title: g.title,
 				// `<Identity>!<AppId>` — the host resolves the publisher hash and builds the AUMID
 				// at launch (it can read AppRepository; this process cannot).
-				launch: { kind: "xbox", value: `${g.identity}!${g.appId}` },
+				launch: { kind: "xbox", value: `${g.identity}!${appId}` },
 				detect:
 					exe && isFile(exe)
 						? { exe, install_dir: install }
@@ -243,7 +262,7 @@ export const scanRoots = (
 			});
 		}
 	}
-	return { entries, blocked };
+	return { entries, blocked, noAppId };
 };
 
 /** What one UWP `AppxManifest.xml` yields. `title` is empty for an `ms-resource:` name. */
@@ -509,7 +528,7 @@ export const plugin = defineLibraryPlugin({
 
 	scan: (cfg) =>
 		Effect.gen(function* () {
-			const { entries: gdk, blocked } = scanRoots(roots(cfg));
+			const { entries: gdk, blocked, noAppId } = scanRoots(roots(cfg));
 			const identities = gdk.map((e) => e.launch?.value.split("!")[0] ?? "");
 			const packages = scanPackages(new Set(identities));
 			const entries = [...gdk, ...packages.map((p) => p.entry)];
@@ -521,6 +540,13 @@ export const plugin = defineLibraryPlugin({
 					`${blocked.length} Xbox title(s) skipped: the plugin cannot read their ` +
 						`MicrosoftGame.config. First: ${first} — allow its Content folder ` +
 						`when the console asks.`,
+				);
+			}
+
+			if (noAppId[0] !== undefined) {
+				yield* Effect.logWarning(
+					`${noAppId.length} Xbox title(s) without an app id in MicrosoftGame.config ` +
+						`or appxmanifest.xml. First: ${noAppId[0]}`,
 				);
 			}
 

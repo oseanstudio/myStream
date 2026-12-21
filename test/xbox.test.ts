@@ -100,10 +100,6 @@ describe("MicrosoftGame.config parsing", () => {
 				'<Game><ExecutableList><Executable Id="Game" /></ExecutableList></Game>',
 			),
 		).toBeUndefined();
-		// No Executable@Id — without it there is no AUMID app id and nothing to launch.
-		expect(
-			parseGameConfig('<Game><Identity Name="Pub.Game" /></Game>'),
-		).toBeUndefined();
 	});
 });
 
@@ -209,6 +205,27 @@ describe("walking a root", () => {
 		expect(entries[0]?.detect).toEqual({
 			install_dir: path.join(root, "Alpha"),
 		});
+	});
+
+	test("an Executable without an Id takes its app id from the appxmanifest", () => {
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), "pf-xbox-"));
+		const noId = config({ identity: "Pub.KI" }).replace(' Id="Game"', "");
+		for (const name of ["Packaged", "Bare"]) {
+			const content = path.join(root, name, "Content");
+			fs.mkdirSync(content, { recursive: true });
+			fs.writeFileSync(path.join(content, "MicrosoftGame.config"), noId);
+		}
+		const packaged = path.join(root, "Packaged", "Content");
+		fs.writeFileSync(path.join(packaged, "appxmanifest.xml"), manifest({}));
+
+		const { entries, noAppId } = scanRoots([root]);
+		expect(entries.map((e) => e.launch?.value)).toEqual([
+			"Pub.KI!OpusReleaseFinal",
+		]);
+		// Without a manifest there is nothing to launch, and the drop is reported.
+		expect(noAppId).toEqual([
+			path.join(root, "Bare", "Content", "MicrosoftGame.config"),
+		]);
 	});
 
 	test("the game's own exe is the detect hint when it is on disk", () => {
