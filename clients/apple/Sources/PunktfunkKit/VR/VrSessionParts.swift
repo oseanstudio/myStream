@@ -24,7 +24,7 @@ protocol VrHeadsetPort: AnyObject, Sendable {
 /// The VR presenter, as the session drives it.
 protocol VrPresenting: AnyObject {
     @MainActor func start(refreshHz: Int, setLight: VrPresenter.SetLight?,
-                          onRefresh: ((Psvr2Pose?, Int64) -> Void)?,
+                          onRefresh: ((Psvr2Pose?, Int64, VrRenderPose?) -> Void)?,
                           onEnd: ((VrPresenterError) -> Void)?) throws
     /// Whether its frames hold the display's own codes. Asked after the start.
     var drawsPanelCodes: Bool { get }
@@ -105,8 +105,8 @@ final class Psvr2Headset: VrHeadsetPort, @unchecked Sendable {
                     }
                 case .pose:
                     try? tracker.feedPose(bytes, arrivalNs: ns)
-                case .gaze:
-                    break // the session sends no eye poses
+                case .gaze, .pictures, .lights, .calibration:
+                    break // the session sends no eye poses, and `open` claims no camera stream
                 }
             },
             onEnd: { error in
