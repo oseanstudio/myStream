@@ -304,7 +304,7 @@ struct Ring {
 
 /// The last [`TIMES`] times one thread measured, in microseconds. That thread writes with no lock;
 /// the completion thread reads what is new at each log line.
-struct Times {
+pub struct Times {
     us: [AtomicU32; TIMES],
     written: AtomicUsize,
     /// How many of `written` a log line has shown.
@@ -322,7 +322,7 @@ impl Default for Times {
 }
 
 impl Times {
-    fn add(&self, took: Duration) {
+    pub fn add(&self, took: Duration) {
         let us = took.as_micros().min(u32::MAX.into()) as u32;
         let at = self.written.load(Ordering::Relaxed);
         self.us[at % TIMES].store(us, Ordering::Relaxed);
@@ -330,7 +330,7 @@ impl Times {
     }
 
     /// The times since the last call, the newest [`TIMES`] of them, smallest first.
-    fn take(&self) -> Vec<u32> {
+    pub fn take(&self) -> Vec<u32> {
         let end = self.written.load(Ordering::Acquire);
         let from = self.read.swap(end, Ordering::Relaxed);
         let mut us: Vec<u32> = (from.max(end.saturating_sub(TIMES))..end)
@@ -349,6 +349,12 @@ fn marks(us: &[u32]) -> [u32; 3] {
     })
 }
 
+/// [`marks`] as the log has them.
+fn spread(us: &[u32]) -> String {
+    let [p50, p99, max] = marks(us);
+    format!("p50 {p50} p99 {p99} max {max} us")
+}
+
 /// How many of the times are over half a refresh.
 fn long(us: &[u32], refresh: Duration) -> usize {
     let half = refresh / 2;
@@ -357,9 +363,41 @@ fn long(us: &[u32], refresh: Duration) -> usize {
         .count()
 }
 
+/// What the log's `run frame:` line shows. vrserver calls `RunFrame` from one thread, the only
+/// writer of all but `ahead`.
+#[derive(Default)]
+pub struct Runs {
+    pub calls: AtomicU64,
+    /// From one call to the next.
+    pub gaps: Times,
+    /// The longest a controller's new report can have waited in the pose plane, which does not say
+    /// when it was written: from the read before, which did not find it, to the
+    /// `TrackedDevicePoseUpdated` that follows it.
+    pub hands: Times,
+    /// How far ahead of `SubmitLayer` SteamVR predicted the head pose its scene was drawn from.
+    /// Only the compositor's thread writes it.
+    ahead: Times,
+}
+
+impl Runs {
+    /// The log's line of the calls since the last one. Past [`TIMES`] calls, the gaps are those of
+    /// the newest.
+    fn line(&self) -> String {
+        format!(
+            "run frame: {} calls, gaps {}, new hand reports told within {}, \
+             scene pose predicted ahead {}",
+            self.calls.swap(0, Ordering::Relaxed),
+            spread(&self.gaps.take()),
+            spread(&self.hands.take()),
+            spread(&self.ahead.take()),
+        )
+    }
+}
+
 /// Counts for the log, beside the health the host gets.
 #[derive(Default)]
 struct Counts {
+    runs: Runs,
     presents: AtomicU64,
     worst_ns: AtomicU64,
     /// From `PostPresent`'s return to the next `Present`: SteamVR's part of a frame.
@@ -509,6 +547,11 @@ impl Frames {
         }))
     }
 
+    /// Where `RunFrame` puts its times.
+    pub fn runs(&self) -> &Runs {
+        &self.counts.runs
+    }
+
     pub fn create_set(&self, pid: u32, desc: &SwapDesc) -> SwapSet {
         let format = vk::Format::from_raw(desc.format as i32);
         let Some(&(_, srgb_codes)) = TEXTURE_FORMATS.iter().find(|(f, _)| *f == format) else {
@@ -625,6 +668,7 @@ impl Frames {
         if s.layers.is_empty() {
             let ahead = (f64::from(eyes[0].prediction_s) * 1e9).clamp(0.0, 1e9) as u64;
             s.target_ns = pf_vr_proto::monotonic_ns() + ahead;
+            self.counts.runs.ahead.add(Duration::from_nanos(ahead));
             s.pose = pose_of(&eyes[0].pose);
         }
         if s.layers.len() < MAX_LAYERS {
@@ -1399,15 +1443,12 @@ fn complete(gpu: &Gpu, shared: &Shared, counts: &Counts, jobs: Receiver<Job>) {
     }
 }
 
-/// The frame counts, every [`REPORT_EVERY`]. The presents, the worst and everything from `steamvr`
-/// on are since the last line; the other counts are since the driver started. The line stays under
-/// 500 characters, the longest that is known to reach SteamVR's log whole.
+/// The frame counts and [`Runs::line`], every [`REPORT_EVERY`]. The presents, the worst and
+/// everything from `steamvr` on are since the last line; the other counts are since the driver
+/// started. Each line stays under 500 characters, the longest that is known to reach SteamVR's log
+/// whole.
 fn report(shared: &Shared, counts: &Counts) {
-    let line = |us: &[u32]| {
-        let [p50, p99, max] = marks(us);
-        format!("p50 {p50} p99 {p99} max {max} us")
-    };
-    let times = |t: &Times| line(&t.take());
+    let times = |t: &Times| spread(&t.take());
     let copy = counts.copy.take();
     ffi::log(&format!(
         "frames: {} presents, worst {} us, {} over 5 ms, {} dropped, {} held out, \
@@ -1427,13 +1468,14 @@ fn report(shared: &Shared, counts: &Counts) {
         counts.waited.load(Ordering::Relaxed) + counts.unwaited.load(Ordering::Relaxed),
         times(&counts.steamvr),
         times(&counts.writes),
-        line(&copy),
+        spread(&copy),
         long(&copy, refresh(shared)),
         copy.len(),
         times(&counts.submit),
         times(&counts.handover),
         times(&counts.post),
     ));
+    ffi::log(&counts.runs.line());
 }
 
 /// Hands a finished copy's buffer to the host and frees its slot.
@@ -2075,6 +2117,31 @@ mod tests {
         assert_eq!(gather([Status::Wait(1), Status::Pending(false)]), None);
         assert_eq!(gather([Status::Pending(true), Status::Wait(1)]), None);
         assert_eq!(gather::<u8>([]), Some(vec![]));
+    }
+
+    /// A line has the calls, their gaps, the hands' waits and the scene's prediction since the
+    /// last one.
+    #[test]
+    fn the_run_frame_line_starts_anew_each_time() {
+        let runs = Runs::default();
+        runs.calls.store(901, Ordering::Relaxed);
+        for us in 1..=100 {
+            runs.gaps.add(Duration::from_micros(11_000 + us));
+            runs.hands.add(Duration::from_micros(11_100 + us));
+            runs.ahead.add(Duration::from_micros(25_000 + us));
+        }
+        assert_eq!(
+            runs.line(),
+            "run frame: 901 calls, gaps p50 11050 p99 11099 max 11100 us, \
+             new hand reports told within p50 11150 p99 11199 max 11200 us, \
+             scene pose predicted ahead p50 25050 p99 25099 max 25100 us"
+        );
+        assert_eq!(
+            runs.line(),
+            "run frame: 0 calls, gaps p50 0 p99 0 max 0 us, \
+             new hand reports told within p50 0 p99 0 max 0 us, \
+             scene pose predicted ahead p50 0 p99 0 max 0 us"
+        );
     }
 
     /// Each line's times are its own: an interval with no frame, with one, with a hundred, one
