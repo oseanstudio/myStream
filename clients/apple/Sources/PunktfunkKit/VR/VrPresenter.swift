@@ -4,11 +4,11 @@
 //
 // Each refresh asks the head tracker for the pose at the moment that refresh is seen and draws
 // with it, so a refresh that comes late still shows the head where it is. The newest frame is
-// turned to that pose over the waiting room, as `VrFrameRule` says. The refresh path
-// waits on nothing but the drawable: the tracker's `pose(at:)` takes no lock a USB thread holds
-// for long, and the frame's, the light's and the counters' locks are held for a few stores. Nothing
-// logs, and the only allocations per refresh are inside Metal's calls: the command buffer and its
-// handlers.
+// turned to that pose over the waiting room, as `VrFrameRule` says, and a card of text stands in
+// the room or over the frame, as `VrCardRule` says. The refresh path waits on nothing but the drawable: the tracker's
+// `pose(at:)` takes no lock a USB thread holds for long, and the frame's, the card's, the light's and
+// the counters' locks are held for a few stores. Nothing logs, and the only allocations per refresh
+// are inside Metal's calls: the command buffer and its handlers.
 //
 // `start` and `stop` run on the main thread. `stop` restores the display's mode; the mode is set
 // for this process only, so the system restores it too if the process dies. When the headset's
@@ -53,6 +53,8 @@ public final class VrPresenter: @unchecked Sendable {
     private let blackPresented: MTLDrawablePresentedHandler
     /// The newest converted frame, swapped in by `submit`.
     private let newest = OSAllocatedUnfairLock<Frame?>(uncheckedState: nil)
+    /// The card to show, number 0 for none, swapped in by `say`.
+    private let newestCard = OSAllocatedUnfairLock<(number: UInt64, overGame: Bool)>(initialState: (0, false))
     private let hdr: VrHdr
     private let lights: OSAllocatedUnfairLock<VrLightSwitch>
     /// Has the headset set to a light and tells whether it took the level, without blocking.
@@ -77,6 +79,7 @@ public final class VrPresenter: @unchecked Sendable {
     var period: CFTimeInterval = 1.0 / 90
     private var view = VrView.origin
     private var room: (centre: SIMD3<Float>, generation: UInt64)?
+    private var card = VrCardRule()
     private var onRefresh: ((Psvr2Pose?, Int64, VrRenderPose?) -> Void)?
     /// The number of the frame drawn last.
     private var lastDrawn: UInt64 = 0
@@ -137,6 +140,12 @@ public final class VrPresenter: @unchecked Sendable {
         }
     }
 
+    /// Seconds between two refreshes of the panel in its mode of `refreshHz`.
+    static func period(refreshHz: Int) throws -> CFTimeInterval {
+        guard let milliHz = VrDisplay.milliHz[refreshHz] else { throw VrPresenterError.badRate(refreshHz) }
+        return 1000 / Double(milliHz)
+    }
+
     /// Takes the headset's display at `refreshHz`, 90 or 120, and starts drawing. `onRefresh` is
     /// called on the link thread at every refresh with the pose it drew, nil while the headset has
     /// none, the moment it was predicted for (ns, `CLOCK_UPTIME_RAW`), and the render pose of a
@@ -148,7 +157,7 @@ public final class VrPresenter: @unchecked Sendable {
     public func start(refreshHz: Int, setLight: SetLight? = nil,
                       onRefresh: ((Psvr2Pose?, Int64, VrRenderPose?) -> Void)? = nil,
                       onEnd: ((VrPresenterError) -> Void)? = nil) throws {
-        guard refreshHz == 90 || refreshHz == 120 else { throw VrPresenterError.badRate(refreshHz) }
+        let period = try Self.period(refreshHz: refreshHz)
         if let thread {
             guard thread.gone.wait(timeout: .now()) == .success else { throw VrPresenterError.running }
             self.thread = nil
@@ -176,13 +185,13 @@ public final class VrPresenter: @unchecked Sendable {
         self.window = window
 
         let hz = Float(refreshHz)
-        period = 1 / Double(refreshHz)
+        self.period = period
         tally.reset(period: period)
         let stop = OSAllocatedUnfairLock(initialState: false), gone = DispatchSemaphore(value: 0)
         thread = (stop, gone)
         let delegate = LinkDelegate(self)
         let t = Thread { [layer] in
-            Self.makeRealtime(period: 1 / Double(hz))
+            Self.makeRealtime(period: period)
             let link = CAMetalDisplayLink(metalLayer: layer)
             link.preferredFrameLatency = 1
             link.preferredFrameRateRange = CAFrameRateRange(minimum: hz, maximum: hz, preferred: hz)
@@ -249,6 +258,14 @@ public final class VrPresenter: @unchecked Sendable {
         tally.submitted()
     }
 
+    /// Shows `words` on a card, nil for no card, from the next refresh on. A frame covers the card
+    /// with the room, unless the words belong over the game. Before `start` too.
+    @MainActor
+    public func say(_ words: VrWords?) {
+        let card = (number: words.map(renderer.write) ?? 0, overGame: words?.overGame ?? false)
+        newestCard.withLock { $0 = card }
+    }
+
     /// What the presenter has counted since `start`.
     public func stats() -> VrPresentStats { tally.snapshot() }
 
@@ -294,20 +311,23 @@ public final class VrPresenter: @unchecked Sendable {
         return f.renderPose
     }
 
-    /// Encodes the refresh shown at `target`: the newest frame over the room, both in the codes of
-    /// the light the panel is in, or black while the light changes. `shown` hears of its present;
-    /// `frame` is the newest frame, drawn unless `use` is the room alone.
+    /// Encodes the refresh shown at `target`: the newest frame over the room, with the card,
+    /// all in the codes of the light the panel is in, or black while the light changes. `shown` hears of its
+    /// present; `frame` is the newest frame, drawn unless `use` is the room alone.
     func draw(_ cb: MTLCommandBuffer, into texture: MTLTexture, now: CFTimeInterval, target: CFTimeInterval)
         -> (use: VrFrameRule.Use, shown: MTLDrawablePresentedHandler, frame: Frame?) {
         let newest = newest.withLockUnchecked { $0 }
         let draw = Self.frameDraw(newest, seenAt: target, head: view.orientation, generation: room?.generation)
+        let said = newestCard.withLock { $0 }
+        let card = card.refresh(
+            said.number, overGame: said.overGame, view: view, generation: room?.generation, at: target)
         let step = lights.withLock {
             $0.refresh(draw.frame == nil ? nil : newest?.light, now: now, target: target, period: period)
         }
         switch step {
         case .show(let light):
             renderer.encode(cb, into: texture, view: view, room: room?.centre ?? .zero,
-                            white: hdr.white(light), frame: draw.frame)
+                            white: hdr.white(light), frame: draw.frame, card: card)
             return (draw.use, presented, newest)
         case .black(let ask):
             renderer.encodeBlack(cb, into: texture)
@@ -408,6 +428,10 @@ enum VrDisplay {
     static let model: UInt32 = 0xC207
     static let panelWidth = 4000
     static let panelHeight = 2040
+    /// The panel's true rate in each of its modes, by the mode's whole hertz. At 120 it runs at
+    /// 120/1.001, counted by its own refresh counter: a stream at 120.000 has one picture in a
+    /// thousand too many, a hitch every 8 s. The rate at 90 is not measured.
+    static let milliHz: [Int: UInt32] = [90: 90_000, 120: 119_880]
 
     /// A display taken for presenting, with the mode to restore; nil when the mode was right.
     struct Taken {
