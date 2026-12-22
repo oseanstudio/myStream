@@ -114,7 +114,7 @@
     "name": "punktfunk-plugin-index",
     "upstream": "https://git.unom.io/unom/punktfunk-plugin-index.git",
     "branch": "main",
-    "revision": "9f217c7d58a4df785260b0203dc053b834fc5fc6",
+    "revision": "8f996a4ad91b1b1e80b83a47e9d1269e7258763a",
     "status": "upstream link"
   },
   {
@@ -233,7 +233,7 @@
     "name": "punktfunk-plugin-xbox",
     "upstream": "https://git.unom.io/unom/punktfunk-plugin-xbox.git",
     "branch": "main",
-    "revision": "32bf74c03945b81efd44b8a93de45e901d347ba7",
+    "revision": "f09c5b71650c5c7eaaedf6730bfed3f821e42272",
     "status": "mirror"
   },
   {
