@@ -121,19 +121,8 @@ pub(crate) fn is_buffer_full(e: &std::io::Error) -> bool {
 /// datagram is held and adopted only if the grace window expires with nothing better.
 ///
 /// A read that lost one datagram ([`is_dropped_datagram`]) is skipped. Any other failed read
-/// ends the wait.
-#[cfg(feature = "gamestream")]
-pub fn learn_client_endpoint(
-    sock: &UdpSocket,
-    label: &str,
-    owner_ip: Option<IpAddr>,
-    expect: &[u8; AV_PING_LEN],
-) -> Result<std::net::SocketAddr> {
-    learn_client_endpoint_until(sock, label, owner_ip, expect, || false)
-}
-
-/// [`learn_client_endpoint`] for a session that can end first: an `Err` within
-/// [`AV_PING_POLL`] of `stopped` answering true. `/resume` waits 2 s for the thread to go.
+/// ends the wait. So does the session's end: an `Err` within [`AV_PING_POLL`] of `stopped`
+/// answering true, since `/resume` waits 2 s for the thread to go.
 #[cfg(feature = "gamestream")]
 pub fn learn_client_endpoint_until(
     sock: &UdpSocket,
@@ -250,7 +239,7 @@ pub fn host_hdr_capable(encoder: &crate::encode::Resolved) -> bool {
 #[cfg(feature = "gamestream")]
 fn mirrored_by(device: Option<[u8; 32]>) -> Option<String> {
     #[cfg(target_os = "macos")]
-    return crate::vdisplay::resolve_screen(device, None, None)
+    return crate::vdisplay::resolve_screen(device, None)
         .target
         .into_monitor();
     #[cfg(not(target_os = "macos"))]
@@ -291,11 +280,11 @@ pub fn launch_hdr_capable(
 fn colour_facts(hdr_asked: bool, game_hdr_off: bool) -> crate::session_plan::ColourFacts {
     crate::session_plan::ColourFacts {
         hdr_asked,
-        // The protocol names no depth. A client that asks for HDR decodes 10 bits.
+        // The protocol names no depth. A client that asks for HDR decodes 10 bits, so its SDR
+        // may have them too.
         ten_bit_client: hdr_asked,
         game_hdr_off,
-        // An SDR stream of this plane is 8-bit.
-        sdr10_widen: None,
+        sdr10_widen: hdr_asked.then(|| pf_host_config::row_bool("PUNKTFUNK_10BIT_SDR_WIDEN")),
         // The ANNOUNCE fits the stream to a display it shares or goes back to, or refuses it.
         lit: None,
         joins: false,
@@ -308,21 +297,61 @@ fn colour_facts(hdr_asked: bool, game_hdr_off: bool) -> crate::session_plan::Col
     }
 }
 
+/// [`colour_facts`] of a launch that shares the display of `owner`, which its own app does not
+/// light. A capture they share is the ceiling of its depth.
+#[cfg(any(feature = "gamestream", test))]
+fn joined_facts(
+    hdr_asked: bool,
+    owner: &crate::vdisplay::admission::LiveDisplay,
+) -> crate::session_plan::ColourFacts {
+    crate::session_plan::ColourFacts {
+        lit: Some(owner.hdr),
+        joins: true,
+        shared: owner.format,
+        ..colour_facts(hdr_asked, false)
+    }
+}
+
+/// The depth of an SDR stream off the display of `owner`, by the rule a stream of its own takes.
+#[cfg(feature = "gamestream")]
+fn joined_sdr_depth(
+    hdr_asked: bool,
+    owner: &crate::vdisplay::admission::LiveDisplay,
+    codec: crate::encode::Codec,
+    encoder: &crate::encode::Resolved,
+) -> u8 {
+    let source = || crate::session_plan::ColourSource {
+        kind: source_kind(),
+        compositor: owner.compositor,
+        gamescope_route: owner.route.clone(),
+        mirrored: None,
+    };
+    let facts = joined_facts(hdr_asked, owner);
+    crate::session_plan::colour(&facts, source, Some(codec), encoder).sdr_bit_depth
+}
+
+/// Whether this plane captures the desktop portal's monitor or a compositor's display.
+fn source_kind() -> crate::session_plan::SourceKind {
+    let portal = cfg!(target_os = "linux")
+        && pf_host_config::config().video_source.as_deref() == Some("portal");
+    if portal {
+        crate::session_plan::SourceKind::Portal
+    } else {
+        crate::session_plan::SourceKind::Display
+    }
+}
+
 /// What a launch captures, with `pin` and `launches` as [`launch_hdr_capable`] takes them.
 fn colour_source(
     pin: Option<crate::vdisplay::Compositor>,
     launches: bool,
     mirrored: Option<String>,
 ) -> crate::session_plan::ColourSource {
-    use crate::session_plan::SourceKind;
-    let portal = cfg!(target_os = "linux")
-        && pf_host_config::config().video_source.as_deref() == Some("portal");
-    let (kind, display) = if portal {
-        (SourceKind::Portal, None)
-    } else {
-        (SourceKind::Display, launch_source(pin, launches))
-    };
-    let (compositor, gamescope_route) = display.unzip();
+    let kind = source_kind();
+    let (compositor, gamescope_route) = (kind == crate::session_plan::SourceKind::Display)
+        .then(|| launch_source(pin, launches))
+        .flatten()
+        .unzip();
     crate::session_plan::ColourSource {
         kind,
         compositor,
@@ -436,13 +465,14 @@ pub struct LaunchSession {
 }
 
 /// The compat plane's media threads, by handle, and what one session's video and audio threads
-/// share. PLAY tracks what it starts; a wait reaps the finished and says how many still run. A
-/// panic finishes a handle as a return does.
+/// share. PLAY tracks what it starts, and the video thread, on its clone, the threads that send
+/// for it. A wait reaps the finished and says how many still run. A panic finishes a handle as
+/// a return does.
 #[cfg(feature = "gamestream")]
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct MediaThreads {
-    threads: std::sync::Mutex<Vec<std::thread::JoinHandle<()>>>,
-    audio: std::sync::Mutex<audio::SessionAudio>,
+    threads: Arc<std::sync::Mutex<Vec<std::thread::JoinHandle<()>>>>,
+    audio: Arc<std::sync::Mutex<audio::SessionAudio>>,
 }
 
 #[cfg(feature = "gamestream")]
@@ -562,7 +592,7 @@ pub struct GsState {
     pub(crate) control_gate: control::Gate,
     /// This session's A/V ping payload, minted by `/launch` and `/resume`. Not in
     /// [`LaunchSession`]: the client does not supply it, and resume re-mints while that
-    /// struct's keys may not. See [`learn_client_endpoint`].
+    /// struct's keys may not. See [`learn_client_endpoint_until`].
     #[cfg(feature = "gamestream")]
     pub av_ping: std::sync::atomic::AtomicU64,
     /// RTSP ANNOUNCE video config, consumed on PLAY.
@@ -1047,7 +1077,8 @@ mod av_ping_tests {
         let client = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
         other.send_to(&[0u8; 300], to).unwrap();
         client.send_to(&P, to).unwrap();
-        let learned = super::learn_client_endpoint(&sock, "t", Some(to.ip()), &P).unwrap();
+        let learned =
+            super::learn_client_endpoint_until(&sock, "t", Some(to.ip()), &P, || false).unwrap();
         assert_eq!(learned, client.local_addr().unwrap());
     }
 
@@ -1099,9 +1130,10 @@ mod colour_tests {
         }
     }
 
-    /// The host and source of a Moonlight HDR ask, what its launch is advertised, and the gate
-    /// that turns each codec into SDR. The portal's live monitor is asked for a 10-bit codec
-    /// alone: an advert and an H.264 stream answer without it.
+    /// The host and source of a Moonlight HDR ask, what its launch is advertised, the gate that
+    /// turns each codec into SDR, and the depth of that SDR: 10 bits from a display that has
+    /// them, 8 from the portal and for H.264. The portal's live monitor is asked for a 10-bit
+    /// codec alone: an advert and an H.264 stream answer without it.
     #[test]
     fn a_moonlight_hdr_ask_ends_at_the_first_closed_gate() {
         use NoHdr::{Launch, Monitor, MonitorLatched};
@@ -1114,7 +1146,7 @@ mod colour_tests {
             ..HOST
         };
         let rows = [
-            ("HDR display", HOST, Display, true, None),
+            ("HDR display", HOST, Display, true, None, 10),
             (
                 "SDR display (KWin, Mutter)",
                 FakeHost {
@@ -1124,6 +1156,7 @@ mod colour_tests {
                 Display,
                 false,
                 Some(Launch),
+                10,
             ),
             (
                 "host switch off",
@@ -1134,6 +1167,7 @@ mod colour_tests {
                 Display,
                 false,
                 Some(Launch),
+                8,
             ),
             (
                 "8-bit encoder",
@@ -1145,6 +1179,7 @@ mod colour_tests {
                 Display,
                 false,
                 Some(Launch),
+                8,
             ),
             (
                 "Windows, 8-bit encoder",
@@ -1155,6 +1190,7 @@ mod colour_tests {
                 Display,
                 true,
                 codec,
+                8,
             ),
             (
                 "one GPU of two is 8-bit",
@@ -1165,14 +1201,16 @@ mod colour_tests {
                 Display,
                 true,
                 codec,
+                8,
             ),
-            ("HDR monitor", portal(true, false), Portal, true, None),
+            ("HDR monitor", portal(true, false), Portal, true, None, 8),
             (
                 "SDR monitor",
                 portal(false, true),
                 Portal,
                 true,
                 Some(Monitor),
+                8,
             ),
             (
                 "monitor whose HDR capture failed",
@@ -1180,9 +1218,10 @@ mod colour_tests {
                 Portal,
                 true,
                 Some(MonitorLatched),
+                8,
             ),
         ];
-        for (name, host, kind, advertised, refused) in rows {
+        for (name, host, kind, advertised, refused, sdr) in rows {
             let unasked = FakeHost {
                 monitor: None,
                 ..host
@@ -1192,32 +1231,69 @@ mod colour_tests {
                 colour_with(&facts, || source(kind), codec, host)
             };
             assert_eq!(ask(None, &unasked).hdr, advertised, "{name}: advert");
-            for (codec, refused) in [
-                (H264, if advertised { codec } else { refused }),
-                (H265, refused),
-                (Av1, refused),
+            for (codec, refused, sdr) in [
+                (H264, if advertised { codec } else { refused }, 8),
+                (H265, refused, sdr),
+                (Av1, refused, sdr),
             ] {
                 let host = if codec == H264 { &unasked } else { &host };
                 let c = ask(Some(codec), host);
                 let hdr = refused.is_none();
                 assert_eq!((c.hdr, c.no_hdr), (hdr, refused), "{name}: {codec:?}");
-                assert_eq!(c.bit_depth(), if hdr { 10 } else { 8 }, "{name}: {codec:?}");
+                assert_eq!(c.sdr_bit_depth, sdr, "{name}: {codec:?}");
             }
         }
     }
 
-    /// A client that asks no HDR, and a game with HDR off, stream 8-bit SDR and never resolve
-    /// the launch's source.
+    /// A client that asks no HDR streams 8-bit SDR and never resolves the launch's source, nor
+    /// does the advert of a game with HDR off. That game streams SDR at the source's depth.
     #[test]
     fn no_hdr_ask_reads_no_source() {
-        for (hdr_asked, game_hdr_off, refused) in [
-            (false, false, None),
-            (false, true, None),
-            (true, true, Some(NoHdr::Launch)),
+        let off = Some(NoHdr::Launch);
+        for (hdr_asked, game_hdr_off, codec, refused) in [
+            (false, false, Some(H265), None),
+            (false, true, Some(H265), None),
+            (true, true, None, off),
         ] {
             let facts = super::colour_facts(hdr_asked, game_hdr_off);
-            let c = colour_with(&facts, || panic!("no source"), Some(H265), &HOST);
+            let c = colour_with(&facts, || panic!("no source"), codec, &HOST);
             assert_eq!((c.hdr, c.bit_depth(), c.no_hdr), (false, 8, refused));
+        }
+        let facts = super::colour_facts(true, true);
+        let c = colour_with(&facts, || source(SourceKind::Display), Some(H265), &HOST);
+        assert_eq!((c.hdr, c.bit_depth(), c.no_hdr), (false, 10, off));
+    }
+
+    /// A launch that shares an SDR display has the depth of its source under the format of a
+    /// capture they share, and 8 bits for a client that asked no HDR.
+    #[test]
+    fn a_joined_sdr_stream_takes_the_depth_of_the_display() {
+        use crate::vdisplay::admission::{LiveDisplay, SampleFormat};
+        let shared = |bit_depth| {
+            Some(SampleFormat {
+                bit_depth,
+                chroma_444: false,
+                full_range: true,
+                hdr: false,
+            })
+        };
+        for (hdr_asked, format, depth) in [
+            (true, None, 10),
+            (true, shared(10), 10),
+            (true, shared(8), 8),
+            (false, shared(10), 8),
+        ] {
+            for hdr in [false, true] {
+                let owner = LiveDisplay {
+                    hdr,
+                    format,
+                    ..Default::default()
+                };
+                let facts = super::joined_facts(hdr_asked, &owner);
+                let c = colour_with(&facts, || source(SourceKind::Display), Some(H265), &HOST);
+                let row = format!("asked {hdr_asked}, lit {hdr}, {format:?}");
+                assert_eq!(c.sdr_bit_depth, depth, "{row}");
+            }
         }
     }
 }
