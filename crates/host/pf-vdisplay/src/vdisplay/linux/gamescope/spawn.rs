@@ -99,6 +99,26 @@ fn device_args(gpu: Option<&pf_gpu::session::SessionGpu>) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// [`our_flags`] with the session GPU's pin, for a Game Mode session the host starts.
+pub(super) fn managed_flags(
+    gpu: Option<&pf_gpu::session::SessionGpu>,
+    hdr: bool,
+    game_hz: u32,
+    mm: Option<(u16, u16)>,
+) -> Vec<String> {
+    let mut flags = our_flags(hdr, game_hz, mm);
+    flags.extend(device_args(gpu));
+    flags
+}
+
+/// The same pin as gamescope-session-plus takes it. Its script passes `VULKAN_ADAPTER` after our
+/// flags and gamescope keeps the last device named, so a value the box sets would win.
+pub(super) fn adapter_setenv(gpu: Option<&pf_gpu::session::SessionGpu>) -> Option<String> {
+    device_args(gpu)
+        .pop()
+        .map(|id| format!("--setenv=VULKAN_ADAPTER={id}"))
+}
+
 /// Our compositor flags, the set [`verify_managed_spawn_flags`] checks, and the client's screen
 /// size `mm`. Every spawn path passes them; the refresh list travels separately (argv or
 /// `CUSTOM_REFRESH_RATES`).
@@ -568,10 +588,11 @@ const LOG_TAIL_BYTES: u64 = 1800;
 static LIVE_LOGS: std::sync::Mutex<Vec<(u32, std::path::PathBuf)>> =
     std::sync::Mutex::new(Vec::new());
 
-/// Whether `pid` runs inside a gamescope this host spawned that still lives.
-pub(super) fn runs_in_live_spawn(pid: u32) -> bool {
+/// The gamescope this host spawned, still live, that `pid` runs inside.
+pub(super) fn live_spawn_of(pid: u32) -> Option<u32> {
     let logs = LIVE_LOGS.lock().unwrap_or_else(|e| e.into_inner());
-    logs.iter().any(|(spawn, _)| descends_from(pid, *spawn))
+    let mut spawns = logs.iter().map(|(spawn, _)| *spawn);
+    spawns.find(|&spawn| descends_from(pid, spawn))
 }
 
 /// Put the end of the log of the spawn `pid` into the host log, then what its processes do. The
@@ -841,9 +862,16 @@ mod tests {
                 device_args(Some(&at(why))),
                 ["--prefer-vk-device", "8086:e20b"]
             );
+            assert!(managed_flags(Some(&at(why)), false, 60, None)
+                .ends_with(&["--prefer-vk-device".to_string(), "8086:e20b".to_string()]));
+            assert_eq!(
+                adapter_setenv(Some(&at(why))).as_deref(),
+                Some("--setenv=VULKAN_ADAPTER=8086:e20b")
+            );
         }
         assert!(device_args(Some(&at(GpuWhy::Only))).is_empty());
         assert!(device_args(None).is_empty());
+        assert_eq!(adapter_setenv(Some(&at(GpuWhy::Only))), None);
     }
 
     /// After an in-place upgrade the running host's exe link reads `… (deleted)`; the

@@ -5,7 +5,9 @@
 #if os(macOS)
 import AppKit
 import Combine
+import PunktfunkCore
 import XCTest
+import os
 
 @testable import PunktfunkKit
 
@@ -23,6 +25,7 @@ final class VrStreamDriverTests: XCTestCase {
         access: Bool = true, facts: VrHeadsetFacts = VrHeadsetFacts(usb: true, display: .desktop), seen: Bool = false,
         center: NotificationCenter = NotificationCenter(),
         askForDesktop: @escaping @MainActor () -> VrDisplay.Asked = { .unavailable },
+        takeOffDesktop: @escaping @MainActor () -> Void = {},
         quitWaitS: Double = VrStreamDriver.quitWaitS
     ) -> VrStreamDriver {
         let suite = "vr-driver-tests"
@@ -32,7 +35,7 @@ final class VrStreamDriverTests: XCTestCase {
         if seen { defaults.set(true, forKey: DefaultsKey.vrHeadsetSeen) }
         let driver = VrStreamDriver(
             access: access, watches: false, windows: false, defaults: defaults, center: center,
-            askForDesktop: askForDesktop, quitWaitS: quitWaitS, now: { self.clock })
+            askForDesktop: askForDesktop, takeOffDesktop: takeOffDesktop, quitWaitS: quitWaitS, now: { self.clock })
         driver.headsetChanged(facts)
         clock += VrHeadsetWait.settleS
         return driver
@@ -335,6 +338,74 @@ final class VrStreamDriverTests: XCTestCase {
         XCTAssertNil(t.says)
     }
 
+    /// While the room screen shows, every word is over it: it would hide the others. The screen's own
+    /// pictures are the ones waited for, also before the eyes' first.
+    func testOverTheRoomScreenEveryWordIsReadable() {
+        func over(_ words: VrWords) -> VrWords { VrWords(headline: words.headline, body: words.body, overGame: true) }
+        let t = told()
+        t.second(pictures: false)
+        XCTAssertEqual(t.says, starting)
+        t.fake.statsValue.present.roomScreenWaitS = 0.1
+        t.second(pictures: false)
+        XCTAssertNil(t.says, "the flat game shows")
+        t.fake.statsValue.present.roomScreenWaitS = 2.1
+        t.second()
+        XCTAssertEqual(t.says, over(waiting), "its picture stopped, not the eyes'")
+        t.fake.onState?(.reconnecting)
+        XCTAssertEqual(t.says, over(reconnecting))
+        t.fake.statsValue.present.roomScreenWaitS = nil // the session hides the screen as it ends
+        t.fake.onState?(.ending(.hostEnded))
+        XCTAssertEqual(t.says, VrWords(body: L10n.appleEndedByHost(host: "Desk")))
+    }
+
+    /// Over a real session: what the host's layout does to the room screen reaches the headset's words.
+    func testTheWordsFollowTheRoomScreenOfARealSession() throws {
+        let events = VrEvents(), link = FakeVrLink(), d = driver()
+        let presenter = FakeVrPresenter(events: events, fails: false)
+        link.events = events
+        d.start(hostID: host, hostName: "Desk", tier: .off, coreLines: { _ in [] }) {
+            VrStreamSession(
+                refreshHz: 90, headset: FakeVrHeadset(events: events), controllers: FakeVrControllers(events: events),
+                makePresenter: { _ in presenter }, dial: { _ in link }, redial: FakeVrRedial(waits: []), onState: $0)
+        }
+        func says(_ words: VrWords?, _ why: String) {
+            d.tick()
+            XCTAssertEqual(presenter.said.last, .some(words), why)
+        }
+        try spin(60) { d.status.state == .streaming }
+        says(starting, "the eyes' first picture is awaited")
+        link.tell(named: true)
+        try spin(60) { !link.roomScreens.isEmpty }
+        link.roomScreens[0].picture(FakeVrLink.image())
+        says(nil, "the flat game shows")
+        presenter.roomSince? -= VrRoomScreen.staleS
+        says(VrWords(headline: waiting.headline, overGame: true), "its picture stopped")
+        link.roomScreens[0].picture(FakeVrLink.image())
+        says(nil, "it goes on")
+        link.tell(named: false)
+        try spin(60) { events.all.last == "room.stop" }
+        says(starting, "the flat game is gone")
+        d.stop()
+        try spin(60) { d.live == nil }
+    }
+
+    /// Below the headline over a room screen whose picture stopped, the notice does not lose its time.
+    func testANoticeKeepsItsTimeBelowAHeadlineOverTheRoomScreen() {
+        let t = told()
+        t.fake.statsValue.present.roomScreenWaitS = 0.1
+        t.notice = crash
+        t.second(5)
+        XCTAssertEqual(t.says, card)
+        t.fake.statsValue.present.roomScreenWaitS = 9
+        t.second(40)
+        XCTAssertEqual(t.says, VrWords(headline: waiting.headline, body: crash, overGame: true))
+        t.fake.statsValue.present.roomScreenWaitS = 0.1
+        t.second(5)
+        XCTAssertEqual(t.says, card)
+        t.second(10)
+        XCTAssertNil(t.says)
+    }
+
     /// The end's reason takes the place of a notice that covers the game, and is under no rule of 15 s.
     func testAnEndReplacesTheNotice() {
         let t = told()
@@ -543,6 +614,78 @@ final class VrStreamDriverTests: XCTestCase {
         start(up)
         run(up)
         XCTAssertEqual(asks, 0)
+    }
+
+    /// A display that the app's ask put on the desktop leaves it once, when the stream is over: not
+    /// at a lost link, nor while the session still ends. The next start asks again.
+    func testADisplayTheAppBroughtLeavesTheDesktopAtTheEnd() {
+        for end in [VrStreamEnd.stopped, .headsetUnavailable, .connectionLost, .hostError] {
+            var asks = 0, back = 0
+            let d = driver(facts: Self.kept, askForDesktop: {
+                asks += 1
+                return .taken
+            }, takeOffDesktop: { back += 1 })
+            for round in 1...2 {
+                let fake = start(d)
+                run(d, seconds: 1)
+                settle(d, Self.up)
+                XCTAssertEqual(fake.starts, 1, "\(end)")
+                for state in [VrStreamState.connecting, .streaming, .reconnecting, .streaming] {
+                    fake.onState?(state)
+                    d.tick()
+                }
+                if end == .stopped { d.stop() } else { fake.onState?(.ending(end)) }
+                d.tick()
+                XCTAssertEqual(back, round - 1, "\(end)")
+                fake.onState?(.ended(end))
+                XCTAssertEqual(back, round, "\(end)")
+                d.dismissEnd()
+                settle(d, Self.kept)
+                XCTAssertEqual(back, round, "\(end)")
+                XCTAssertEqual(asks, round, "\(end)")
+            }
+        }
+    }
+
+    /// A Cancel takes it back too. A wait that goes on doesn't, nor one that begins anew because the
+    /// headset left before the dial.
+    func testACancelTakesTheDisplayOffTheDesktop() {
+        var back = 0
+        let d = driver(facts: Self.kept, askForDesktop: { .taken }, takeOffDesktop: { back += 1 })
+        let fake = start(d)
+        run(d, seconds: 1)
+        settle(d, Self.up)
+        fake.onState?(.ended(.displayGone))
+        XCTAssertEqual(d.status.state, .waiting(nil))
+        run(d, seconds: 1)
+        XCTAssertEqual(back, 0)
+        d.stop()
+        XCTAssertNil(d.live)
+        XCTAssertEqual(back, 1)
+        d.stop()
+        XCTAssertEqual(back, 1)
+    }
+
+    /// A display that macOS or the player put on the desktop stays there: without an ask that macOS
+    /// took, and once the window has told the player to do it.
+    func testADisplayTheAppDidNotBringStays() {
+        let answers: [VrDisplay.Asked?] = [nil, .refused, .unavailable, .taken]
+        for answer in answers {
+            for cancels in [true, false] {
+                let d = driver(
+                    facts: answer == nil ? Self.up : Self.kept, askForDesktop: { answer ?? .refused },
+                    takeOffDesktop: { XCTFail("\(String(describing: answer)) \(cancels)") })
+                let fake = start(d)
+                if answer != nil {
+                    run(d)
+                    XCTAssertEqual(d.status.state, .waiting(.desktop))
+                    if !cancels { settle(d, Self.up) }
+                }
+                d.stop()
+                fake.onState?(.ended(.stopped))
+                XCTAssertNil(d.live)
+            }
+        }
     }
 
     /// Cancel, the window's close button and sleep end a wait without a word; the headset coming
@@ -1314,6 +1457,35 @@ final class VrStreamDriverTests: XCTestCase {
         desk.presetID = pyro.id
         XCTAssertEqual(dial(.inherit).preferredCodec, PunktfunkConnection.codecPyroWave)
         XCTAssertEqual(dial(.defaults).preferredCodec, PunktfunkConnection.codecHEVC)
+    }
+
+    /// The first dial and a redial name the profile the card shows, and none without a pick. The demo
+    /// host resolves whichever profile a connect asks for.
+    func testEveryDialPlaysAsTheProfileOnTheCard() throws {
+        let demo = try XCTUnwrap(punktfunk_demo_host_start(UInt8(PUNKTFUNK_CODEC_HEVC)))
+        defer { punktfunk_demo_host_stop(demo) }
+        var pin = [UInt8](repeating: 0, count: 32)
+        XCTAssertEqual(punktfunk_demo_host_fingerprint(demo, &pin), 0)
+        for pick in [nil, ProfilePick(id: "9a3f1c2b7e40", remember: true), ProfilePick(id: "9a3f1c2b7e40")] {
+            var desk = StoredHost(name: "Desk", address: "127.0.0.1", port: punktfunk_demo_host_port(demo))
+            (desk.pinnedSHA256, desk.pickedProfile) = (Data(pin), pick)
+            let played = OSAllocatedUnfairLock(initialState: [String?]())
+            let rig = VrRig([.success(FakeVrLink()), .success(FakeVrLink())], waits: [.zero])
+            rig.onDial = { [desk] headset in
+                let connection = try VrDial.connect(
+                    host: desk, settings: EffectiveSettings(), headset: headset, width: 2000, height: 1020,
+                    refreshMilliHz: 90_000, identity: nil, pq: nil)
+                played.withLock { $0.append(connection.resolvedProfileID) }
+                connection.close()
+            }
+            rig.session.start()
+            try rig.waitFor { rig.states.last == .streaming }
+            rig.link(0).onEnd?(.connectionLost)
+            try rig.waitFor { played.withLock { $0.count } == 2 && rig.states.last == .streaming }
+            XCTAssertEqual(played.withLock { $0 }, [pick?.id, pick?.id])
+            rig.session.stop()
+            try rig.waitForEnd()
+        }
     }
 
     /// The rate, the sound and 4:4:4 go out as a window session's would; the mode stays the

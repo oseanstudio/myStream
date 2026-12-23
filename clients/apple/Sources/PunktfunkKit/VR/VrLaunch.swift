@@ -5,6 +5,7 @@
 #if os(macOS)
 import AppKit
 import Foundation
+import PunktfunkCore
 import Security
 
 /// Whether this process may open the headset's USB interfaces. IOUSBHost opens them through
@@ -35,18 +36,27 @@ struct VrHeadsetFacts: Equatable {
     /// Its USB interfaces are registered.
     var usb = false
     var display = VrDisplay.Place.nowhere
+    /// A USB port of this Mac is stuck, as `look` found it.
+    private(set) var portStuck = false
 
     /// A stream can open the headset and take its display.
     var complete: Bool { usb && display == .desktop }
     var seen: Bool { usb || display != .nowhere }
 
-    /// What to tell the player to see to; nil when `complete`. Without USB a display off the
-    /// desktop counts for nothing: the headset may be off.
+    /// Reads `ports` while the headset has a display but no USB: only then is a stuck port likely
+    /// the headset's.
+    mutating func look(at ports: () -> [UsbPort]) {
+        portStuck = !usb && display != .nowhere && ports().contains(where: \.stuck)
+    }
+
+    /// What to tell the player to see to; nil when `complete`. Without USB or a stuck port a
+    /// display off the desktop counts for nothing: the headset may be off.
     var missing: VrHeadsetMissing? {
         switch (usb, display) {
         case (true, .desktop): nil
         case (true, .offDesktop): .desktop
         case (true, .nowhere): .display
+        case (false, _) where portStuck: .port
         case (false, .desktop): .usb
         case (false, _): .headset
         }
@@ -59,6 +69,8 @@ public enum VrHeadsetMissing: Sendable, Equatable {
     case headset
     /// Its display is there, its USB is not.
     case usb
+    /// Its display is there, and the USB port it is probably in made no device of it.
+    case port
     /// Its USB is there, its display is not.
     case display
     /// macOS keeps its display off the desktop, where no app can draw on it.
@@ -68,6 +80,7 @@ public enum VrHeadsetMissing: Sendable, Equatable {
         switch self {
         case .headset: String(localized: L10n.appleVrWaitHeadsetBody)
         case .usb: String(localized: L10n.appleVrWaitUsbBody)
+        case .port: String(localized: L10n.appleVrWaitPortBody)
         case .display: String(localized: L10n.appleVrWaitDisplayBody)
         case .desktop: String(localized: L10n.appleVrWaitDesktopBody)
         }
@@ -102,6 +115,12 @@ struct VrHeadsetWait {
     private var opened = 0
     private var asked = 0
     private var shown: VrHeadsetMissing?
+    private var brought = false
+    private var advised = false
+
+    /// An ask of this start put the display on the desktop, so the app may take it off again. Not
+    /// once the player was told to choose Extended Display: then that choice may keep it there.
+    var broughtDisplay: Bool { brought && !advised }
 
     mutating func note(_ facts: VrHeadsetFacts, at now: TimeInterval) {
         guard facts != self.facts else { return }
@@ -113,12 +132,14 @@ struct VrHeadsetWait {
     /// A new stream was asked for.
     mutating func begin() {
         (waited, opened, asked, shown) = (false, 0, 0, nil)
+        (brought, advised) = (false, false)
     }
 
     /// An ask came back at `now`, which can be a while after the step: the next one waits from
     /// here. Without a way to ask, the player is told next.
     mutating func askReturned(_ answer: VrDisplay.Asked, at now: TimeInterval) {
         since = now
+        if answer == .taken { brought = true }
         if answer == .unavailable { asked = Self.asks }
     }
 
@@ -132,12 +153,15 @@ struct VrHeadsetWait {
         // Only a settled loss counts as an unplug: an ask may drop the display for a moment, and a
         // loose cable the USB. Counting those would ask without end.
         if settled, !facts.usb || facts.missing == .display { asked = 0 }
+        // A display plugged in again stands where macOS puts it.
+        if settled, facts.display == .nowhere { brought = false }
         if settled, facts.missing == .desktop, asked < Self.asks {
             asked += 1
             shown = nil
             return .ask
         }
         if facts.complete { shown = nil } else if settled { shown = facts.missing }
+        if shown == .desktop { advised = true }
         return .wait(shown)
     }
 
@@ -179,10 +203,11 @@ final class VrHeadsetWatch {
         onChange(facts)
     }
 
-    /// Reads where the display is. macOS posts nothing for one it keeps off the desktop, so a
-    /// waiting stream asks.
+    /// Reads where the display is, and the USB ports. macOS posts nothing for a display it keeps
+    /// off the desktop or for a stuck port, so a waiting stream asks.
     func lookAgain() {
         facts.display = VrDisplay.place()
+        facts.look(at: UsbPort.all)
         onChange(facts)
     }
 }
@@ -217,9 +242,25 @@ public enum VrDial {
         return offer
     }
 
+    /// Every VR connect asks for the room screen beside the eyes' `mode`, at the session's whole rate and
+    /// with 1.75 texels to a panel pixel (`VrRoomScreen.widthDeg`). The ask is in the handshake's first
+    /// message, so a host that answers without VR reads it as a plain session's. It builds a second display
+    /// 1.5 s later at the earliest, and `connect`'s caller has closed such a session by then.
+    static func screens(beside mode: (width: UInt32, height: UInt32, hz: UInt32)) -> ScreenAsk {
+        var eyes = PunktfunkScreen(), room = PunktfunkScreen()
+        (eyes.width, eyes.height, eyes.refresh_hz, eyes.primary) = (mode.width, mode.height, mode.hz, 1)
+        (room.index, room.width, room.height, room.refresh_hz) = (VrRoomScreenFeed.screen, 2560, 1440, mode.hz)
+        room.x = Int32(mode.width)
+        return ScreenAsk(records: [eyes, room], views: [], areas: [])
+    }
+
     /// Blocks on the handshake: never on the main thread. The connection's settings name the
-    /// preset to the host and carry the PyroWave quality; no host screen is asked for. The rate
-    /// goes out whole and to the millihertz, as a window session's does.
+    /// preset to the host and carry the PyroWave quality; of the host's own screens none is asked for.
+    /// The rate goes out whole and to the millihertz, as a window session's does.
+    ///
+    /// It plays as the profile the card shows. A window session's connect may first ask the player for a
+    /// profile or its password, or wake its seat; this one doesn't. The host then refuses a profile that is
+    /// gone, locked or without a running seat, and the stream's end says why.
     public static func connect(
         host: StoredHost, settings: EffectiveSettings, headset: VrHeadset,
         width: UInt32, height: UInt32, refreshMilliHz: UInt32, identity: ClientIdentity?, pq: PQTrust?
@@ -237,7 +278,8 @@ public enum VrDial {
             audioChannels: ask.audioChannels,
             audioRateHz: ask.audioRateHz, audioBits: ask.audioBits,
             videoCodecs: ask.videoCodecs, preferredCodec: ask.preferredCodec,
-            clientCaps: ask.clientCaps, settings: settings, vrHeadset: headset)
+            clientCaps: ask.clientCaps, profileID: host.pickedProfile?.id, settings: settings,
+            screens: screens(beside: (ask.width, ask.height, ask.hz)), vrHeadset: headset)
     }
 }
 

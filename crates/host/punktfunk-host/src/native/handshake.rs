@@ -651,12 +651,13 @@ impl SessionTerms {
         self.hello.bitrate_kbps == 0
     }
 
-    /// The most a PyroWave stream of `picture` in `format` uses; `None` for another codec.
-    pub(in crate::native) fn pyrowave_pin_kbps(
+    /// The least and the most a PyroWave stream of `picture` in `format` uses; `None` for another
+    /// codec.
+    pub(in crate::native) fn pyrowave_bounds_kbps(
         &self,
         picture: &super::geometry::Picture,
         format: punktfunk_core::quic::VideoFormat,
-    ) -> Option<u32> {
+    ) -> Option<(u32, u32)> {
         let chroma = if format.chroma_format == punktfunk_core::quic::CHROMA_IDC_444 {
             crate::encode::ChromaFormat::Yuv444
         } else {
@@ -664,7 +665,7 @@ impl SessionTerms {
         };
         let (bpp, most) = (self.pyrowave_bpp, self.pyrowave_max_kbps);
         (format.codec == crate::encode::Codec::PyroWave).then(|| {
-            super::bitrate::pyrowave_bounds_kbps(picture, chroma, format.bit_depth, bpp, most).1
+            super::bitrate::pyrowave_bounds_kbps(picture, chroma, format.bit_depth, bpp, most)
         })
     }
 
@@ -687,16 +688,16 @@ pub(super) async fn negotiate(
     recv: &mut super::link::CtlReader,
 ) -> Result<Negotiated> {
     let mut hello = n.first.hello.clone();
-    // Linux: the GPU this connect most likely lands on, a dedicated launch's or the desktop's.
-    // The route settles it below.
+    // Linux: the GPU this connect most likely lands on: a dedicated launch's, a Game Mode
+    // takeover's or the desktop's. The route settles it below.
     #[cfg(target_os = "linux")]
     let mut encoder = {
-        let spawns = matches!(n.source, Punktfunk1Source::Virtual)
-            && !super::plays_seat_mode()
-            && dedicated_launch(&n, &hello);
+        let routed = matches!(n.source, Punktfunk1Source::Virtual) && !super::plays_seat_mode();
+        let spawns = routed && dedicated_launch(&n, &hello);
         tokio::task::spawn_blocking(move || {
-            crate::session_gpu::observe_live();
-            crate::session_gpu::encoder_on(spawns)
+            use crate::session_gpu::{encoder_on, observe_live, takes_over_game_mode};
+            observe_live();
+            encoder_on(spawns || (routed && takes_over_game_mode()))
         })
         .await
         .context("session GPU task")?
@@ -1282,12 +1283,13 @@ fn server_hello(
         .union(t.caps.features());
     // Further screens only where this session builds displays of its own. gamescope has one
     // output: there the screen set holds them back until the session moves to a desktop, so a
-    // session that can never leave gamescope is not offered them.
-    if matches!(n.source, Punktfunk1Source::Virtual)
+    // session that can never leave gamescope is not offered them. A VR session's further screen
+    // is the room screen, which needs no display of its own.
+    let own_displays = matches!(n.source, Punktfunk1Source::Virtual)
         && t.compositor
             .is_some_and(|c| !c.output().is_the_game() || can_leave_gamescope())
-        && t.tenure.offers_screens()
-    {
+        && t.tenure.offers_screens();
+    if vr.is_some() || own_displays {
         offered = offered.with(punktfunk_core::quic::v2::registry::FEATURE_SCREENS);
     }
     if t.host_decides {
@@ -1297,8 +1299,11 @@ fn server_hello(
     if !n.conn.is_web() {
         offered = offered.with(punktfunk_core::quic::v2::registry::FEATURE_PCM_PARTS);
     }
-    // A client remembers it per host and offers its headset only where it was set.
-    if n.vr.is_some_and(|v| v.offered()) {
+    // A client remembers it per host and offers its headset only where it was set. It waits for
+    // the disk, for a bounded time: off the runtime's workers.
+    if n.vr
+        .is_some_and(|v| tokio::task::block_in_place(|| v.offered()))
+    {
         offered = offered.with(punktfunk_core::quic::v2::registry::FEATURE_VR_OFFER);
     }
     // The bit and the answer go together: a client refuses the bit without one.
