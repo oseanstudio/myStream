@@ -59,6 +59,7 @@ use bitrate::{adaptive_fec_for, audio_reserved_kbps};
 /// streamer per pad; Welcome advertises the cap via `pad_audio::host_cap`.
 mod pad_audio;
 
+mod frame_report;
 mod input;
 /// Per-pad motion inter-arrival ([`motion_cadence::MotionCadence`]), logged at session end.
 mod motion_cadence;
@@ -1124,6 +1125,10 @@ pub(crate) fn setup_failed_sentence(e: &anyhow::Error) -> Option<Said> {
     #[cfg(target_os = "linux")]
     if let Some(n) = e.downcast_ref::<pf_vdisplay::NoVulkanDriver>() {
         return Some(Said::new("close_gamescope_no_vulkan", n.user_message()));
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(g) = e.downcast_ref::<pf_vdisplay::GpuNeedsReset>() {
+        return Some(Said::new("close_gamescope_gpu_reset", g.user_message()));
     }
     #[cfg(target_os = "linux")]
     if let Some(m) = e.downcast_ref::<pf_vdisplay::UmbrielIpcMismatch>() {

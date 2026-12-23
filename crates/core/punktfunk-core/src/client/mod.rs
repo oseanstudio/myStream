@@ -17,6 +17,7 @@ use crate::clipboard::{ClipCommand, ClipEventCore};
 use crate::config::{CompositorPref, GamepadPref, Mode};
 use crate::error::{PunktfunkError, Result};
 use crate::input::{InputEvent, InputKind, PadMouseMode};
+use crate::quic::v2::report::{Entry, FrameTime};
 use crate::quic::{
     endpoint, ClipControl, ClipKind, ClipOffer, ColorInfo, HdrMeta, HidOutput, PadAudioFrame,
     ProbeRequest, RichInput,
@@ -30,7 +31,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 mod control;
+mod feedback;
+pub use self::feedback::FeedbackOut;
 pub(crate) mod frame_channel;
+mod frame_report;
 pub mod health;
 pub mod library_watch;
 pub mod mgmt;
@@ -49,7 +53,7 @@ pub mod sc1_ble;
 pub mod sc2;
 mod screens;
 mod session_end;
-pub use self::session_end::{end_class, PunktfunkEndClass, Redial};
+pub use self::session_end::{end_class, PunktfunkEndClass, PunktfunkEndReason, Redial};
 use crate::rumble;
 /// cbindgen:ignore
 mod touch_surface;
@@ -178,48 +182,6 @@ pub(crate) fn access_deadline_from(now_ns: u64, remaining_secs: u32) -> u64 {
         0
     } else {
         now_ns / 1_000_000_000 + u64::from(remaining_secs)
-    }
-}
-
-/// Why a session ended — [`NativeClient::end_reason`], `punktfunk_connection_end_reason` on C.
-///
-/// Discriminator for a UI: normal finish vs alarm. Values are C ABI: append only, never
-/// renumber. Ordered from user-initiated to fault.
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PunktfunkEndReason {
-    /// Not ended, or unknown future ABI value: an older reader degrades to "no opinion".
-    None = 0,
-    /// This client closed it (stop or drop). The UI already knows.
-    Local = 1,
-    /// Host launched-game exit ([`crate::quic::APP_EXITED_CLOSE_CODE`]). Normal; a launcher
-    /// should return to the library, not host selection.
-    GameExited = 2,
-    /// Host ended cleanly (operator End, or session finished). Normal.
-    HostEnded = 3,
-    /// Host closed with a failure. Host log has the detail.
-    HostError = 4,
-    /// Link died (idle timeout, reset, network). The only "host may be asleep, wake it" case.
-    Lost = 5,
-}
-
-impl PunktfunkEndReason {
-    /// Decode the wire/ABI byte. Unknown values become [`Self::None`]: the writer may be newer.
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            1 => Self::Local,
-            2 => Self::GameExited,
-            3 => Self::HostEnded,
-            4 => Self::HostError,
-            5 => Self::Lost,
-            _ => Self::None,
-        }
-    }
-
-    /// Ordinary finish vs alarm. [`Self::None`] is normal: no evidence of trouble is not
-    /// evidence of it.
-    pub fn is_normal(self) -> bool {
-        !matches!(self, Self::HostError | Self::Lost)
     }
 }
 
@@ -701,6 +663,9 @@ pub struct ConnectParams {
     /// [`crate::quic::v2::registry::FEATURE_VR`]; [`NativeClient::vr`] says whether the host
     /// took it.
     pub vr: Option<crate::quic::v2::vr::VrHeadset>,
+    /// How far this client's read stamps may be off, µs, when core's own figure is too small for
+    /// it: a clock that ticks in steps of 1 ms states 1000. `None` states core's.
+    pub stamp_error_us: Option<u32>,
     /// Handshake budget. The dial re-dials inside it, so a waking host is not a failure.
     pub timeout: Duration,
     /// Abort while blocked: a request-access knock parks ~185 s. Never alias the session's
@@ -792,6 +757,7 @@ impl ConnectParams {
             prompts_unlock: false,
             unlock: None,
             vr: None,
+            stamp_error_us: None,
             timeout,
             cancel: None,
             on_pending: None,
@@ -1619,6 +1585,21 @@ impl NativeClient {
         acc.count += 1;
     }
 
+    /// The decoder gave frame `frame_index`'s picture back at `decoded_ns`, wall-clock time as
+    /// for the overlay's decode stage. For the frame report: call it once per frame, from any
+    /// thread. A time more than a second old is not reported.
+    pub fn report_picture_out(&self, frame_index: u32, decoded_ns: u64) {
+        let age_ns = crate::quic::wall_clock_ns().saturating_sub(decoded_ns);
+        if age_ns > 1_000_000_000 {
+            return;
+        }
+        let at_ns = crate::stats::now_monotonic_ns().saturating_sub(age_ns);
+        self.shared.report(Entry::PictureOut(FrameTime {
+            index: frame_index,
+            at_us: Some(at_ns / 1_000),
+        }));
+    }
+
     /// Whether the decoder declares at least half again the pixel rate it is being fed: its
     /// own capability figures over the stream's size and rate. Automatic ABR then reads a
     /// decode latency near the frame period as the decoder's pipeline, not its load. Say it
@@ -1827,6 +1808,12 @@ impl NativeClient {
                     .note_received(f.pts_ns, f.received_ns, f.data.len(), completes_au);
                 self.shared
                     .decoder_took(f.frame_index, f.flags, completes_au && f.complete);
+                if completes_au {
+                    self.shared.report(Entry::HandedToDecoder(FrameTime {
+                        index: f.frame_index,
+                        at_us: Some(crate::stats::now_monotonic_ns() / 1_000),
+                    }));
+                }
                 Ok(f)
             }
             FramePop::Timeout => Err(PunktfunkError::NoFrame),
