@@ -22,10 +22,10 @@ const TRAIN_REPORT_US: f64 = 100e3;
 const GREEDY_QUEUE: f64 = 0.9;
 
 /// SplitMix64: seeded, so that a scenario repeats exactly.
-struct Rng(u64);
+pub(super) struct Rng(pub(super) u64);
 
 impl Rng {
-    fn unit(&mut self) -> f64 {
+    pub(super) fn unit(&mut self) -> f64 {
         self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut z = self.0;
         z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -64,6 +64,9 @@ struct Seat {
     path: usize,
     /// Frames start at this part of the interval instead of whenever the train is read.
     phase: Option<f64>,
+    fixed_mbps: Option<f64>,
+    /// Part of the asked size the encoder makes.
+    fill: f64,
 }
 
 const SEAT: Seat = Seat {
@@ -72,10 +75,12 @@ const SEAT: Seat = Seat {
     address: 1,
     path: 0,
     phase: None,
+    fixed_mbps: None,
+    fill: 1.0,
 };
 
 #[derive(Clone)]
-struct Scenario {
+pub(super) struct Scenario {
     id: &'static str,
     fps: f64,
     upper_mbps: f64,
@@ -101,8 +106,6 @@ struct Scenario {
     /// Runs a frame leaves in, and the time from the first run's start to the last one's.
     runs: (u32, f64),
     sigma: f64,
-    /// Part of the asked size the encoder makes.
-    fill: f64,
     calm: Spans,
     keyframe_every: u64,
     double_every: u64,
@@ -114,14 +117,13 @@ struct Scenario {
     decoder_slots: usize,
     report_loss: f64,
     blackout: Spans,
-    fixed_mbps: Option<f64>,
     host_port_mbps: Option<f64>,
     seats: Vec<Seat>,
     /// Boundaries of the summary's lines, seconds.
     phases: Vec<f64>,
 }
 
-fn scenario(id: &'static str, fps: f64, upper_mbps: f64, mbps: f64) -> Scenario {
+pub(super) fn scenario(id: &'static str, fps: f64, upper_mbps: f64, mbps: f64) -> Scenario {
     Scenario {
         id,
         fps,
@@ -142,7 +144,6 @@ fn scenario(id: &'static str, fps: f64, upper_mbps: f64, mbps: f64) -> Scenario 
         whole_reads: false,
         runs: (1, 0.0),
         sigma: 0.15,
-        fill: 1.0,
         calm: vec![],
         keyframe_every: 0,
         double_every: 0,
@@ -153,7 +154,6 @@ fn scenario(id: &'static str, fps: f64, upper_mbps: f64, mbps: f64) -> Scenario 
         decoder_slots: 1,
         report_loss: 0.0,
         blackout: vec![],
-        fixed_mbps: None,
         host_port_mbps: None,
         seats: vec![SEAT],
         phases: vec![],
@@ -229,11 +229,11 @@ fn packet_us(sent: &Sent, i: u32) -> f64 {
 }
 
 #[derive(Clone)]
-struct Row {
+pub(super) struct Row {
     t: f64,
     index: u64,
     bytes: f64,
-    decision: Decision,
+    pub(super) decision: Decision,
     /// First packet sent to last packet arrived, less the base delay.
     arrive_us: f64,
     lost: f64,
@@ -310,7 +310,7 @@ impl World<'_> {
             after_first: 0.0,
             gap_us: 0.0,
             packets,
-            last_quarter: arrived.iter().filter(|a| a.0 >= s.packets * 3 / 4).count() as u32,
+            last_quarter: Some(arrived.iter().filter(|a| a.0 >= s.packets * 3 / 4).count() as u32),
         };
         if let (Some(first), Some(last)) = (arrived.first(), arrived.last()) {
             let mut stamp = |t: f64| t + sc.stamp_error_us * self.rng.unit();
@@ -367,7 +367,7 @@ impl World<'_> {
         let index = row.index;
         let hand_in = HandIn {
             index,
-            complete_us,
+            complete_us: Some(complete_us),
             hand_in_us,
         };
         self.post(at, hand_in_us, Mail::HandIn(hand_in));
@@ -376,8 +376,42 @@ impl World<'_> {
     }
 }
 
+/// What takes a scenario's facts and answers with decisions.
+pub(super) trait Steps {
+    fn join(&mut self, id: u32, cfg: Config, now_us: f64);
+    fn step(&mut self, id: u32, now_us: f64, fact: Fact<'_>) -> Option<Decision>;
+    fn leave(&mut self, id: u32);
+    fn one_path(&self, a: u32, b: u32) -> bool;
+}
+
+/// The rule itself.
+impl Steps for Host {
+    fn join(&mut self, id: u32, cfg: Config, now_us: f64) {
+        *self = self.clone().join(id, cfg, now_us);
+    }
+
+    fn step(&mut self, id: u32, now_us: f64, fact: Fact<'_>) -> Option<Decision> {
+        let host = std::mem::replace(self, Host::new(None));
+        let (host, decision) = step(host, id, now_us, fact);
+        *self = host;
+        decision
+    }
+
+    fn leave(&mut self, id: u32) {
+        *self = self.clone().leave(id);
+    }
+
+    fn one_path(&self, a: u32, b: u32) -> bool {
+        Host::one_path(self, a, b)
+    }
+}
+
 /// Runs a scenario and returns one timeline per session.
 fn run(sc: &Scenario) -> Vec<Vec<Row>> {
+    run_with(sc, &mut Host::new(sc.host_port_mbps.map(|m| m * MBIT)))
+}
+
+pub(super) fn run_with(sc: &Scenario, host: &mut impl Steps) -> Vec<Vec<Row>> {
     let t = SEC / sc.fps;
     let mut world = World {
         sc,
@@ -385,7 +419,6 @@ fn run(sc: &Scenario) -> Vec<Vec<Row>> {
         mail: vec![],
     };
     let mut paths: Vec<Path> = sc.paths.iter().map(|_| Path::default()).collect();
-    let mut host = Host::new(sc.host_port_mbps.map(|m| m * MBIT));
     // End of each session's last hand-off. Frames on one path leave one after the other.
     let mut free = vec![0.0f64; sc.seats.len()];
     let mut viewers: Vec<Viewer> = (1..)
@@ -469,9 +502,9 @@ fn run(sc: &Scenario) -> Vec<Vec<Row>> {
                 Mail::Picture(picture) => vec![Fact::Picture(picture)],
             };
             for fact in facts {
-                let (h, d) = step(host, v.id, now, fact);
-                host = h;
-                let Some(d) = d else { continue };
+                let Some(d) = host.step(v.id, now, fact) else {
+                    continue;
+                };
                 if let Fact::Report(r) = fact {
                     if let Some(row) = v.rows.iter_mut().rev().find(|x| x.index == r.index) {
                         row.sample = d.sample.or(row.sample);
@@ -496,18 +529,16 @@ fn run(sc: &Scenario) -> Vec<Vec<Row>> {
                 upper: sc.upper_mbps * MBIT * t,
                 opening: 20.0f64.min(sc.upper_mbps) * MBIT * t,
                 stamp_error_us: sc.stamp_error_us,
-                fixed: sc.fixed_mbps.map(|m| m * MBIT * t),
+                fixed: v.seat.fixed_mbps.map(|m| m * MBIT * t),
                 port: None,
-                pictures: true,
             };
-            host = host.join(v.id, cfg, now);
+            host.join(v.id, cfg, now);
             v.joined = true;
         } else if !v.video {
             (v.video, v.cadence) = (true, now);
         }
-        let (h, d) = step(host, v.id, now, Fact::Next);
-        host = h;
-        let decision = d.expect("the session joined");
+        let decision = host.step(v.id, now, Fact::Next);
+        let decision = decision.expect("the session joined");
 
         let packets = if train {
             TRAIN_PACKETS
@@ -521,7 +552,9 @@ fn run(sc: &Scenario) -> Vec<Vec<Row>> {
             } else {
                 (sc.sigma * world.rng.normal()).exp().clamp(0.5, 2.0)
             };
-            (decision.target * m * sc.fill / PACKET).round().max(1.0) as u32
+            (decision.target * m * v.seat.fill / PACKET)
+                .round()
+                .max(1.0) as u32
         };
         let pace = decision.pace.filter(|_| !train).unwrap_or(UNPACED);
         let ready = if train {
@@ -556,10 +589,11 @@ fn run(sc: &Scenario) -> Vec<Vec<Row>> {
             index: v.index,
             runs,
             queued: !train && start > stall(v.cadence) + 1.0,
-            encode_wait_us,
+            packets,
+            encode_wait_us: Some(encode_wait_us),
             encode_us: Some(encode_us),
         };
-        host = step(host, v.id, now, Fact::Sent(&sent)).0;
+        host.step(v.id, now, Fact::Sent(&sent));
         if train {
             v.due = now + TRAIN_WAIT_US;
         } else {
@@ -588,7 +622,7 @@ fn run(sc: &Scenario) -> Vec<Vec<Row>> {
         });
         v.index += 1;
         if v.due >= v.seat.leave * SEC {
-            host = host.leave(v.id);
+            host.leave(v.id);
         }
     }
     let rows: Vec<Vec<Row>> = viewers.into_iter().map(|v| v.rows).collect();
@@ -615,7 +649,7 @@ fn between(rows: &[Row], from: f64, to: f64) -> &[Row] {
 }
 
 /// Median rate over the last half of a stretch, Mbit/s.
-fn settled(rows: &[Row]) -> f64 {
+pub(super) fn settled(rows: &[Row]) -> f64 {
     quantile(rows[rows.len() / 2..].iter().map(mbps), 0.5)
 }
 
@@ -770,7 +804,7 @@ const P720: f64 = 41.5;
 const P1080: f64 = 93.3;
 const P1440_240: f64 = 663.6;
 const P1440W_175: f64 = 650.2;
-const P2160: f64 = 373.0;
+pub(super) const P2160: f64 = 373.0;
 const P2160_120: f64 = 746.0;
 const FOREVER: f64 = f64::INFINITY;
 /// Rate at which the default decoder's growth fills its share: 0.3 of a second at 10 us per KB.
@@ -834,7 +868,7 @@ fn t2_fast_start_settles_within_a_second() {
     assert!(after < 1.0, "{after}");
 }
 
-fn t10(id: &'static str, fps: f64, upper: f64) -> Scenario {
+pub(super) fn t10(id: &'static str, fps: f64, upper: f64) -> Scenario {
     let mut sc = scenario(id, fps, upper, 1000.0);
     sc.decode_floor_us = 4e3;
     sc.decode_us_per_kb = 30.0;
@@ -979,7 +1013,7 @@ fn t15_equal_frames_keep_up_without_a_line() {
     assert!(picture < 0.8, "{picture}");
 }
 
-fn t4() -> Scenario {
+pub(super) fn t4() -> Scenario {
     let mut sc = scenario("T4", 60.0, P1080, 100.0);
     for from in [6.0, 14.0, 22.0] {
         sc.paths[0].push((from, from + 4.0, 40.0));
@@ -1025,6 +1059,58 @@ fn t6_two_sessions_split_evenly() {
     assert!(near(first + second, 12.6, 0.15), "{first} and {second}");
     let alone = rates(&sessions[0], 32.0, 40.0);
     assert!(near(alone, 12.6, 0.15), "{alone}");
+}
+
+/// Three short pauses in a row push two sessions on 12 Mbit/s down to three packets a frame. Each
+/// then holds the link for 0.7 of `T` by a cost far above the true one.
+fn t18(id: &'static str, fixed: [Option<f64>; 2]) -> [f64; 2] {
+    let mut sc = scenario(id, 60.0, P1080, 12.0);
+    sc.seats = fixed.map(|fixed_mbps| Seat { fixed_mbps, ..SEAT }).into();
+    sc.pauses = [10.0, 10.2, 10.4].map(|at| (at, at + 0.06, 0.0)).into();
+    sc.phases = vec![10.0, 12.0];
+    let sessions = run(&sc);
+    [0, 1].map(|i| rates(&sessions[i], 12.0, 30.0))
+}
+
+#[test]
+fn t18_two_sessions_leave_the_smallest_frames_again() {
+    let [first, second] = t18("T18", [None, None]);
+    let sum = first + second;
+    assert!(near(first, second, 0.2), "{first} and {second}");
+    assert!((7.2..=9.0).contains(&sum), "{first} and {second}");
+}
+
+#[test]
+fn t18_automatic_takes_what_a_fixed_rate_leaves() {
+    let [fixed, auto] = t18("T18-fixed", [Some(3.0), None]);
+    assert!(near(fixed, 3.0, 1e-6), "{fixed}");
+    assert!(near(auto, 5.4, 0.2), "{auto}");
+}
+
+/// The calm session makes a twentieth of what it is asked for, one packet a frame.
+#[test]
+fn t18_automatic_takes_what_a_calm_session_leaves() {
+    let mut sc = scenario("T18-calm", 60.0, P1080, 12.0);
+    sc.seats = vec![Seat { fill: 0.05, ..SEAT }, SEAT];
+    let busy = settled(&run(&sc)[1]);
+    assert!(near(busy, 7.8, 0.15), "{busy}");
+}
+
+/// The link of two sessions falls from 20 to 8 Mbit/s, so a queue does build.
+#[test]
+fn t18_a_queue_two_sessions_build_is_cut() {
+    let mut sc = scenario("T18-fall", 60.0, P1080, 20.0);
+    sc.seats = vec![SEAT; 2];
+    sc.paths[0].push((10.0, FOREVER, 8.0));
+    sc.phases = vec![10.0];
+    for rows in run(&sc) {
+        assert!(between(&rows, 10.0, 10.3).iter().any(|r| r.trouble));
+        let rate = rates(&rows, 10.3, 12.0);
+        assert!(rate <= 1.1 * 2.8, "{rate}");
+        let after = rates(&rows, 15.0, 30.0);
+        assert!(near(after, 2.8, 0.15), "{after}");
+        assert!(late(&sc, between(&rows, 12.0, 30.0)) < 0.05);
+    }
 }
 
 #[test]
@@ -1177,7 +1263,7 @@ fn loss_unrelated_to_the_burst_cuts_nothing() {
 #[test]
 fn rare_loss_cuts_nothing() {
     let mut sc = scenario("X-rare-loss", 60.0, P1080, 100.0);
-    sc.fill = 0.5;
+    sc.seats[0].fill = 0.5;
     sc.loss = 1e-3;
     let rows = &run(&sc)[0];
     let least = lowest(rows, 2.0, 30.0);
@@ -1364,7 +1450,7 @@ fn n9_deep_fall_is_followed() {
 #[ignore = "frames under half the budget never lower the cost"]
 fn n10_encoder_that_makes_little_recovers_from_a_dip() {
     let mut sc = scenario("N10", 60.0, P1080, 100.0);
-    sc.fill = 0.3;
+    sc.seats[0].fill = 0.3;
     sc.paths[0].push((10.0, 12.0, 10.0));
     sc.phases = vec![10.0, 12.0];
     let rows = &run(&sc)[0];
@@ -1410,7 +1496,7 @@ fn n12_one_address_on_two_paths() {
 #[test]
 fn n13_fixed_rate_stays_and_names_the_link() {
     let mut sc = scenario("N13", 60.0, P1080, 20.0);
-    sc.fixed_mbps = Some(30.0);
+    sc.seats[0].fixed_mbps = Some(30.0);
     let rows = &run(&sc)[0];
     assert!(rows.iter().all(|r| near(mbps(r), 30.0, 1e-6)));
     let named = |r: &&Row| {
