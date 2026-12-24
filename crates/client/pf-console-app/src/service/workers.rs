@@ -283,15 +283,7 @@ impl Service {
         let (name, mgmt_port, mac, os) = self.advert_facts(addr, port);
         let identity = (self.identity.0.as_str(), self.identity.1.as_str());
         let pq = store::pq_offer();
-        let paired = NativeClient::pair(
-            addr,
-            port,
-            identity,
-            pq,
-            pin,
-            device_name,
-            budget::HOST_WAIT,
-        )?;
+        let paired = NativeClient::pair(addr, port, identity, pq, pin, device_name, budget::PAIR)?;
         tracing::info!("console: paired with {addr}:{port}");
         let outcome = PairOutcome {
             req: RequestKey::default(),
@@ -609,6 +601,7 @@ impl Service {
         use anyhow::Context as _;
         let identity = self.identity.clone();
         let video_caps = self.client.video_caps;
+        let device = self.client.device_name.clone();
         let pin = shared::parse_fp(fp_hex);
         let held = pin.and_then(|name| self.store.with(|s| s.named(&name).map(|h| h.pq())));
         let kept = self.pq_kept_tx.clone();
@@ -621,7 +614,15 @@ impl Service {
             });
             let client = pq.context("speed test connect").and_then(|pq| {
                 let timeout = budget::SPEED_TEST;
-                dial_speed_probe(&addr, port, identity, pin, pq, video_caps, timeout)
+                dial_speed_probe(
+                    (&addr, port),
+                    device,
+                    identity,
+                    pin,
+                    pq,
+                    video_caps,
+                    timeout,
+                )
             });
             let phase = match client {
                 Ok(client) => {

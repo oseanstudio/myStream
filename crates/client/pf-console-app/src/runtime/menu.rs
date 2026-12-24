@@ -14,7 +14,7 @@ use punktfunk_core::config::{GamepadPref, Mode};
 
 use super::connect::{self, ConnectOutcome, Launch, Started};
 use super::keys::MenuKeys;
-use super::pads::{resolve_kind, MenuPads};
+use super::pads::{pad_id, resolve_kind, MenuPads};
 use super::{testrun, App, UiOutcome, SUSPENDED};
 use crate::core::model::GamepadType;
 use crate::core::perf::{ArtSnapshot, Perf};
@@ -60,6 +60,7 @@ pub(super) fn run(
     let store = Arc::new(ConsoleStore::new(state, writer));
     let handles = ConsoleHandles::new();
     let client = Client {
+        device_name: app.title.name.into(),
         build: format!("{} {}", app.title.app, app.title.build),
         notices: app.title.notices,
         // The speed test's dial offers no video caps.
@@ -85,14 +86,15 @@ pub(super) fn run(
             // The console reports no headroom figure; the display's HDR bit gates the row.
             hdr_no_headroom: false,
             screen: None,
-            // Hide for me is a profile's own list, and the profile picker is off here.
+            // `Service` answers no `SetHidden` or `FetchHidden`, so no title offers Hide for me.
             hides: false,
             ..Device::default()
         },
         store: Some(store.clone()),
         gpu_cache_bytes: pf_console_ui::DEFAULT_GPU_CACHE_BYTES,
-        profiles: false,
-        // No profile picker, so a locked profile is dialled as it stands.
+        // The host's profile picker: `Service` answers its list, picture, wake and pick.
+        profiles: true,
+        // `Service` has no password prompt, so a locked profile is dialled as it stands.
         prompts_unlock: false,
         languages: app.device.languages.clone(),
     };
@@ -185,9 +187,13 @@ pub(super) fn run(
             batch.insert(0, scripted);
         }
         menu_out.clear();
-        if let Some(state) =
-            menu_pads.poll(&batch, service.pad_test(), Instant::now(), &mut menu_out)
-        {
+        if let Some(state) = menu_pads.poll(
+            &batch,
+            service.pad_test(),
+            service.tested_pad(),
+            Instant::now(),
+            &mut menu_out,
+        ) {
             handles.console.set_pad_test(state);
         }
         for ev in menu_out.drain(..) {
@@ -269,6 +275,9 @@ pub(super) fn run(
             }
         }
 
+        if connect.as_ref().is_some_and(|(h, ..)| h.take_pending()) {
+            console.session_phase(SessionPhase::AwaitingApproval);
+        }
         if connect.as_ref().is_some_and(|(h, ..)| h.is_finished()) {
             let (handle, mut target, settings) = connect.take().expect("just checked");
             let (connected, pin) = handle.join();
@@ -357,7 +366,7 @@ fn pad_infos(batch: &[PadSample], stored: GamepadType) -> impl Iterator<Item = P
         name: pad_label(std::slice::from_ref(s))
             .unwrap_or_else(pf_l10n::console::console_pad_fallback_name)
             .into(),
-        key: format!("slot{}", s.slot),
+        key: pad_id(s),
         pref: shown_kind(stored, std::slice::from_ref(s)).to_core(),
         steam_virtual: false,
         battery: None,
@@ -366,7 +375,7 @@ fn pad_infos(batch: &[PadSample], stored: GamepadType) -> impl Iterator<Item = P
         rumble: true,
         // No pad audio lane here.
         audio: false,
-        id: format!("slot{}", s.slot),
+        id: pad_id(s),
         // The system numbers its players by slot.
         number: Some(s.slot + 1),
         ..Default::default()
