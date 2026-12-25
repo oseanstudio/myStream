@@ -19,9 +19,10 @@ use punktfunk_core::quic::v2::hello::ServerHello;
 use punktfunk_core::quic::v2::registry::{FEATURE_VR, FEATURE_VR_OFFER, FEATURE_VR_RETIRED};
 use punktfunk_core::quic::v2::vr::{
     BodyPose, Controller, DynamicRange, Eye, Eyes, Hand, HandOutput, Head, Moment, State, Tracking,
-    VrAnswer, VrHeadset,
+    VrAnswer, VrHeadset, FLAT,
 };
 use std::time::{Duration, Instant};
+use vr_fake_driver::fake_shape;
 
 /// Set on a child only.
 pub(in crate::native) const CHILD: &str = "PF_VR_TEST_CHILD";
@@ -187,7 +188,7 @@ fn refused_driver(version: u32) -> (Arc<AtomicBool>, Driver) {
     (stop, run)
 }
 
-/// The headset the client describes: 64 mm between the eyes.
+/// The headset the client describes: 64 mm between the eyes. The client reads every shape.
 fn headset() -> VrHeadset {
     VrHeadset {
         projection: [[-1.2, 1.0, -1.1, 1.1], [-1.0, 1.2, -1.1, 1.1]],
@@ -195,6 +196,7 @@ fn headset() -> VrHeadset {
         refresh_mhz: vec![90_000, 120_000],
         peak_over_sdr_white: 1.0,
         gaze: false,
+        strongest_shape: [1.0; 2],
     }
 }
 
@@ -243,9 +245,10 @@ fn turns_float(client: &NativeClient, float: &AtomicBool) -> Vec<(u8, bool)> {
 
 /// Read frames until `done` holds for one's number, whether it is HDR and its epoch, at most 900
 /// (ten seconds). Each frame is the fake driver's, its render pose is the one the driver reported
-/// for it, its target time on the session clock, it is in the range its epoch was told for, and an
-/// epoch starts with a keyframe. A client of a PyroWave stream takes the newest frame its queue
-/// has, so that keyframe may be one the queue skipped just before the epoch's first frame here.
+/// for it, and so is its shape, its target time is on the session clock, it is in the range its
+/// epoch was told for, and an epoch starts with a keyframe. A client of a PyroWave stream takes the
+/// newest frame its queue has, so that keyframe may be one the queue skipped just before the
+/// epoch's first frame here.
 fn read(client: &NativeClient, mut done: impl FnMut(u64, bool, u8) -> bool) {
     let (mut last, mut behind) = (None, 0);
     for _ in 0..900 {
@@ -262,6 +265,8 @@ fn read(client: &NativeClient, mut done: impl FnMut(u64, bool, u8) -> bool) {
             (p.position, p.orientation),
             "frame {n}"
         );
+        let shape = fake_shape(n, headset().strongest_shape);
+        assert_eq!(t.shape, shape, "frame {n}");
         let (hdr, format) = (t.range == DynamicRange::Pq, client.video_format());
         assert_eq!(
             (format.color.is_hdr(), format.bit_depth),
@@ -936,7 +941,8 @@ fn a_vr_session_ends_when_no_driver_returns() {
 }
 
 /// A rate that is not whole hertz reaches the driver and the client's own mode to the
-/// millihertz, and a whole one stays whole.
+/// millihertz, and a whole one stays whole. The driver is told the strongest shape the client's
+/// hello names, and flat when it names none, as an older client's does.
 #[test]
 fn a_vr_session_keeps_the_headsets_exact_rate() {
     if child("a_vr_session_keeps_the_headsets_exact_rate", true).is_some() {
@@ -948,10 +954,13 @@ fn a_vr_session_keeps_the_headsets_exact_rate() {
     assert!(wait_for(listening), "the host never listened for a driver");
     let path = pf_vr::VrServer::default_path().expect("the host's vr socket");
     let mut link = DriverLink::connect(&path, &[FormatModifier::new(XB24, 0)]).expect("connect");
-    for mhz in [119_880, 89_910, 90_000] {
+    for (mhz, strongest_shape) in [(119_880, [1.0, 0.8]), (89_910, FLAT), (90_000, [0.5, 1.0])] {
         let mode = punktfunk_core::Mode::exact(MODE.width, MODE.height, mhz);
         let client = NativeClient::connect(ConnectParams {
-            vr: Some(headset()),
+            vr: Some(VrHeadset {
+                strongest_shape,
+                ..headset()
+            }),
             ..ConnectParams::new("127.0.0.1", 19899, mode, HANG)
         })
         .expect("the client connects");
@@ -961,12 +970,13 @@ fn a_vr_session_keeps_the_headsets_exact_rate() {
         while told.is_none() && Instant::now() < deadline {
             for event in link.poll().expect("the driver's link") {
                 if let Event::SessionStart(s) = event {
-                    told = Some(s.refresh_mhz);
+                    told = Some((s.refresh_mhz, s.strongest_shape));
                 }
             }
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert_eq!(told, Some(mhz), "what the driver is told");
+        let want = Some((mhz, strongest_shape));
+        assert_eq!(told, want, "what the driver is told");
         leaves(client);
     }
     host.join().unwrap().unwrap();
@@ -1108,6 +1118,47 @@ fn a_pulse_needs_no_video_frame() {
     assert!(client.next_frame(HANG).is_err(), "a driver drew nothing");
     drop(client);
     host.join().unwrap().unwrap();
+}
+
+/// The client's strongest shape reaches the driver and the host's log. Each frame reaches the
+/// client with the shape the driver gave that frame, which differs from frame to frame. The driver
+/// gives a client that names none flat frames alone.
+#[test]
+fn a_frames_shape_crosses_from_driver_to_client() {
+    const NAME: &str = "a_frames_shape_crosses_from_driver_to_client";
+    if let Some(log) = child(NAME, true) {
+        for asked in ["[1.0, 0.8]", "[0.0, 0.0]"] {
+            let line =
+                format!("vr session opened eye_width=800 eye_height=800 strongest_shape={asked}");
+            assert_eq!(log.matches(&line).count(), 1, "{line}: {log}");
+        }
+        return;
+    }
+    let served = host(20044, 2);
+    let (stop, driver) = driver(0, 0);
+    let asked = [[1.0, 0.8], FLAT];
+    for strongest_shape in asked {
+        let vr = VrHeadset {
+            strongest_shape,
+            ..headset()
+        };
+        let client = dial(20044, Some(vr));
+        let mut shapes = Vec::new();
+        for _ in 0..60 {
+            let f = client.next_frame(HANG).expect("vr frames arrive");
+            let n = u64::from_le_bytes(f.data[..8].try_into().expect("8"));
+            let trailer = client.render_pose(f.frame_index).expect("a render pose");
+            assert_eq!(trailer.shape, fake_shape(n, strongest_shape), "frame {n}");
+            shapes.push(trailer.shape);
+        }
+        shapes.dedup();
+        assert_eq!(shapes == [FLAT], strongest_shape == FLAT, "{shapes:?}");
+        leaves(client);
+    }
+    stop.store(true, Ordering::SeqCst);
+    let report = driver.join().expect("the driver");
+    assert_eq!(report.strongest, asked);
+    served.join().expect("the host").expect("it served");
 }
 
 /// The player's gaze reaches the driver while a VR game draws, with a time on the host's clock.

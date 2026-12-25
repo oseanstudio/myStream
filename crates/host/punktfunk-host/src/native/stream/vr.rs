@@ -759,7 +759,12 @@ mod imp {
                     return Err(e);
                 }
             };
-            tracing::info!(eye_width = eye.0, eye_height = eye.1, "vr session opened");
+            tracing::info!(
+                eye_width = eye.0,
+                eye_height = eye.1,
+                strongest_shape = ?headset.strongest_shape,
+                "vr session opened"
+            );
             #[cfg(test)]
             tests::OPENED.fetch_add(1, Ordering::Relaxed);
             drop(self.server.drain_haptics());
@@ -1591,6 +1596,7 @@ mod imp {
             vsync_to_photons_ns: 0,
             ipd_m: (h.eye_offset[1][0] - h.eye_offset[0][0]).abs(),
             projection: h.projection,
+            strongest_shape: h.strongest_shape,
         }
     }
 
@@ -2070,6 +2076,7 @@ mod imp {
             predicted_ns: mono_to_wire(clock, m.target_ns),
             range,
             gaze_wanted: m.vr_pid != 0,
+            shape: m.shape,
         })
     }
 
@@ -2400,7 +2407,10 @@ mod imp {
     pub(super) mod tests {
         use super::*;
         use crate::encode::{EncodedFrame, Encoder, OpenParams, Resolved};
-        use punktfunk_core::quic::v2::vr::{BodyPose, Edges, Eye, Eyes, Head, Moment, Tracking};
+        use punktfunk_core::quic::v2::vr::{
+            BodyPose, Edges, Eye, Eyes, Head, Moment, Tracking, FLAT,
+        };
+        use vr_fake_driver::fake_shape;
 
         /// Bytes before the trailer in each of [`FrameNumbers`]' AUs.
         pub(in crate::native) const AU_LEN: usize = 32;
@@ -2861,6 +2871,7 @@ mod imp {
                     dashboard,
                     vr_pid,
                     generation: 1,
+                    shape: FLAT,
                 };
                 let trailer = trailer(&meta, &SessionClock::new());
                 trailer.expect("the pose is whole").gaze_wanted
@@ -2879,6 +2890,7 @@ mod imp {
                 predicted_ns: 7,
                 range: DynamicRange::Sdr,
                 gaze_wanted: false,
+                shape: fake_shape(n, [1.0, 0.8]),
             }
         }
 
@@ -2898,6 +2910,11 @@ mod imp {
                 assert_eq!(rest, &body[..], "frame {pts_ns}");
                 (matched, pose)
             };
+            assert_eq!(
+                seal(10),
+                (true, Some(pose_of(1))),
+                "newer frames are with the encoder"
+            );
             assert_eq!(seal(12), (true, Some(pose_of(3))));
             assert_eq!(
                 seal(12),
@@ -3227,6 +3244,7 @@ mod imp {
                     vsync_to_photons_ns: 0,
                     ipd_m: 0.064,
                     projection: [[-1.0, 1.0, -1.0, 1.0]; 2],
+                    strongest_shape: FLAT,
                 },
                 fourcc: pf_vr::proto::XB24,
                 pool: PoolKind::Memfd,
@@ -4077,6 +4095,7 @@ mod imp {
                 refresh_mhz: vec![90_000],
                 peak_over_sdr_white: 1.0,
                 gaze: false,
+                strongest_shape: FLAT,
             };
             let mode = punktfunk_core::Mode {
                 width: 128,
@@ -4351,6 +4370,7 @@ mod imp {
                 refresh_mhz: vec![90_000],
                 peak_over_sdr_white: 1.0,
                 gaze: false,
+                strongest_shape: FLAT,
             };
             let open = |stop: &Arc<AtomicBool>| {
                 let holder = VrHolder {
@@ -4577,6 +4597,7 @@ mod imp {
                 refresh_mhz: vec![90_000],
                 peak_over_sdr_white: 1.0,
                 gaze: false,
+                strongest_shape: FLAT,
             };
             let open = || {
                 let holder = VrHolder {
