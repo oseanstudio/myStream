@@ -8,6 +8,7 @@ use crate::screens::{ConnectIntent, Nav, ProfileAsk, Screen, Seated};
 use pf_client_core::connect::{ConnectAttempt, ConnectOutcome, ExitRoute, HostTarget};
 use pf_client_core::console::OverlayAction;
 use pf_client_core::library::LocalLaunch;
+use pf_client_core::menu_nav::MenuPulse;
 use pf_client_core::profiles::{
     self, seat_gate, Ask, ListedProfile, ProfilePick, Relisted, SeatGate, UnlockNeed,
 };
@@ -400,7 +401,11 @@ impl Shell {
         ) {
             return self.session_over(said.as_deref());
         }
-        let line = pf_l10n::client::dial_connect_failed(said.unwrap_or_default());
+        let line = match &outcome {
+            // It says what to do on its own.
+            ConnectOutcome::JoinFailed { msg, .. } => msg.clone(),
+            _ => pf_l10n::client::dial_connect_failed(said.unwrap_or_default()),
+        };
         match (route, intent) {
             (ExitRoute::RedialProfile { .. }, Some(intent)) if !streamed => {
                 if let Some(ask) = self.ask_of(&intent) {
@@ -451,6 +456,7 @@ impl Shell {
         }
         let ask = crate::screens::prompt::PromptScreen::second_stream(&playing);
         self.apply_nav(Nav::Push(Box::new(Screen::Prompt(ask))));
+        self.cue(MenuPulse::Fail);
         true
     }
 
@@ -699,7 +705,7 @@ impl Shell {
             if let Some(l) = self.connect.launching_mut() {
                 l.failed = Some(why);
             }
-            return;
+            return self.cue(MenuPulse::Fail);
         }
         let fresh = reads > l.base_gen;
         let download = fresh
@@ -732,7 +738,7 @@ impl Shell {
             if let Some(l) = self.connect.launching_mut() {
                 l.failed = Some(why);
             }
-            return;
+            return self.cue(MenuPulse::Fail);
         }
         let done = match word {
             // Both handled above, once they run out of patience.
@@ -815,7 +821,10 @@ impl Shell {
     /// a watch says it as a toast and ends.
     fn local_failed(&mut self, why: String) {
         match &mut self.connect {
-            Connect::Launching(l) => l.failed = Some(why),
+            Connect::Launching(l) => {
+                l.failed = Some(why);
+                self.cue(MenuPulse::Fail);
+            }
             Connect::Watching(_) => {
                 self.connect = Connect::Idle;
                 self.show_toast_kind(why, ToastKind::Error);
@@ -1144,7 +1153,7 @@ impl Shell {
     /// offer who plays. One ask per host at a time; an ask already waited on covers it.
     pub(super) fn ask_profiles(&mut self, host: &HostRow) {
         let fp = &host.fp_hex;
-        if !self.profiles.asks() || !host.paired || fp.is_empty() || self.waits_on_profiles(fp) {
+        if !self.profiles.asks() || !host.answers() || fp.is_empty() || self.waits_on_profiles(fp) {
             return;
         }
         if self.profiles.ask(fp) {
@@ -1177,7 +1186,7 @@ impl Shell {
             crate::widgets::avatar::offer_picture(url, bytes);
         }
         crate::widgets::avatar::adopt_pictures();
-        for h in self.hosts.iter().filter(|h| h.paired) {
+        for h in self.hosts.iter().filter(|h| h.answers()) {
             for url in self.profiles.pictures_to_ask(h) {
                 self.bus.send(ConsoleCmd::FetchAvatar {
                     addr: h.addr.clone(),
@@ -1303,6 +1312,9 @@ impl Shell {
     /// The prompt for `intent`'s profile, `error` under its field: its PIN where its box lists
     /// it locked, else its password.
     pub(super) fn prompt_unlock(&mut self, intent: ConnectIntent, error: Option<String>) {
+        if error.is_some() {
+            self.cue(MenuPulse::Fail);
+        }
         let id = intent.profile.clone().unwrap_or_default();
         let row = self.listed_row(&intent);
         let pin = row.is_some_and(|p| p.unlock.pin());

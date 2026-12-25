@@ -156,6 +156,8 @@ enum OnOk<'h> {
     Pair(&'h HostRow),
     /// This device's own host has nothing to stream: OK opens its games.
     Games,
+    /// The host's invite ended, so nothing connects: its details remove it.
+    Details(&'h HostRow),
     /// Wake first; the overlay connects once the host answers.
     WakeConnect(&'h HostRow),
     /// Dial even when the pips say offline: a routed or VPN host can miss mDNS and still
@@ -170,6 +172,7 @@ fn on_ok<'h>(slot: &Slot<'h>) -> OnOk<'h> {
         Slot::Update => OnOk::Update,
         Slot::Host(h) if !h.paired => OnOk::Pair(h),
         Slot::Host(h) if h.local => OnOk::Games,
+        Slot::Host(h) if h.invite_ended == Some(true) => OnOk::Details(h),
         Slot::Host(h) if h.wakes_on_ok() => OnOk::WakeConnect(h),
         Slot::Host(h) => OnOk::Connect(h),
     }
@@ -520,7 +523,7 @@ impl ScreenView for HomeScreen {
             let up = ev == MenuEvent::Move(MenuDir::Up) && shelf.at_top();
             if up || ev == MenuEvent::Back {
                 self.go_up(up);
-                return Some(MenuPulse::Move);
+                return Some(if up { MenuPulse::Move } else { MenuPulse::Back });
             }
             return shelf.menu(ev, ctx, fx);
         }
@@ -540,9 +543,13 @@ impl ScreenView for HomeScreen {
                 MenuEvent::Move(MenuDir::Left | MenuDir::Right) => {
                     return Some(MenuPulse::Boundary)
                 }
-                MenuEvent::Move(MenuDir::Up) | MenuEvent::Back => {
+                MenuEvent::Move(MenuDir::Up) => {
                     self.verb = None;
                     return Some(MenuPulse::Move);
+                }
+                MenuEvent::Back => {
+                    self.verb = None;
+                    return Some(MenuPulse::Back);
                 }
                 MenuEvent::Move(MenuDir::Down) => return self.go_below(ctx.hosts),
                 MenuEvent::Confirm => {
@@ -578,6 +585,7 @@ impl ScreenView for HomeScreen {
                         super::pair::Offer::Any,
                     ))),
                     OnOk::Games => fx.tab = Some(crate::shell::Tab::Games),
+                    OnOk::Details(h) => fx.push(Screen::CardMenu(CardMenu::host_details(h))),
                     OnOk::WakeConnect(h) => fx.cmds.push(ConsoleCmd::wake(&h.key, true)),
                     OnOk::Connect(h) => {
                         fx.connect = Some(ConnectIntent::to_host(h, None));
@@ -647,6 +655,7 @@ impl ScreenView for HomeScreen {
                         ..p
                     };
                     shelf.pointer(take_focus, ctx, fx);
+                    fx.cue = Some(MenuPulse::Move);
                     return true;
                 }
             }
@@ -665,7 +674,7 @@ impl ScreenView for HomeScreen {
             self.verb = Some(i);
             return match p.kind {
                 PointerKind::Press => {
-                    self.menu(MenuEvent::Confirm, ctx, fx);
+                    fx.cue = self.menu(MenuEvent::Confirm, ctx, fx);
                     true
                 }
                 PointerKind::Move => moved,
@@ -675,7 +684,7 @@ impl ScreenView for HomeScreen {
         let len = self.keys.len();
         match p.kind {
             PointerKind::Scroll { up } => {
-                self.step(if up { -1 } else { 1 }, len, false);
+                fx.cue = self.step(if up { -1 } else { 1 }, len, false);
                 true
             }
             // Hover focuses, so the press that follows is the one that OPENS the card rather
@@ -692,12 +701,13 @@ impl ScreenView for HomeScreen {
             PointerKind::Press => match self.pick(p, len) {
                 Some(i) if i == self.cursor as usize => {
                     self.verb = None;
-                    self.menu(MenuEvent::Confirm, ctx, fx);
+                    fx.cue = self.menu(MenuEvent::Confirm, ctx, fx);
                     true
                 }
                 Some(i) => {
                     self.cursor = i as i32;
                     self.verb = None;
+                    fx.cue = Some(MenuPulse::Move);
                     true
                 }
                 None => false,
@@ -755,6 +765,7 @@ impl ScreenView for HomeScreen {
             OnOk::Update => pf_l10n::client::appupdate_show(),
             OnOk::Pair(_) => pf_l10n::console::console_card_pair(),
             OnOk::Games => pf_l10n::console::console_verb_games(),
+            OnOk::Details(_) => pf_l10n::console::console_verb_details(),
             OnOk::WakeConnect(_) => pf_l10n::console::console_hint_wake_connect(),
             OnOk::Connect(_) => pf_l10n::common::common_connect(),
         };
@@ -1276,6 +1287,9 @@ fn playing_side(ctx: &Ctx, h: &HostRow) -> Option<&'static str> {
 /// Home never draws over a stream, so there is no session phase. The row's `paired` stands
 /// for the pin: the console has no first-use trust, so a card that is not paired pairs on OK.
 fn host_status(h: &HostRow) -> Status {
+    if let Some(ended) = h.invite_ended {
+        return Status::of_invite(ended);
+    }
     Status::from_parts(h.online, h.paired, h.wakes_on_ok(), &h.running, h.local)
 }
 
@@ -1310,6 +1324,7 @@ fn is_default(h: &HostRow, default: Option<&str>) -> bool {
 /// What stands where the games would when the focused card has none to show.
 fn no_games(slot: &Slot<'_>) -> Option<String> {
     Some(match slot {
+        Slot::Host(h) if h.invite_ended.is_some() => return None,
         Slot::Host(h) if !h.paired => pf_l10n::console::console_home_pair_for_games_body(&h.name),
         Slot::Host(h) if !h.online && h.can_wake => {
             pf_l10n::console::console_home_asleep_body(&h.name)

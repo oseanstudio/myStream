@@ -68,11 +68,11 @@ fn retry_id() -> Id {
     Id::new("profile-retry", 0)
 }
 
-/// The hosts a Games tab can show: each paired, saved host's own card.
+/// The hosts a Games tab can show: the own card of each saved host that lists its games.
 pub(crate) fn paired_hosts(hosts: &[HostRow]) -> impl Iterator<Item = &HostRow> {
     hosts
         .iter()
-        .filter(|h| h.paired && h.saved && h.pin.is_none())
+        .filter(|h| h.answers() && h.saved && h.pin.is_none())
 }
 
 /// What each paired host listed of its profiles this run, by fingerprint, and the profile
@@ -122,7 +122,7 @@ impl ProfileBook {
     /// remembers one.
     pub(crate) fn choice(&self, h: &HostRow) -> bool {
         !self.silent
-            && h.paired
+            && h.answers()
             && (h.remembered().is_some() || self.listed(&h.fp_hex).is_some_and(|l| l.len() > 1))
     }
 
@@ -456,7 +456,7 @@ impl ProfilesScreen {
         let i = match self.focus {
             Focus::Remember => {
                 self.remember = !self.remember;
-                return Some(MenuPulse::Confirm);
+                return Some(MenuPulse::Toggle(self.remember));
             }
             Focus::Host(i) => {
                 fx.shelf = Some(paired_hosts(ctx.hosts).nth(i)?.clone());
@@ -672,11 +672,12 @@ impl ScreenView for ProfilesScreen {
             PointerKind::Press => match hit {
                 Some(f) if f == self.focus || f == Focus::Remember => {
                     self.focus = f;
-                    self.act(ctx, fx);
+                    fx.cue = self.act(ctx, fx).or(Some(MenuPulse::Boundary));
                     true
                 }
                 Some(f) => {
                     self.focus_on(f, ctx, fx);
+                    fx.cue = Some(MenuPulse::Move);
                     true
                 }
                 None => false,
