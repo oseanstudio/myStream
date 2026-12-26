@@ -141,6 +141,16 @@ game (
 )
 `;
 
+const ESRB_DAT = `game (
+	comment "Chrono Trigger (USA)"
+	esrb_rating "KA"
+)
+game (
+	comment "Homebrew (USA)"
+	esrb_rating "NOT RATED"
+)
+`;
+
 const fetcherFor =
 	(files: Record<string, string>): DatFetcher =>
 	async (dir, system) =>
@@ -164,6 +174,7 @@ describe("libretro-database", () => {
 				[`maxusers/${SNES}`]: MAXUSERS_DAT,
 				[`genre/${SNES}`]: GENRE_DAT,
 				[`releaseyear/${SNES}`]: YEAR_DAT,
+				[`esrb/${SNES}`]: ESRB_DAT,
 			}),
 		);
 		expect(
@@ -173,7 +184,9 @@ describe("libretro-database", () => {
 			genres: ["Role-Playing", "Adventure"],
 			release_year: 1995,
 			players: 1,
+			age_ratings: ["ESRB E"],
 		});
+		expect(await db.lookup(SNES, parseNoIntro("Homebrew (USA)"))).toBeNull();
 		expect(await db.lookup(SNES, parseNoIntro("Broken (USA)"))).toBeNull();
 		expect(
 			await db.lookup("Sony - PlayStation 3", parseNoIntro("X")),

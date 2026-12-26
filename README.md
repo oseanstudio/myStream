@@ -2,7 +2,7 @@
 
 An Art & Metadata source for the [punktfunk](https://git.unom.io/unom/punktfunk) host: box art from
 [libretro-thumbnails](https://github.com/libretro-thumbnails) and developer, publisher, genres, release
-year and players from [libretro-database](https://github.com/libretro/libretro-database) for the
+year, players and ESRB rating from [libretro-database](https://github.com/libretro/libretro-database) for the
 games [ROM Manager](https://git.unom.io/unom/punktfunk-plugin-rom-manager) lists. No key, no
 account.
 
