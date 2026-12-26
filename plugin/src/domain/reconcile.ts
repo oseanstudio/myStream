@@ -304,7 +304,7 @@ export const computeDesired = (params: {
 		// Built mutable, collected as the (readonly) wire type.
 		const entry: {
 			-readonly [K in keyof ProviderEntry]: ProviderEntry[K];
-		} = {
+		} & { age_ratings?: ReadonlyArray<string> } = {
 			external_id: p.externalId,
 			title,
 			// The entry names an emulator and a game (or the `custom` template); the host checks
@@ -332,6 +332,8 @@ export const computeDesired = (params: {
 		if (remote?.releaseYear) entry.release_year = remote.releaseYear;
 		if (remote?.genres) entry.genres = [...remote.genres];
 		if (remote?.players) entry.players = remote.players;
+		// A host that knows no ratings ignores them.
+		if (remote?.ageRatings) entry.age_ratings = remote.ageRatings;
 
 		const ids = { ...matchIds(p), ...remote?.ids };
 		if (Object.keys(ids).length > 0) entry.ids = ids;

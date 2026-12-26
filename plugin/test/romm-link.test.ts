@@ -171,4 +171,84 @@ describe("listing a server", () => {
 		);
 		expect(calls.filter((c) => c.startsWith("/api/roms/")).length).toBe(1);
 	});
+
+	describe("age ratings", () => {
+		/** A server with one title, rated `metadatum` for short and `igdb` in full. */
+		const rated = (base: string, igdb: unknown, status = 200) => {
+			const calls: string[] = [];
+			const at = { updated: "2026-01-01T00:00:00+00:00" };
+			const cache = store({});
+			const conf = resolveConfig({
+				sources: [
+					{
+						kind: "romm",
+						url: base,
+						token: "rmm_x",
+						downloadFolder: "/tmp/dl",
+					},
+				],
+			});
+			const fetchImpl = (async (input: string | URL | Request) => {
+				const url = new URL(String(input));
+				const full = url.searchParams.get("with_provider_metadata") === "true";
+				if (full) calls.push(url.search);
+				if (full && status !== 200) return new Response("no", { status });
+				const body = url.pathname.endsWith("/platforms")
+					? [{ id: 1, slug: "psp", fs_slug: "psp" }]
+					: {
+							total: 1,
+							items: [
+								{
+									id: 2,
+									fs_name: "Ridge Racer 2.iso",
+									platform_id: 1,
+									platform_slug: "psp",
+									platform_fs_slug: "psp",
+									updated_at: at.updated,
+									has_simple_single_file: true,
+									metadatum: { age_ratings: ["12"] },
+									igdb_metadata: full ? igdb : null,
+								},
+							],
+						};
+				return new Response(JSON.stringify(body), {
+					headers: { "content-type": "application/json" },
+				});
+			}) as typeof fetch;
+			const scan = async () => {
+				const out = await Effect.runPromise(
+					scanRomm(conf, cache, registryWith(), fetchImpl),
+				);
+				expect(out.candidates).toHaveLength(1);
+				return out.candidates[0]?.remote?.ageRatings;
+			};
+			return { calls, at, scan };
+		};
+
+		test("a rated title is asked about once, and again when it changes", async () => {
+			const s = rated("https://a.lan", {
+				age_ratings: [{ category: "PEGI", rating: "12" }],
+			});
+			expect(await s.scan()).toEqual(["PEGI 12"]);
+			expect(await s.scan()).toEqual(["PEGI 12"]);
+			expect(s.calls).toHaveLength(1);
+			s.at.updated = "2026-02-01T00:00:00+00:00";
+			expect(await s.scan()).toEqual(["PEGI 12"]);
+			expect(s.calls).toHaveLength(2);
+		});
+
+		test("a rating no known board gave isn't asked about again", async () => {
+			const s = rated("https://b.lan", null);
+			expect(await s.scan()).toBeUndefined();
+			expect(await s.scan()).toBeUndefined();
+			expect(s.calls).toHaveLength(1);
+		});
+
+		test("a server that can't answer still lists the title, asked once", async () => {
+			const s = rated("https://c.lan", null, 400);
+			expect(await s.scan()).toBeUndefined();
+			expect(await s.scan()).toBeUndefined();
+			expect(s.calls).toHaveLength(1);
+		});
+	});
 });

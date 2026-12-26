@@ -81,6 +81,48 @@ export const ready = (
 /** How many titles' file lists are asked for at once. */
 const DETAILS_AT_ONCE = 4;
 
+/** Platforms whose ratings didn't load in this process: asked again after a restart. */
+const ratingsFailed = new Set<string>();
+
+/**
+ * `roms` with their age ratings. RomM names the board of a rating only in its providers' data, so
+ * a platform holding a rated title that is new or changed is listed once more with it. The cache
+ * answers for every other title; `[]` there is a title no known board rated.
+ */
+const withAgeRatings = (
+	client: RommClient,
+	server: string,
+	roms: ReadonlyArray<Rom>,
+	before: ReadonlyMap<number, Rom>,
+): Effect.Effect<ReadonlyArray<Rom>> =>
+	Effect.gen(function* () {
+		const known = roms.map((rom) => {
+			const had = before.get(rom.id);
+			return rom.age_ratings || had?.updated_at !== rom.updated_at
+				? rom
+				: { ...rom, age_ratings: had?.age_ratings };
+		});
+		const keyOf = (platform: number) => `${server}/${platform}`;
+		const open = new Set(
+			known
+				.filter((x) => !x.age_ratings && x.metadatum?.age_ratings?.length)
+				.map((x) => x.platform_id)
+				.filter((id) => !ratingsFailed.has(keyOf(id))),
+		);
+		const ages = new Map<number, ReadonlyArray<string>>();
+		for (const platform of open) {
+			const full = yield* Effect.tryPromise(() =>
+				client.roms([platform], true),
+			).pipe(Effect.orElseSucceed(() => undefined));
+			if (!full) ratingsFailed.add(keyOf(platform));
+			for (const rom of full ?? []) ages.set(rom.id, rom.age_ratings ?? []);
+		}
+		return known.map((rom) => {
+			const found = ages.get(rom.id);
+			return found ? { ...rom, age_ratings: found } : rom;
+		});
+	});
+
 export const scanRomm = (
 	config: Config,
 	cache: CacheLike,
@@ -128,7 +170,7 @@ export const scanRomm = (
 					((yield* cache.get).romm?.[r.key]?.roms ?? []).map((x) => [x.id, x]),
 				);
 				roms = yield* Effect.forEach(
-					fetched.success.roms,
+					yield* withAgeRatings(client, r.key, fetched.success.roms, before),
 					(rom) => {
 						if (onDisk.has(rom.id) || rom.has_simple_single_file === true) {
 							return Effect.succeed(rom);

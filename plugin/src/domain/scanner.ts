@@ -36,6 +36,8 @@ export interface RemoteTitle {
 	releaseYear?: number;
 	genres?: string[];
 	players?: number;
+	/** As the host names them, `PEGI 12`. */
+	ageRatings?: string[];
 	region?: string;
 	art?: { portrait?: string; hero?: string };
 	/** Whether its files are in the download folder yet, for the host's install and remove. */
