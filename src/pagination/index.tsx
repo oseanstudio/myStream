@@ -147,9 +147,11 @@ export const LoadMore: FC<{
 				type="button"
 				variant="outline"
 				size="sm"
-				disabled={busy}
+				// Not `disabled` while busy: that would drop the keyboard's place in the list.
+				aria-disabled={busy || undefined}
 				aria-busy={busy || undefined}
-				onClick={onMore}
+				className={busy ? "opacity-50!" : undefined}
+				onClick={busy ? undefined : onMore}
 			>
 				{busy && <Spinner className="size-4" aria-hidden />}
 				{label}
