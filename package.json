@@ -116,6 +116,10 @@
 			"types": "./dist/segmented/index.d.mts",
 			"default": "./dist/segmented/index.mjs"
 		},
+		"./select": {
+			"types": "./dist/select/index.d.mts",
+			"default": "./dist/select/index.mjs"
+		},
 		"./settings": {
 			"types": "./dist/settings/index.d.mts",
 			"default": "./dist/settings/index.mjs"

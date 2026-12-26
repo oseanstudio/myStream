@@ -33,6 +33,7 @@ export default defineConfig({
 		"problem/index": "./src/problem/index.tsx",
 		"query-state/index": "./src/query-state/index.tsx",
 		"segmented/index": "./src/segmented/index.tsx",
+		"select/index": "./src/select/index.tsx",
 		"settings/index": "./src/settings/index.tsx",
 		"sortable-list/index": "./src/sortable-list/index.tsx",
 		"stagger/index": "./src/stagger/index.tsx",
