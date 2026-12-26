@@ -145,6 +145,11 @@ The plugin's own SPA can't load a `C:\…\cover.jpg` either, so it fetches cover
 `GET /api/art?path=…` — which serves **only** paths the currently-ingested export references. It is
 an allow-list lookup, not an arbitrary file read.
 
+## Age ratings
+
+The PEGI, ESRB and USK ratings a game has in Playnite come along, so the host can filter by them and
+hold a profile to an age limit. Needs exporter 0.8.0+.
+
 ## Filters
 
 | Key                     | Default | Meaning                                                        |

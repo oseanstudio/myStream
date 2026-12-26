@@ -74,6 +74,8 @@ export const ExportedGame = Schema.Struct({
 	developers: withDefault(Schema.Array(Schema.String), []),
 	publishers: withDefault(Schema.Array(Schema.String), []),
 	genres: withDefault(Schema.Array(Schema.String), []),
+	/** Playnite's age ratings by name (`PEGI 12`). Added with exporter 0.8.0. */
+	ageRatings: withDefault(Schema.Array(Schema.String), []),
 	/** Playnite's categories / features / tags, for the host-side exclude filters. Added with
 	 *  exporter 0.6.0; an older exporter reports none, so those filters simply match nothing. */
 	categories: withDefault(Schema.Array(Schema.String), []),
@@ -94,7 +96,7 @@ export const PlayniteInfo = Schema.Struct({
 export type PlayniteInfo = typeof PlayniteInfo.Type;
 
 /** The exporter released with this plugin (`exporter/extension.yaml`; a test keeps them equal). */
-export const EXPORTER_VERSION = "0.7.0";
+export const EXPORTER_VERSION = "0.8.0";
 
 /** True when Playnite runs an exporter older than {@link EXPORTER_VERSION}, or one that stamps no
  *  version. Numeric per part, so 0.10.0 is newer than 0.9.0. */

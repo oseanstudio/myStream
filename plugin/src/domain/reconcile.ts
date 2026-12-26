@@ -74,6 +74,16 @@ export const platformFor = (
 	return p === undefined ? undefined : /^pc\b/i.test(p) ? "PC" : p;
 };
 
+/**
+ * Playnite's age ratings as the host names them. Playnite takes each name from the store it read,
+ * or from the user, so `ESRB E10` and `pegi 12` both occur. Any other board's is left out.
+ */
+export const ageRatingsFor = (names: ReadonlyArray<string>): string[] =>
+	names.flatMap((name) => {
+		const m = /^(PEGI|ESRB|USK)[\s:_-]*(\S+)$/.exec(name.trim().toUpperCase());
+		return m ? [`${m[1]} ${m[2] === "E10" ? "E10+" : m[2]}`] : [];
+	});
+
 /** The entry's metadata from Playnite's own fields; absent ones stay absent. */
 export const metaFor = (
 	g: ExportedGame,
@@ -91,6 +101,7 @@ export const metaFor = (
 	const publisher = g.publishers.join(", ");
 	const description = trimmed(g.description);
 	const year = g.releaseYear ?? 0;
+	const ages = ageRatingsFor(g.ageRatings);
 	return {
 		...(platform ? { platform } : {}),
 		...(developer ? { developer } : {}),
@@ -98,6 +109,8 @@ export const metaFor = (
 		...(year > 1970 ? { release_year: year } : {}),
 		...(g.genres.length > 0 ? { genres: g.genres } : {}),
 		...(description ? { description } : {}),
+		// A host that knows no ratings ignores them.
+		...(ages.length > 0 ? { age_ratings: ages } : {}),
 	};
 };
 

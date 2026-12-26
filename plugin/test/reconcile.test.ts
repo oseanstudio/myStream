@@ -27,6 +27,7 @@ const game = (over: Partial<ExportedGame>): ExportedGame => ({
 	developers: [],
 	publishers: [],
 	genres: [],
+	ageRatings: [],
 	categories: [],
 	features: [],
 	tags: [],

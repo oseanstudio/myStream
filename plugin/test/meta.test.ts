@@ -1,7 +1,11 @@
 // The metadata an entry takes from Playnite's own fields.
 import { describe, expect, test } from "bun:test";
 import type { ExportedGame } from "@playnite/contract";
-import { metaFor, platformFor } from "../src/domain/reconcile.js";
+import {
+	ageRatingsFor,
+	metaFor,
+	platformFor,
+} from "../src/domain/reconcile.js";
 
 const game = (over: Partial<ExportedGame>): ExportedGame => ({
 	id: "3f2504e0-4f89-11d3-9a0c-0305e82c3301",
@@ -19,6 +23,7 @@ const game = (over: Partial<ExportedGame>): ExportedGame => ({
 	developers: [],
 	publishers: [],
 	genres: [],
+	ageRatings: [],
 	categories: [],
 	features: [],
 	tags: [],
@@ -46,6 +51,7 @@ describe("metadata", () => {
 					developers: ["Supergiant Games"],
 					publishers: ["Supergiant Games"],
 					genres: ["Action", "Roguelike"],
+					ageRatings: ["PEGI 12"],
 					releaseYear: 2020,
 					description: " Defy the god of the dead. ",
 				}),
@@ -57,7 +63,14 @@ describe("metadata", () => {
 			release_year: 2020,
 			genres: ["Action", "Roguelike"],
 			description: "Defy the god of the dead.",
-		});
+			age_ratings: ["PEGI 12"],
+		} as ReturnType<typeof metaFor>);
+	});
+
+	test("age ratings by the host's names, other boards left out", () => {
+		expect(
+			ageRatingsFor(["PEGI 18", "ESRB E10", "usk 6", "CERO B", "Kids", ""]),
+		).toEqual(["PEGI 18", "ESRB E10+", "USK 6"]);
 	});
 
 	test("an older exporter's game carries none", () => {
