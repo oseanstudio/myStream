@@ -21,8 +21,8 @@ const tmp = (prefix: string) => fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 const writeDb = (
 	columns: string[],
 	rows: (string | number | null)[][],
+	file = path.join(tmp("pf-amazon-"), "GameInstallInfo.sqlite"),
 ): string => {
-	const file = path.join(tmp("pf-amazon-"), "GameInstallInfo.sqlite");
 	const db = new Database(file, { create: true });
 	db.run(`CREATE TABLE DbSet (${columns.join(", ")})`);
 	const insert = db.prepare(
@@ -232,4 +232,50 @@ test("the launcher tile is on unless switched off", () => {
 	const [tile] = launcherEntries({});
 	expect(tile?.role).toBe("launcher");
 	expect(tile?.launch).toEqual({ kind: "launcher_ui", value: "amazon" });
+});
+
+describe("age ratings", () => {
+	test("come from the product database beside the install one", () => {
+		const dir = tmp("pf-amazon-game-");
+		const db = writeDb(FULL, [
+			["amzn1.adg.product.aaaa", "Alpha", dir, 1, null],
+			["amzn1.adg.product.bbbb", "Beta", dir, 1, null],
+		]);
+		writeDb(
+			[
+				"ProductIdStr TEXT",
+				"EsrbRating TEXT",
+				"PegiRating TEXT",
+				"UskRating TEXT",
+			],
+			[
+				[
+					"amzn1.adg.product.aaaa",
+					"everyone_10_plus",
+					"ages_7_and_over",
+					"SIX",
+				],
+				["amzn1.adg.product.bbbb", "rating_pending", "to_be_announced", null],
+			],
+			path.join(path.dirname(db), "GameProductInfo.sqlite"),
+		);
+		const [alpha, beta] = scanDatabase(db) ?? [];
+		expect(alpha).toMatchObject({
+			age_ratings: ["ESRB E10+", "PEGI 7", "USK 6"],
+		});
+		expect(beta).not.toHaveProperty("age_ratings");
+	});
+
+	test("a product database with other columns costs only the ratings", () => {
+		const dir = tmp("pf-amazon-game-");
+		const db = writeDb(FULL, [
+			["amzn1.adg.product.aaaa", "Alpha", dir, 1, null],
+		]);
+		writeDb(
+			["ProductIdStr TEXT"],
+			[["amzn1.adg.product.aaaa"]],
+			path.join(path.dirname(db), "GameProductInfo.sqlite"),
+		);
+		expect(scanDatabase(db)?.map((e) => e.title)).toEqual(["Alpha"]);
+	});
 });
