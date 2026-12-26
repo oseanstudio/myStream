@@ -29,9 +29,11 @@ export const Sizes: Story = {
 	render: () => (
 		<div className="flex items-end gap-3">
 			<Avatar name="Ada Lovelace" size="sm" />
+			<Avatar name="Ada Lovelace" size="md" />
 			<Avatar name="Ada Lovelace" />
 			<Avatar name="Ada Lovelace" size="lg" />
 			<Avatar name="Ada Lovelace" size="sm" src={PICTURE} />
+			<Avatar name="Ada Lovelace" size="md" src={PICTURE} />
 			<Avatar name="Ada Lovelace" src={PICTURE} />
 			<Avatar name="Ada Lovelace" size="lg" src={PICTURE} />
 		</div>

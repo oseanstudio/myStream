@@ -10,4 +10,13 @@ describe("Avatar", () => {
 		);
 		expect(html).toContain('referrerPolicy="no-referrer"');
 	});
+
+	test("`md` is 32 px, and a class still wins over the size", () => {
+		const html = (className?: string) =>
+			renderToStaticMarkup(
+				<Avatar name="Ada Lovelace" size="md" className={className} />,
+			);
+		expect(html()).toContain("size-8");
+		expect(html("size-16")).not.toContain("size-8");
+	});
 });

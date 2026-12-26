@@ -22,6 +22,9 @@ The defaults stay as they are; these switch a correction on where a page wants i
 `CardHeader`, `CardTitle`, `CardDescription`, `CardContent` (`flush` for full bleed) and
 `CardFooter` own a card's inset; put them in a card with `padding={false}`.
 
+`Avatar` comes in 28, 32, 36 and 48 px (`size` `sm`, `md`, `default`, `lg`) and sends no referrer to
+the host of the picture.
+
 `@unom/app-ui` turns these on for the unom apps, and `@unom/style/static/theme.css` is the theme
 they assume.
 
