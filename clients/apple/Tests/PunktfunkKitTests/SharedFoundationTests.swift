@@ -272,6 +272,21 @@ final class SharedFoundationTests: XCTestCase {
         for testCase in file.cases + file.rollover + file.invite { try assertVector(testCase) }
     }
 
+    /// The website's address of an invite is one more way to write the app's link: every shared
+    /// case parses, or is refused, the same.
+    func testAnInvitesWebAddressParsesAsTheAppsLink() throws {
+        let file = try JSONDecoder().decode(VectorFile.self, from: Data(contentsOf: Self.vectorFileURL))
+        let app = "punktfunk://invite/"
+        let cases = file.invite.filter { $0.url.hasPrefix(app) }
+        XCTAssertGreaterThanOrEqual(cases.count, 30)
+        for row in cases {
+            try assertVector(VectorFile.Case(
+                name: "web \(row.name)",
+                url: "https://punktfunk.unom.io/invite#" + row.url.dropFirst(app.count),
+                error: row.error, emit: row.emit, expect: row.expect))
+        }
+    }
+
     func testDeepLinkForHostVectors() throws {
         let file = try JSONDecoder().decode(VectorFile.self, from: Data(contentsOf: Self.vectorFileURL))
         XCTAssertFalse(file.for_host.isEmpty)
@@ -881,6 +896,35 @@ final class SharedFoundationTests: XCTestCase {
         XCTAssertEqual(pinned.presetName, "Game")
         let plain = EffectiveSettings.resolve(host: host, launch: "halo", catalog: catalog)
         XCTAssertEqual(plain.presetName, "Work")
+    }
+
+    /// Binding a title touches that title only, and clearing the last binding drops the key from
+    /// the saved JSON.
+    func testBindGamePresetAddsReplacesAndClears() throws {
+        let catalog = PresetCatalog(presets: [
+            StreamPreset(name: "Game", id: "111111111111"),
+            StreamPreset(name: "Work", id: "222222222222"),
+        ])
+        var host = StoredHost(name: "Desk", address: "10.0.0.1")
+        host.presetID = "111111111111"
+        host.bindGamePreset("halo", presetID: nil)
+        XCTAssertNil(host.gamePresets, "clearing an unbound title stores nothing")
+
+        host.bindGamePreset("halo", presetID: "111111111111")
+        host.bindGamePreset("halo", presetID: "222222222222")
+        host.bindGamePreset("doom", presetID: "111111111111")
+        XCTAssertEqual(host.gamePresets, ["halo": "222222222222", "doom": "111111111111"])
+        XCTAssertEqual(
+            EffectiveSettings.resolve(host: host, launch: "halo", catalog: catalog).presetName, "Work")
+
+        host.bindGamePreset("halo", presetID: nil)
+        XCTAssertEqual(host.gamePresets, ["doom": "111111111111"])
+        XCTAssertEqual(
+            EffectiveSettings.resolve(host: host, launch: "halo", catalog: catalog).presetName, "Game",
+            "a cleared title streams with the host's preset")
+        host.bindGamePreset("doom", presetID: nil)
+        let json = String(decoding: try JSONEncoder().encode(host), as: UTF8.self)
+        XCTAssertFalse(json.contains("gamePresets"))
     }
 
     /// The accent is a plain `#RRGGBB` string in the catalog — the palette is what this client

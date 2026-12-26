@@ -83,7 +83,8 @@ faces the network, pairs devices and sends each player to their seat. It never s
 **The desk**: the physical machine's own screen, keyboard and controllers. "At the desk" means
 logged in there. For a VR session, **the desk's picture** is what the desktop session shows: the
 picture of the running gamescope, that of the display kept for SteamVR, or on a desktop with
-monitors that of the monitor the game's window is on, else of the primary monitor.
+monitors that of the monitor the game's window is on, else of the primary monitor. A device
+**joins the desk** when it streams the desk's monitor because nothing else gives it a screen.
 
 **Contract**: the environment a seat host is started with, which makes an ordinary host a seat
 host (`pf_paths::seat`).
@@ -255,6 +256,13 @@ picture follows the headset's lens. Both eyes share one shape.
 **Squeeze**: the step in which the VR driver draws the game's picture into the stream with a shape.
 In the middle each of the game's pixels can keep a stream pixel of its own. At the rim many of
 them share one.
+
+**Footprint** (of a stream pixel): the upright rectangle of the game's picture that the squeeze puts
+into that pixel. The pixel gets the mean light of it.
+
+**Named size**: the size of an eye's picture that the VR driver tells SteamVR, which tells games. It
+is larger than the stream's where a shape can keep more of a game's pixels, and the stream's own in
+a flat session.
 
 **Strongest shape**: the largest number the client reads on each axis. The client takes a frame
 whose shape is over it as flat. A client that names none gets flat pictures.

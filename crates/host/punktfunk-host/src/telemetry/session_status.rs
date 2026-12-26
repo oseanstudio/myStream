@@ -316,6 +316,9 @@ pub struct SessionCounters {
     /// Per-minute link health ([`crate::link_health`]). Drained by the control task, not by
     /// the summary: these are window deltas, the rest of this block is session totals.
     pub link: crate::link_health::LinkCounters,
+    /// Per-minute encoder quantizer histogram ([`crate::telemetry::encoder_qp`]). Drained by
+    /// the control task beside `link`.
+    pub encoder_qp: crate::telemetry::encoder_qp::QpCounters,
     /// What the shared-path governor reads and writes for this session.
     pub share: AbrShare,
 }
@@ -333,6 +336,7 @@ impl SessionCounters {
         ] {
             c.store(0, Ordering::Relaxed);
         }
+        self.encoder_qp.reset();
     }
 
     /// One motion arrival. `stalled` is [`crate::native::motion_cadence`]'s own verdict, so
@@ -453,6 +457,8 @@ pub struct SessionSnapshot {
     pub hdr: bool,
     /// Sharing another session's display rather than owning one.
     pub join: bool,
+    /// The description of the host monitor it streams. `None` = a virtual display.
+    pub monitor: Option<String>,
     pub muted: bool,
     /// Live `GRANT_*` mask, after any per-session re-point.
     pub grants: u32,
@@ -833,6 +839,7 @@ pub fn snapshot() -> Vec<SessionSnapshot> {
                 client: s.client.clone(),
                 hdr: s.hdr,
                 join: s.join,
+                monitor: crate::vdisplay::streamed_to(s.controls.fingerprint.as_deref()),
                 muted: s.controls.muted.load(Ordering::SeqCst),
                 grants: s.controls.grants.load(Ordering::Relaxed),
                 uptime_s: s.started.elapsed().as_secs(),
