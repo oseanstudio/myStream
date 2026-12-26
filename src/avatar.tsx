@@ -30,7 +30,10 @@ function initialsOf(name: string): string {
 		.toLocaleUpperCase();
 }
 
-/** A person or an organisation as a round picture, or as initials where there is none. */
+/**
+ * A person or an organisation as a round picture, or as initials where there is none. The host of
+ * the picture gets no referrer, so it never learns which page showed it.
+ */
 function Avatar({
 	src,
 	name,
@@ -61,6 +64,7 @@ function Avatar({
 				<img
 					src={picture}
 					alt={decorative ? "" : name}
+					referrerPolicy="no-referrer"
 					className="size-full object-cover"
 					onError={() => setFailed(picture)}
 				/>
