@@ -18,12 +18,18 @@ export const plugin = defineMetadataPlugin({
 	title: "Libretro",
 	configSchema: Schema.Struct({}),
 	matching: "exact",
-	// 2: box art comes from the libretro-thumbnails repositories, so a miss the old server gave
-	// is asked again.
-	matcherVersion: 2,
+	// A higher number asks again for every game already looked up. 3 added age ratings.
+	matcherVersion: 3,
 	offers: {
 		art: ["portrait"],
-		meta: ["developer", "publisher", "genres", "release_year", "players"],
+		meta: [
+			"developer",
+			"publisher",
+			"genres",
+			"release_year",
+			"players",
+			"age_ratings",
+		],
 	},
 	match: (entry) => {
 		const key = entry.ids?.libretro;

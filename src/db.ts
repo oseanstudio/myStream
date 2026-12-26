@@ -1,10 +1,12 @@
-// Details from libretro-database: developer, publisher, genres, year and players, keyed by the
-// No-Intro name, one `.dat` per attribute per system. A system's five files are read once and kept.
+// Details from libretro-database: developer, publisher, genres, year, players and the ESRB rating,
+// keyed by the No-Intro name, one `.dat` per attribute per system. A system's files are read once
+// and kept.
 //
 // Folder-shaped platforms (PS3, Wii U, Vita, Xbox 360) have no dat, and no attribute carries a
 // description, so neither comes from here.
 import * as fs from "node:fs";
 import * as nodePath from "node:path";
+import type { AgeRating } from "@punktfunk/plugin-kit";
 import type { NoIntroName } from "./titles.js";
 
 export interface TitleMeta {
@@ -13,6 +15,7 @@ export interface TitleMeta {
 	genres?: string[];
 	release_year?: number;
 	players?: number;
+	age_ratings?: AgeRating[];
 }
 
 /** Attribute directories, and the key each uses inside its file (`maxusers/` holds `users N`). */
@@ -22,6 +25,7 @@ const ATTRIBUTES = [
 	{ dir: "genre", key: "genre" },
 	{ dir: "releaseyear", key: "releaseyear" },
 	{ dir: "maxusers", key: "users" },
+	{ dir: "esrb", key: "esrb_rating" },
 ] as const;
 type AttrDir = (typeof ATTRIBUTES)[number]["dir"];
 
@@ -97,6 +101,16 @@ const splitGenres = (value: string): string[] =>
 		.map((g) => g.trim())
 		.filter(Boolean);
 
+/** The ESRB's own letters; `KA` is what it called `E` before 1998. */
+const ESRB: Readonly<Record<string, AgeRating>> = {
+	KA: "ESRB E",
+	E: "ESRB E",
+	"E10+": "ESRB E10+",
+	T: "ESRB T",
+	M: "ESRB M",
+	AO: "ESRB AO",
+};
+
 export class LibretroDb {
 	/** system → attribute → (name → value); `null` for a system with no dats. In flight shared. */
 	private readonly indexes = new Map<
@@ -156,6 +170,8 @@ export class LibretroDb {
 		if (year >= 1970 && year <= 2100) meta.release_year = year;
 		const players = Number.parseInt(pick("maxusers") ?? "", 10);
 		if (players > 0 && players <= 255) meta.players = players;
+		const esrb = ESRB[pick("esrb") ?? ""];
+		if (esrb) meta.age_ratings = [esrb];
 		return Object.keys(meta).length > 0 ? meta : null;
 	}
 }
