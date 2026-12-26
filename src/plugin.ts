@@ -143,6 +143,8 @@ export const plugin = defineMetadataPlugin({
 	title: "IGDB",
 	configSchema: Config,
 	matching: "search",
+	// A higher number asks again for every game already looked up. 2 added age ratings.
+	matcherVersion: 2,
 	offers: {
 		art: ["portrait", "hero"],
 		meta: [
