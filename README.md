@@ -40,6 +40,10 @@ optional peer `recharts` ^3; an app that imports neither never installs them.
 columns take `phone`, `isEmpty` and `truncate`; `CopyField` takes `multiline`; `Field` gives out
 its label's id; `SettingsGroup` and `SettingsRow` draw with the theme's tokens only.
 
+0.7.0 adds `select`, `api-tokens` and `fill`, and optional parts to `menu`, `page-header`,
+`problem` and `app-shell`. Nothing changes its name or its default. `select`, and with it the page
+sizes of `Pagination`, needs `@unom/ui` 0.12.
+
 ## Subpath exports
 
 - `@unom/app-ui/button`, `/card`, `/badge`, `/dialog` — `@unom/ui`'s primitives with the house
@@ -47,6 +51,8 @@ its label's id; `SettingsGroup` and `SettingsRow` draw with the theme's tokens o
   soft ring and no inset of its own (`CardHeader`, `CardContent` (`flush`), … own it); `Badge`
   defaults to `primary`; `DialogContent` is the surface in its portal and overlay, centred,
   its sections staggered in.
+- `@unom/app-ui/select` — `@unom/ui`'s select with both of its quiet switches on: `SelectTrigger`
+  fills its row (`block={false}` hugs the value) and `SelectItem` highlights with the house wash.
 - `@unom/app-ui/stagger` — `Stagger`, `staggerProps(gap)`, `capped(gap)`, `ROW`, `FADE`,
   `ROW_EXIT`, `CARD_EXIT`, `ROW_GAP`, `STAGGER_GAP`: the house cadence for lists and groups,
   capped at ten siblings.
@@ -56,8 +62,11 @@ its label's id; `SettingsGroup` and `SettingsRow` draw with the theme's tokens o
 - `@unom/app-ui/app-shell` — `<AppShell>`: the sidebar (icon rail from `sm`, full from `lg`),
   the phone's bottom bar with a More list, a skip link and the content column. The app passes
   `nav` as data and `renderLink` for its router; it knows no router itself. `<AppFrame>` is the
-  frame of an app without a sidebar. Sets `--app-bottom-inset` for sticky-bottom blocks.
-- `@unom/app-ui/page-header` — `<PageHeader>`: the `h1`, its hint, actions, a back link, badges.
+  frame of an app without a sidebar: `header`, the page, and a `footer` in line with the header.
+  Sets `--app-bottom-inset` for sticky-bottom blocks.
+- `@unom/app-ui/page-header` — `<PageHeader>`: the `h1`, its hint, actions that wrap, a back link,
+  badges. `entrance={false}` draws it at once, so the server's HTML shows the title; a title still
+  loading keeps its line.
 - `@unom/app-ui/data-table` — `<DataTable<Row>>`: a controlled table for server-driven lists:
   sortable headers, selection with Shift-click ranges and a bulk bar, rows as links, row tone,
   busy rows, a sticky header, a totals row. Columns marked `wide` fold under the first cell on a
@@ -66,14 +75,22 @@ its label's id; `SettingsGroup` and `SettingsRow` draw with the theme's tokens o
   lone dash); `truncate` cuts a column to one line with its text in `title`, and wants a `width`.
   `/table` holds the parts (`WIDE`, `RowDetails`, `MotionTableRow`), `/pagination` the
   `Pagination` and `LoadMore` that go under it, `/filter-bar` the search and filters above it.
-- `@unom/app-ui/menu` — `Menu`, `MenuItem`, `MenuChoice`, `MenuCheck`, `RowMenu`: Radix's
-  dropdown in the house tokens, painting above dialogs.
+- `@unom/app-ui/menu` — `Menu`, `MenuItem`, `MenuChoice`, `MenuCheck`, `MenuGroup`, `RowMenu`:
+  Radix's dropdown in the house tokens, painting above dialogs, in either reading direction.
+  `MenuChoice` takes an `icon`, `tick="end"` for the tick at the option's far side, and
+  `showValue={false}`; `MenuGroup` is a named group between two lines.
 - `@unom/app-ui/field` — `<Field>` (label, hint, error, optional mark wired to one control by a
   render prop), `FieldRow`, `FormSection`. The render prop's second argument holds `labelId`, and
   `useField()` gives it further down, for a group of controls that `aria-labelledby` the label.
 - `@unom/app-ui/callout`, `/description-list`, `/copy`, `/problem` — a tinted notice, a `dl`
   grid, `CopyButton` and `CopyField` (`multiline` wraps a long command in a box with the button
-  in its corner), and the card for a page that cannot show what was asked.
+  in its corner), and the card for a page that cannot show what was asked, its title the `h1`.
+- `@unom/app-ui/fill` — `fill(text, parts)`: a translated sentence with a link or another node in
+  the place of each `{name}`.
+- `@unom/app-ui/api-tokens` — `<ApiTokens>`: a person's API tokens in three cards. A form with name
+  and expiry, the new token shown this once, the list with Revoke, and how to use one. The app
+  passes its query, its bound `QueryState`, `onCreate`, `onRevoke`, a required `onFail`, and every
+  word; `scopes` is a slot in the form. Needs `DialogsProvider`.
 - `@unom/app-ui/segmented` — `<Segmented>`: one of up to four values, every option visible.
 - `@unom/app-ui/combobox` — `<Combobox>`: one value from a list that is given (`options`) or
   asked for (`onSearch(query, signal)`, debounced; an answer that arrives late is dropped and
@@ -142,9 +159,10 @@ bun install
 bun run build      # tsdown → dist/ (esm + d.ts)
 bun run typecheck
 bun run check      # biome
+bun run test       # bun test, files beside each block
 bun run storybook  # dev catalog on port 6012 (@unom/ui uses 6011)
 ```
 
-`dist/` is published (not committed). Releases go to the private Gitea npm
-registry under the `@unom` scope via `bun publish`, after a `chore(release)`
-commit that bumps `version`.
+`dist/` is published (not committed). Releases go to git.unom.io's npm registry, which anyone
+can read, under the `@unom` scope via `bun publish`, after a `chore(release)` commit that bumps
+`version`.
