@@ -9,13 +9,15 @@ type AvatarProps = Omit<React.ComponentProps<"span">, "children"> & {
 	src?: string | null;
 	/** Whose avatar this is: the picture's `alt` and the source of the initials. */
 	name: string;
-	size?: "sm" | "default" | "lg";
+	/** 28, 32, 36 or 48 px; `className` sets any other. */
+	size?: "sm" | "md" | "default" | "lg";
 	/** The name is written beside the avatar, so a screen reader skips the picture. */
 	decorative?: boolean;
 };
 
 const SIZES = {
 	sm: "size-7 text-xs",
+	md: "size-8 text-xs",
 	default: "size-9 text-sm",
 	lg: "size-12 text-base",
 } as const;
@@ -30,7 +32,10 @@ function initialsOf(name: string): string {
 		.toLocaleUpperCase();
 }
 
-/** A person or an organisation as a round picture, or as initials where there is none. */
+/**
+ * A person or an organisation as a round picture, or as initials where there is none. The host of
+ * the picture gets no referrer, so it never learns which page showed it.
+ */
 function Avatar({
 	src,
 	name,
@@ -61,6 +66,7 @@ function Avatar({
 				<img
 					src={picture}
 					alt={decorative ? "" : name}
+					referrerPolicy="no-referrer"
 					className="size-full object-cover"
 					onError={() => setFailed(picture)}
 				/>
