@@ -116,6 +116,8 @@ fun StreamScreen(
     hinge: IntRect?,
     /** The session ended as a woken host not yet ready: dial it again; true when that is on its way. */
     wakeRedial: () -> Boolean = { false },
+    /** Leaving the app is about to end the session; [onSessionEnded] follows. */
+    onLeft: () -> Unit = {},
     onSessionEnded: (SessionEndClass) -> Unit,
 ) {
     val handle = session.handle
@@ -330,7 +332,18 @@ fun StreamScreen(
     )
     var companionPick by remember { mutableStateOf(CompanionMemory.page(context)) }
     val companionPage = companionPick.takeIf { it in companionPages } ?: CompanionPage.STATS
-    LaunchedEffect(padShown) { if (padShown) companionPick = CompanionPage.PAD }
+    // Black until touched: an OLED under a game then uses no power and can't burn in.
+    var companionDark by remember { mutableStateOf(CompanionMemory.dark(context)) }
+    fun darkenCompanion(dark: Boolean) {
+        companionDark = dark
+        CompanionMemory.keepDark(context, dark)
+    }
+    LaunchedEffect(padShown) {
+        if (padShown) {
+            companionPick = CompanionPage.PAD
+            companionDark = false
+        }
+    }
 
     // The tier the HUD is polled at. `statsOn` gates the whole native pipeline: the per-frame
     // sampling (a hidden HUD costs one atomic load per frame) and the 1 s poll. With a companion
@@ -345,7 +358,8 @@ fun StreamScreen(
     val statsOn = hudTier != StatsVerbosity.OFF
     // The panel's graphs read the same windows as the lines; the view is remembered.
     val statsHistory = remember(handle) { StatsHistory() }
-    val statsLines by rememberStatsLines(session, statsOn, hudTier, statsHistory)
+    BatteryEffect(handle, statsOn)
+    val stats by rememberStats(session, statsOn, hudTier, statsHistory)
     var statsView by remember { mutableStateOf(CompanionMemory.statsView(context)) }
 
     // Host-gone watchdog and the live access level.
@@ -440,7 +454,9 @@ fun StreamScreen(
         onSessionEnded(reason)
     }
 
-    KeepAliveEffects(session, hostRecord, keepAliveSpan, decodedSize, { endAway(it) }, onSessionEnded)
+    KeepAliveEffects(
+        session, hostRecord, keepAliveSpan, decodedSize, { endAway(it) }, peripherals::setAway, onLeft, onSessionEnded,
+    )
 
     // "Keep screen awake": asked every few seconds, since with the setting off the answer
     // follows the player's input. With it on the answer never changes.
@@ -621,7 +637,7 @@ fun StreamScreen(
         cycleScreens = ::cycleScreens,
         padType = { activity?.gamepadRouter?.padType ?: Gamepad.PREF_AUTO },
         padTypeAvailable = {
-            activity?.gamepadRouter?.let { it.sendsEnabled() && it.forwardedDevices().isNotEmpty() } == true
+            activity?.gamepadRouter?.let { it.sendsEnabled() && it.takesPadType() } == true
         },
         // This stream only: the next one starts from the Controller type setting.
         cyclePadType = { activity?.gamepadRouter?.let { it.setPadType(nextPadType(it.padType)) } },
@@ -647,6 +663,8 @@ fun StreamScreen(
             pages = companionPages,
             page = companionPage,
             onPage = { companionPick = it; CompanionMemory.keep(context, it) },
+            dark = companionDark,
+            onDark = ::darkenCompanion,
             header = PanelHeader(
                 title = listOfNotNull(hostRecord?.name, streamedGame?.title ?: session.launchHold?.game?.title)
                     .joinToString(" · ").ifEmpty { "Punktfunk" },
@@ -658,7 +676,7 @@ fun StreamScreen(
                     }.orEmpty(),
             ),
             history = statsHistory,
-            stats = statsLines,
+            stats = stats.lines,
             statsView = statsView,
             onStatsView = { statsView = it; CompanionMemory.keepStatsView(context, it) },
             tier = hudTier,
@@ -791,11 +809,11 @@ fun StreamScreen(
                     // Live stats HUD (FPS / throughput / capture→client latency), drawn over the video
                     // but BEFORE the transparent gesture layer below, so it shows through and never
                     // eats touches. A companion panel carries it instead.
-                    val statsShown = !companionUp && statsOn && statsLines.isNotEmpty()
+                    val statsPanel = stats.panel.takeIf { !companionUp && statsOn }
                     val statsCorner = hudAlignment(initialSettings.hudPlacement)
-                    if (statsShown) {
+                    if (statsPanel != null) {
                         val placement = Modifier.align(statsCorner).padding(12.dp)
-                        OsdScaled { StatsOverlay(statsLines, placement, initialSettings.statsScalePct / 100f) }
+                        OsdScaled { StatsOverlay(statsPanel, statsCorner, placement, initialSettings.statsScalePct / 100f) }
                     }
                     // The Access chip — what this session is allowed to do, said in the preset
                     // vocabulary ("Controller only · 1 h 58 m left"), shown while the stats HUD is on.
@@ -823,7 +841,7 @@ fun StreamScreen(
                     // stats tier, because a player who cannot hear, or whose controller dropped, is
                     // owed the reason. Top left while the stats panel holds the top right.
                     if (accessChip != null || ui.audioMuteLabel != null || heldCards.isNotEmpty()) {
-                        val left = statsShown && statsCorner == Alignment.TopEnd
+                        val left = statsPanel != null && statsCorner == Alignment.TopEnd
                         OsdScaled {
                             Column(
                                 Modifier.align(if (left) Alignment.TopStart else Alignment.TopEnd).padding(12.dp),
@@ -1104,6 +1122,8 @@ internal fun requestUsbCapture(
     requestCode: Int,
     /** What the denial is called in the log — the pad the user just refused. */
     label: String,
+    /** The user refused, or the device left while the dialog was up. */
+    denied: () -> Unit = {},
     start: (UsbDevice) -> Unit,
 ): BroadcastReceiver? {
     val usb = context.getSystemService(Context.USB_SERVICE) as UsbManager
@@ -1115,7 +1135,12 @@ internal fun requestUsbCapture(
         override fun onReceive(c: Context?, intent: Intent?) {
             if (intent?.action != action) return
             val ok = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
-            if (ok) start(dev) else Log.i("punktfunk", "$label USB permission denied")
+            if (ok) {
+                start(dev)
+            } else {
+                Log.i("punktfunk", "$label USB permission denied")
+                denied()
+            }
         }
     }
     ContextCompat.registerReceiver(

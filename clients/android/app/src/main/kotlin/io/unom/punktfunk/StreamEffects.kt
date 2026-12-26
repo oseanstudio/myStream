@@ -2,6 +2,9 @@ package io.unom.punktfunk
 
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
 import android.widget.Toast
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -39,6 +42,7 @@ import io.unom.punktfunk.models.ActiveSession
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
 /**
  * The start-of-stream banner's two moments: [up] composes the pill at all, [alpha] runs it down
@@ -145,27 +149,34 @@ internal fun rememberVirtualPad(
     return pad
 }
 
+/** One second of the statistics: [panel] for the overlay, [lines] for the companion panel's text page. */
+internal class StatsReadout(val panel: StatsPanel?, val lines: List<HudLine>) {
+    companion object {
+        val NONE = StatsReadout(null, emptyList())
+    }
+}
+
 /**
- * The HUD's lines, polled once a second while [statsOn], and the same windows as numbers pushed
+ * The statistics, polled once a second while [statsOn], and the same windows as numbers pushed
  * into [history] for the companion panel's graphs. Enabling resets the native window and the
  * history, so a re-show never renders stale data; switching off drops the last window for the
  * same reason. [tier] is read at each poll, so a tier change never blanks the numbers.
  */
 @Composable
-internal fun rememberStatsLines(
+internal fun rememberStats(
     session: ActiveSession,
     statsOn: Boolean,
     tier: StatsVerbosity,
     history: StatsHistory? = null,
-): State<List<HudLine>> {
+): State<StatsReadout> {
     val handle = session.handle
     val context = LocalContext.current
-    // The preset closes the first line, and says so when the host set this game's stream.
+    // The preset stands in the first line, and says so when the host set this game's stream.
     val preset = listOfNotNull(
         session.presetName,
         session.redial?.overrides?.let { context.getString(R.string.overlay_host_override) },
     ).joinToString(" · ").ifEmpty { null }
-    val lines = remember { mutableStateOf<List<HudLine>>(emptyList()) }
+    val stats = remember { mutableStateOf(StatsReadout.NONE) }
     val pollTier by rememberUpdatedState(tier)
     LaunchedEffect(handle, statsOn) {
         NativeBridge.nativeSetVideoStatsEnabled(handle, statsOn)
@@ -176,20 +187,54 @@ internal fun rememberStatsLines(
                 // The panel's LIVE rate, re-read each poll: a governor that ignored the mode pin
                 // leaves the panel below the stream, which the overlay names as a warning line.
                 val display = runCatching { context.display }.getOrNull()
-                lines.value = decodeHudLines(
-                    NativeBridge.nativeVideoStatsLines(
-                        handle, pollTier.ordinal, session.settings.advancedStats,
-                        display?.refreshRate ?: 0f, display?.mode?.refreshRate ?: 0f,
-                        preset,
-                    ),
+                val advanced = session.settings.advancedStats
+                // The lines come first: that call closes the window the panel and the sample read.
+                val lines = NativeBridge.nativeVideoStatsLines(
+                    handle, pollTier.ordinal, advanced,
+                    display?.refreshRate ?: 0f, display?.mode?.refreshRate ?: 0f,
+                    preset,
                 )
+                val panel = lines?.let { NativeBridge.nativeVideoStatsPanel(handle, pollTier.ordinal, advanced) }
+                stats.value = StatsReadout(decodeStatsPanel(panel), decodeHudLines(lines))
                 if (history != null) StatsSample.of(NativeBridge.nativeVideoStatsSample(handle))?.let(history::push)
             }
         } else {
-            lines.value = emptyList()
+            stats.value = StatsReadout.NONE
         }
     }
-    return lines
+    return stats
+}
+
+/** [percent] of a full charge, and whether external power feeds the device, also when it is full. */
+internal data class DeviceCharge(val percent: Int, val onPower: Boolean)
+
+/** The charge in Android's battery broadcast, or null on a device without a battery. */
+internal fun deviceCharge(broadcast: Intent?): DeviceCharge? {
+    val level = broadcast?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: return null
+    val full = broadcast.getIntExtra(BatteryManager.EXTRA_SCALE, 0)
+    if (level < 0 || full <= 0 || !broadcast.getBooleanExtra(BatteryManager.EXTRA_PRESENT, true)) return null
+    val onPower = broadcast.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
+    return DeviceCharge((level * 100f / full).roundToInt(), onPower)
+}
+
+/** A charge that lasts an hour falls by less than one percent in it. */
+private const val BATTERY_EVERY_MS = 30_000L
+
+/**
+ * Tells the statistics this device's charge while they are [shown], at once and then every
+ * [BATTERY_EVERY_MS]. The broadcast is sticky: a null receiver reads the last one and registers
+ * nothing.
+ */
+@Composable
+internal fun BatteryEffect(handle: Long, shown: Boolean) {
+    val context = LocalContext.current
+    LaunchedEffect(handle, shown) {
+        while (shown) {
+            val charge = deviceCharge(context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)))
+            NativeBridge.nativeSetDeviceBattery(handle, charge?.percent ?: -1, charge?.onPower == true)
+            delay(BATTERY_EVERY_MS)
+        }
+    }
 }
 
 /**
@@ -369,7 +414,8 @@ internal fun rememberStreamedGame(handle: Long, host: KnownHost?, ringOpen: Bool
  * The background keep-alive (Settings › General): its ongoing notification, the leave-the-app
  * watch, and the away countdown. A null [keepAliveSpan] means leaving the app ends the session.
  * [decoded] is [rememberDecodedSize]'s. [endAway] ends it from a path that fires while the app
- * is already away.
+ * is already away. [onLeft] runs before either end that leaving the app causes. [onAway] hears
+ * at once that the stream left the screen, ending or not, and that it is back.
  */
 @Composable
 internal fun KeepAliveEffects(
@@ -378,6 +424,8 @@ internal fun KeepAliveEffects(
     keepAliveSpan: Long?,
     decoded: IntArray?,
     endAway: (deliberate: Boolean) -> Unit,
+    onAway: (away: Boolean) -> Unit,
+    onLeft: () -> Unit,
     onSessionEnded: (SessionEndClass) -> Unit,
 ) {
     val handle = session.handle
@@ -431,10 +479,21 @@ internal fun KeepAliveEffects(
             when (event) {
                 Lifecycle.Event.ON_STOP -> when {
                     (context as? Activity)?.isChangingConfigurations == true -> {}
-                    keepAlive -> away = true
-                    else -> onSessionEnded(SessionEndClass.LOCAL)
+                    keepAlive -> {
+                        away = true
+                        onAway(true)
+                    }
+                    else -> {
+                        // The composition is paused from here, so its disposal comes too late.
+                        onAway(true)
+                        onLeft()
+                        onSessionEnded(SessionEndClass.LOCAL)
+                    }
                 }
-                Lifecycle.Event.ON_START -> away = false
+                Lifecycle.Event.ON_START -> if (away) {
+                    away = false
+                    onAway(false)
+                }
                 else -> {}
             }
         }
@@ -453,6 +512,7 @@ internal fun KeepAliveEffects(
         }
         StreamKeepAliveService.update(context, note(System.currentTimeMillis() + span))
         delay(span)
+        onLeft()
         endAway(false)
     }
 }

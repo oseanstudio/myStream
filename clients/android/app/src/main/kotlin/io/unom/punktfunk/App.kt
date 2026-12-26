@@ -40,6 +40,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import android.Manifest
 import android.os.Build
+import android.os.SystemClock
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -58,6 +59,7 @@ import io.unom.punktfunk.kit.SessionEndClass
 import io.unom.punktfunk.kit.security.KnownHostStore
 import io.unom.punktfunk.console.SkiaConsole
 import io.unom.punktfunk.console.SkiaConsoleShell
+import io.unom.punktfunk.models.ActiveSession
 import io.unom.punktfunk.models.LibraryReturn
 import io.unom.punktfunk.models.Tab
 import kotlinx.coroutines.Job
@@ -305,7 +307,13 @@ fun App(forceGamepadUi: Boolean = false) {
         val row = spec.profile?.let { savedRow(it, record?.asProfile) }
         return dialUnlocked(hooks, spec.pinHex, row) { unlock -> redialServices.dial(spec, record, name, unlock = unlock) }
     }
-    fun redial(spec: DialSpec, name: String, budget: RedialBudget) {
+    // The stream that leaving the app ended and when, until the player comes back ([resume]).
+    // Not on a TV: Home is how a player leaves a stream there.
+    var leftStream by remember { mutableStateOf<Pair<ActiveSession, Long>?>(null) }
+    fun leave(ended: ActiveSession) {
+        if (!tv) leftStream = ended to SystemClock.elapsedRealtime()
+    }
+    fun redial(spec: DialSpec, name: String, budget: RedialBudget, lost: ActiveSession) {
         val job = redialScope.launch {
             while (true) {
                 val wait = budget.nextMs()
@@ -321,7 +329,17 @@ fun App(forceGamepadUi: Boolean = false) {
                 when (val dialed = redialOnce(spec, name)) {
                     is HostServices.Connected -> {
                         budget.streamed()
-                        owner.open(dialed.session.copy(redialed = true))
+                        val next = dialed.session.copy(
+                            redialed = true,
+                            launchedFromLibrary = lost.launchedFromLibrary,
+                            libraryPresetId = lost.libraryPresetId,
+                        )
+                        owner.open(next)
+                        // The player left again during the dial: nobody watches this one.
+                        if (activity?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.STARTED) == false) {
+                            owner.end(next.handle)
+                            leave(lost)
+                        }
                         break
                     }
                     is HostServices.Failed -> if (!dialed.unreachable) {
@@ -365,6 +383,45 @@ fun App(forceGamepadUi: Boolean = false) {
         }
         redialing = name to job
     }
+    // Back in the app: dial [left] again, once. A launch whose game quit meanwhile opens its shelf
+    // instead, since dialing would start that game anew.
+    fun resume(left: ActiveSession) {
+        val spec = left.redial ?: return
+        val record = left.hostId?.let { redialServices.store.byId(it) }
+        // Only a paired host can be asked what still runs.
+        if (spec.launch != null && (record == null || record.invite != null)) return
+        val name = record?.name ?: spec.host
+        val job = redialScope.launch {
+            val lands = record?.let { r ->
+                RedialBudget().use { asks -> comeback(context, spec, r, asks::nextMs) }
+            } ?: Comeback.STREAM
+            redialing = null
+            when (lands) {
+                Comeback.STREAM ->
+                    redial(spec, name, RedialBudget().also { redialBudget?.close(); redialBudget = it }, left)
+                Comeback.GAME_GONE -> if (left.launchedFromLibrary && record != null) {
+                    reopenLibrary = LibraryReturn(record.id, left.libraryPresetId)
+                }
+                Comeback.NO_ANSWER -> Toast.makeText(
+                    context, context.getString(R.string.android_redial_gave_up, name), Toast.LENGTH_LONG,
+                ).show()
+            }
+        }
+        redialing = name to job
+    }
+    DisposableEffect(Unit) {
+        val lifecycle = activity?.lifecycle ?: return@DisposableEffect onDispose {}
+        val obs = LifecycleEventObserver { _, event ->
+            val (left, at) = leftStream.takeIf { event == Lifecycle.Event.ON_RESUME }
+                ?: return@LifecycleEventObserver
+            leftStream = null
+            if (SystemClock.elapsedRealtime() - at > COMEBACK_LIMIT_MS) return@LifecycleEventObserver
+            // A link that brought the app forward says where to go.
+            if (owner.session == null && redialing == null && activity.pendingDeepLink == null) resume(left)
+        }
+        lifecycle.addObserver(obs)
+        onDispose { lifecycle.removeObserver(obs) }
+    }
     redialing?.takeIf { redialUnlock == null }?.let { (name, job) ->
         ConnectModal(ConnectPhase.Connecting(name), onCancel = { job.cancel(); redialing = null }, onRetry = {})
     }
@@ -392,6 +449,7 @@ fun App(forceGamepadUi: Boolean = false) {
                     }
                     waking != null
                 },
+                onLeft = { leave(active) },
             ) { end ->
                 // A game launched from a library exiting is a normal finish, and the player is
                 // almost certainly after the next title — so send them back to that library rather
@@ -416,7 +474,7 @@ fun App(forceGamepadUi: Boolean = false) {
                     val name = active.hostId?.let { redialServices.store.byId(it)?.name } ?: redialSpec.host
                     val budget = redialBudget.takeIf { active.redialed }
                         ?: RedialBudget().also { redialBudget?.close(); redialBudget = it }
-                    redial(redialSpec, name, budget)
+                    redial(redialSpec, name, budget, active)
                 }
             }
             // The console: the same Skia shell the Linux/Windows session binary shows, drawn by
