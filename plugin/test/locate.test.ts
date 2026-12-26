@@ -122,6 +122,7 @@ describe("readExport", () => {
 			developers: [],
 			publishers: [],
 			genres: [],
+			ageRatings: [],
 			categories: [],
 			features: [],
 			tags: [],

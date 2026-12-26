@@ -423,6 +423,7 @@ namespace PunktfunkSync
                 Developers = Names(g.Developers),
                 Publishers = Names(g.Publishers),
                 Genres = Names(g.Genres),
+                AgeRatings = Names(g.AgeRatings),
                 Categories = Names(g.Categories),
                 Features = Names(g.Features),
                 Tags = Names(g.Tags),
