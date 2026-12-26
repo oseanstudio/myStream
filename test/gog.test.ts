@@ -10,6 +10,7 @@ import {
 	launcherEntries,
 	playTask,
 	productFromV2,
+	ratingsOf,
 	registryTask,
 	withProduct,
 } from "../src/plugin.js";
@@ -206,5 +207,43 @@ describe("the product lookup", () => {
 			art: { portrait: "https://c/p.jpg" },
 			release_year: 2015,
 		});
+	});
+});
+
+describe("age ratings", () => {
+	// The shapes GOG answers with: The Witcher 3, then Stardew Valley.
+	test("each board's, by the host's names", () => {
+		expect(
+			ratingsOf({
+				_embedded: {
+					esrbRating: {
+						category: { name: "Mature 17+", id: 18 },
+						ageRating: 17,
+					},
+					pegiRating: { ageRating: 18, contentDescriptors: [] },
+					uskRating: { ageRating: 18, category: { name: "Not approved" } },
+				},
+			}),
+		).toEqual(["ESRB M", "PEGI 18", "USK 18"]);
+		expect(
+			ratingsOf({
+				_embedded: {
+					pegiRating: { ageRating: 7 },
+					brRating: { ageRating: 10 },
+				},
+			}),
+		).toEqual(["PEGI 7"]);
+	});
+
+	test("USK 0 counts, an unknown ESRB age and a missing one don't", () => {
+		expect(
+			ratingsOf({
+				_embedded: {
+					uskRating: { ageRating: 0 },
+					esrbRating: { ageRating: 3 },
+				},
+			}),
+		).toEqual(["USK 0"]);
+		expect(ratingsOf(null)).toEqual([]);
 	});
 });
