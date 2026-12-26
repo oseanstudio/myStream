@@ -60,6 +60,9 @@ Art comes straight from Heroic's cached CDN URLs, so the client fetches it direc
 title whose art is a local `file://` path is listed without art rather than with a picture nothing
 can load.
 
+Age ratings (ESRB, PEGI, USK) come from the store data Heroic keeps for Epic and Amazon titles, and
+from GOG's public catalogue for GOG ones. Few Epic titles carry one.
+
 Heroic's **sideloaded** titles are not listed. They live in a different file again
 (`sideload_apps/library.json`) and record an executable rather than an install directory, and the
 host's `heroic` launch kind does not accept a `sideload` runner — so listing them would only produce

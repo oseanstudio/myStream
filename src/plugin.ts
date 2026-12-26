@@ -21,6 +21,12 @@ import {
 } from "@punktfunk/plugin-kit/library";
 import type { ProviderEntry } from "@punktfunk/plugin-kit/wire";
 import { Effect, Schema } from "effect";
+import {
+	amazonRatings,
+	epicRatings,
+	lookUpGog,
+	withRatings,
+} from "./ratings.js";
 
 const HeroicConfig = Schema.Struct({
 	/** Where Heroic keeps its config, when it isn't in one of the standard places. */
@@ -311,6 +317,39 @@ export const installRoot = (
 	return home || parent === p.dirname(parent) ? dir : parent;
 };
 
+/**
+ * The age ratings one runner's own records hold for a game: legendary keeps a file per game, nile
+ * one for the library. GOG's records hold none; {@link lookUpGog} asks GOG.
+ */
+const recordedRatings = (
+	root: string,
+	r: Runner,
+): ((appName: string) => string[]) => {
+	if (r.runner === "legendary") {
+		const dir = path.join(root, "legendaryConfig", "legendary", "metadata");
+		return (appName) =>
+			/^[\w.-]+$/.test(appName)
+				? epicRatings(
+						readJsonCapped<{ metadata?: unknown }>(
+							path.join(dir, `${appName}.json`),
+						)?.metadata,
+					)
+				: [];
+	}
+	if (r.runner === "gog") return () => [];
+	const doc = readJsonCapped<unknown>(
+		path.join(root, "nile_config", "nile", "library.json"),
+		32 * 1024 * 1024,
+	);
+	const games = new Map(
+		(Array.isArray(doc) ? doc : []).map((g) => [
+			(g as { product?: { id?: unknown } } | null)?.product?.id,
+			g,
+		]),
+	);
+	return (appName) => amazonRatings(games.get(appName));
+};
+
 /** The installed titles of one runner: its library cache, with install state from its own store. */
 export const runnerGames = (root: string, r: Runner): ProviderEntry[] => {
 	// A missing cache file is the normal "this backend is unused" case, not an error.
@@ -323,6 +362,7 @@ export const runnerGames = (root: string, r: Runner): ProviderEntry[] => {
 	const arr = doc?.[r.key];
 	if (!Array.isArray(arr)) return [];
 	const installed = installedPaths(root, r.installed);
+	const ratingsOf = recordedRatings(root, r);
 
 	const out: ProviderEntry[] = [];
 	for (const g of arr as HeroicGame[]) {
@@ -338,7 +378,7 @@ export const runnerGames = (root: string, r: Runner): ProviderEntry[] => {
 		// prunes a stale cache, and the dir doubles as this title's detect signal.
 		if (!installPath || !isDir(installPath)) continue;
 
-		out.push({
+		const entry: ProviderEntry = {
 			// `<runner>:<appName>` — the host composes `heroic:<that>`, byte-identical to what the
 			// built-in scanner produced.
 			external_id: `${r.runner}:${appName}`,
@@ -360,7 +400,8 @@ export const runnerGames = (root: string, r: Runner): ProviderEntry[] => {
 			},
 			platform: "PC",
 			...metaOf(g),
-		});
+		};
+		out.push(withRatings(entry, ratingsOf(appName)));
 	}
 	return out;
 };
@@ -435,10 +476,16 @@ export const plugin = defineLibraryPlugin({
 	detect: (cfg) => Effect.sync(() => findRoot(cfg) !== undefined),
 
 	scan: (cfg) =>
-		Effect.sync(() => {
+		Effect.gen(function* () {
 			const root = findRoot(cfg);
 			if (!root) return [];
-			return RUNNERS.flatMap((r) => runnerGames(root, r));
+			const games = RUNNERS.flatMap((r) => runnerGames(root, r));
+			const gogId = (e: ProviderEntry) => /^gog:(.+)$/.exec(e.external_id)?.[1];
+			const gog = yield* lookUpGog(
+				"heroic",
+				games.flatMap((e) => gogId(e) ?? []),
+			);
+			return games.map((e) => withRatings(e, gog[gogId(e) ?? ""]));
 		}),
 
 	launchers: launcherEntries,
