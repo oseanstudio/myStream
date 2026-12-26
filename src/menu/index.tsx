@@ -26,7 +26,22 @@ export const Menu = ({
 }: ComponentProps<typeof M.Root>) => <M.Root modal={modal} {...props} />;
 
 /** What opens the menu; `asChild` hands the role to a Button of your own. */
-export const MenuTrigger = M.Trigger;
+/**
+ * The control that opens the menu. An animated button answers Enter with a `pointerdown` of its
+ * own. Taken for a click, it would close the menu the key just opened, and leave the first entry
+ * without the focus.
+ */
+export const MenuTrigger = (props: ComponentProps<typeof M.Trigger>) => (
+	<M.Trigger
+		onPointerDown={(e) => {
+			if (e.isTrusted) return;
+			e.preventDefault();
+			// Radix went over to the mouse with that event; any key takes it back to the keyboard.
+			document.dispatchEvent(new KeyboardEvent("keydown"));
+		}}
+		{...props}
+	/>
+);
 
 /** The menu's surface in its portal, aligned to the trigger's end, above any dialog. */
 export const MenuContent = ({
@@ -190,21 +205,26 @@ export const RowMenu: FC<{
 	id?: string;
 	disabled?: boolean;
 	children: ReactNode;
-}> = ({ label, id, disabled, children }) => (
-	<Menu>
-		<MenuTrigger asChild disabled={disabled}>
-			<Button
-				id={id}
-				variant="ghost"
-				size="icon"
-				// 44 px to the finger without a taller row.
-				className="relative before:absolute before:-inset-1"
-				aria-label={label}
-				title={label}
-			>
-				<MoreHorizontal className="size-4" aria-hidden />
-			</Button>
-		</MenuTrigger>
-		<MenuContent>{children}</MenuContent>
-	</Menu>
-);
+}> = ({ label, id, disabled, children }) => {
+	const own = useId();
+	// The menu takes its name from the button, so both need the same id.
+	const button = id ?? own;
+	return (
+		<Menu>
+			<MenuTrigger asChild disabled={disabled}>
+				<Button
+					id={button}
+					variant="ghost"
+					size="icon"
+					// 44 px to the finger without a taller row.
+					className="relative before:absolute before:-inset-1"
+					aria-label={label}
+					title={label}
+				>
+					<MoreHorizontal className="size-4" aria-hidden />
+				</Button>
+			</MenuTrigger>
+			<MenuContent aria-labelledby={button}>{children}</MenuContent>
+		</Menu>
+	);
+};
