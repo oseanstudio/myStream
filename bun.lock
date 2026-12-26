@@ -13,7 +13,7 @@
         "@tailwindcss/vite": "^4.3.3",
         "@types/react": "^19.2.18",
         "@unom/style": "^0.6.0",
-        "@unom/ui": "^0.12.0",
+        "@unom/ui": "^0.12.1",
         "@vitejs/plugin-react": "^6.1.0",
         "class-variance-authority": "^0.7.1",
         "cmdk": "^1.1.1",
@@ -575,7 +575,7 @@
 
     "@unom/style": ["@unom/style@0.6.0", "https://git.unom.io/api/packages/unom/npm/@unom/style/-/style-0.6.0.tgz", { "peerDependencies": { "motion": "^12 || ^13 || ^14" } }, "sha512-ijKvdqqXDF5FoBOzq2nFLEupNcLuYQK8DX9aUBYtduZLsCi72WvTc8cNuI8prlfyLU13QZAPhijuZQw3FLYvOQ=="],
 
-    "@unom/ui": ["@unom/ui@0.12.0", "https://git.unom.io/api/packages/unom/npm/@unom/ui/-/ui-0.12.0.tgz", { "dependencies": { "@tanstack/react-router": "^1.170.32", "@tsdown/css": "^0.22.14", "clsx": "^2.1.1", "howler": "^2.2.4", "sonner": "^2.0.8", "tailwind-merge": "^3.6.0" }, "peerDependencies": { "@payloadcms/richtext-lexical": "^3.88.0", "@tanstack/react-virtual": "^3.14.10", "@unom/style": "^0.4.4 || ^0.5.0", "class-variance-authority": "^0.7.1", "lucide-react": "^1.34.0", "motion": "^13.1.1 || ^14.0.0", "radix-ui": "^1.6.7", "react": "^19.2.8", "react-dom": "^19.2.8", "typescript": "^7.0.2", "zod": "^4.4.3" }, "optionalPeers": ["@payloadcms/richtext-lexical", "@tanstack/react-virtual", "typescript"] }, "sha512-NkfGBg3z5EXtrkOWNT/ySV9EHcdooepREkwMibtFh8UyvyW/JjR3jZwi4fKlrPeOSN0yWgAFu9A4CN4Pehs7CQ=="],
+    "@unom/ui": ["@unom/ui@0.12.1", "https://git.unom.io/api/packages/unom/npm/@unom/ui/-/ui-0.12.1.tgz", { "dependencies": { "@tanstack/react-router": "^1.170.32", "@tsdown/css": "^0.22.14", "clsx": "^2.1.1", "howler": "^2.2.4", "sonner": "^2.0.8", "tailwind-merge": "^3.6.0" }, "peerDependencies": { "@payloadcms/richtext-lexical": "^3.88.0", "@tanstack/react-virtual": "^3.14.10", "@unom/style": "^0.4.4 || ^0.5.0 || ^0.6.0", "class-variance-authority": "^0.7.1", "lucide-react": "^1.34.0", "motion": "^13.1.1 || ^14.0.0", "radix-ui": "^1.6.7", "react": "^19.2.8", "react-dom": "^19.2.8", "typescript": "^7.0.2", "zod": "^4.4.3" }, "optionalPeers": ["@payloadcms/richtext-lexical", "@tanstack/react-virtual", "typescript"] }, "sha512-A53UG2B8qxsuI5snFGfc8c30wZm7phmEvJkHJ60LZ8KI1pJW+I6gZqF3GT+08rQCkwSKHEX+uKTAe495x6MgYw=="],
 
     "@vitejs/plugin-react": ["@vitejs/plugin-react@6.1.0", "", { "dependencies": { "@rolldown/pluginutils": "^1.0.1" }, "peerDependencies": { "@rolldown/plugin-babel": "^0.1.7 || ^0.2.0", "babel-plugin-react-compiler": "^1.0.0", "oxc-transform-react": "^0.145.0", "vite": "^8.0.0" }, "optionalPeers": ["@rolldown/plugin-babel", "babel-plugin-react-compiler", "oxc-transform-react"] }, "sha512-qd2BzUBehkov86WFhg0JkEFEYyCLG9uPCe6qWTY/kRlss9OvJrOF2UbIWT7p+8IzZHkEu0DNGHc4HSv+JdDLsw=="],
 
