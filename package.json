@@ -155,6 +155,7 @@
 		"dev": "tsdown --watch",
 		"typecheck": "tsc --noEmit",
 		"check": "biome check .",
+		"test": "bun test src/",
 		"storybook": "storybook dev -p 6012",
 		"build-storybook": "storybook build"
 	},
