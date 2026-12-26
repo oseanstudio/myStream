@@ -2,7 +2,13 @@ import { describe, expect, test } from "bun:test";
 import type { LibraryEntry } from "@punktfunk/plugin-kit/metadata";
 import { Effect, Exit } from "effect";
 import { type Fetch, makeClient, searchTerm, validUid } from "../src/igdb.js";
-import { bestHit, localPlayers, storeIds, toFound } from "../src/plugin.js";
+import {
+	ageRatings,
+	bestHit,
+	localPlayers,
+	storeIds,
+	toFound,
+} from "../src/plugin.js";
 
 const entry = (
 	id: string,
@@ -61,6 +67,25 @@ describe("details", () => {
 		artworks: [{ image_id: "ar1", width: 1920, height: 1080 }],
 		multiplayer_modes: [{ offlinemax: 2, offlinecoopmax: 4 }],
 	};
+
+	test("ratings by a board the host knows, under its names", () => {
+		const by = (name: string, rating: string) => ({
+			organization: { name },
+			rating_category: { rating },
+		});
+		const age_ratings = [
+			by("PEGI", "12"),
+			by("CERO", "B"),
+			by("ESRB", "E10"),
+			by("ESRB", "RP"),
+			{ organization: { name: "USK" } },
+		];
+		expect(ageRatings({ ...game, age_ratings })).toEqual([
+			"PEGI 12",
+			"ESRB E10+",
+		]);
+		expect(ageRatings(game)).toEqual([]);
+	});
 
 	test("maps IGDB's game onto the library's fields", () => {
 		const found = toFound(game);

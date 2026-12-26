@@ -1,6 +1,7 @@
 // The IGDB source: description, developer, publisher, release year, genres and local player count
 // for every game in the library, plus a cover and a hero. It finds a game by the operator's pin, the
 // entry's Steam, GOG or Epic id, then a title search that prefers an exact name and the entry's year.
+import { AgeRating } from "@punktfunk/plugin-kit";
 import {
 	defineMetadataPlugin,
 	type Found,
@@ -97,9 +98,19 @@ export const localPlayers = (g: IgdbGame): number | undefined => {
 	return most > 0 ? most : undefined;
 };
 
+/** The game's ratings by the boards the host knows; every other board's is left out. */
+export const ageRatings = (g: IgdbGame): AgeRating[] => {
+	const named = (g.age_ratings ?? []).map((r) => {
+		const rating = r.rating_category?.rating?.trim().toUpperCase();
+		return `${r.organization?.name?.trim().toUpperCase()} ${rating === "E10" ? "E10+" : rating}`;
+	});
+	return AgeRating.literals.filter((known) => named.includes(known));
+};
+
 export const toFound = (g: IgdbGame): Found => {
 	const genres = (g.genres ?? []).flatMap((x) => (x.name ? [x.name] : []));
 	const hero = g.artworks?.[0]?.image_id;
+	const ages = ageRatings(g);
 	return {
 		meta: {
 			description: g.summary?.trim() || undefined,
@@ -108,6 +119,7 @@ export const toFound = (g: IgdbGame): Found => {
 			release_year: yearOf(g),
 			genres: genres.length > 0 ? genres : undefined,
 			players: localPlayers(g),
+			...(ages.length > 0 ? { age_ratings: ages } : {}),
 		},
 		art: {
 			portrait: g.cover
@@ -140,6 +152,7 @@ export const plugin = defineMetadataPlugin({
 			"release_year",
 			"genres",
 			"players",
+			"age_ratings",
 		],
 	},
 	notReady: (cfg) =>
