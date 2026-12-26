@@ -13,6 +13,9 @@ Nothing to configure: it finds `pga.db` in the usual places (XDG data dir, `~/.l
 Flatpak) and syncs from there. If yours lives somewhere else, set the path in
 **Library → Game sources → Lutris → Settings**.
 
+Age ratings (ESRB, PEGI, USK) come from the store data Lutris keeps for Epic and Amazon titles, and
+from GOG's public catalogue for GOG ones. Few Epic titles carry one.
+
 ## What it replaces
 
 Punktfunk used to scan Lutris from inside the host. This plugin is that scanner, lifted out — so you

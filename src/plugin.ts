@@ -25,6 +25,12 @@ import {
 } from "@punktfunk/plugin-kit/library";
 import type { ProviderEntry } from "@punktfunk/plugin-kit/wire";
 import { Effect, Schema } from "effect";
+import {
+	amazonRatings,
+	epicRatings,
+	lookUpGog,
+	withRatings,
+} from "./ratings.js";
 
 const LutrisConfig = Schema.Struct({
 	/**
@@ -112,6 +118,39 @@ const gameRows = (db: string): GameRow[] => {
 						"ORDER BY name COLLATE NOCASE",
 				),
 			) ?? []);
+};
+
+interface StoreRow {
+	id: number;
+	service: string;
+	service_id: string | null;
+	details: string | null;
+}
+
+/**
+ * The installed games Lutris got from Epic, Amazon or GOG, with the store's own record of each.
+ * Empty for a database older than these columns.
+ */
+export const storeRows = (db: string): StoreRow[] =>
+	withReadOnlyDb(db, (h) =>
+		h.query<StoreRow>(
+			"SELECT g.id, g.service, g.service_id, s.details FROM games g " +
+				"LEFT JOIN service_games s " +
+				"ON s.service = g.service AND s.appid = g.service_id " +
+				"WHERE g.installed = 1 AND g.service IN ('egs', 'amazon', 'gog')",
+		),
+	) ?? [];
+
+/** The age ratings in a store's record. GOG's holds none; {@link lookUpGog} asks GOG. */
+export const recordedRatings = (row: StoreRow): string[] => {
+	let details: unknown;
+	try {
+		details = JSON.parse(row.details ?? "null");
+	} catch {
+		return [];
+	}
+	if (row.service === "egs") return epicRatings(details);
+	return row.service === "amazon" ? amazonRatings(details) : [];
 };
 
 /**
@@ -211,18 +250,28 @@ export const plugin = defineLibraryPlugin({
 	detect: (cfg) => Effect.sync(() => findDatabase(cfg) !== undefined),
 
 	scan: (cfg) =>
-		Effect.sync(() => {
+		Effect.gen(function* () {
 			const db = findDatabase(cfg);
 			if (!db) return [];
 			// Read-only + immutable: a running Lutris holding the file can neither block us nor be
 			// disturbed by us.
 			const usable = gameRows(db);
+			const stores = new Map(storeRows(db).map((r) => [r.id, r]));
+			const gogId = (id: number) => {
+				const row = stores.get(id);
+				return row?.service === "gog" ? row.service_id : null;
+			};
+			const gog = yield* lookUpGog(
+				"lutris",
+				usable.flatMap((row) => gogId(row.id) ?? []),
+			);
 
 			return usable.map((row): ProviderEntry => {
 				const portrait = row.slug ? artFile("coverart", row.slug) : undefined;
 				const header = row.slug ? artFile("banners", row.slug) : undefined;
 				const dir = row.directory?.trim();
-				return {
+				const store = stores.get(row.id);
+				const entry: ProviderEntry = {
 					// The host composes `lutris:<external_id>` — byte-identical to what the built-in
 					// scanner produced, which the parity gate checks.
 					external_id: String(row.id),
@@ -239,6 +288,10 @@ export const plugin = defineLibraryPlugin({
 					platform: platformOf(row.platform),
 					...(row.year && row.year > 1970 ? { release_year: row.year } : {}),
 				};
+				return withRatings(
+					entry,
+					gog[gogId(row.id) ?? ""] ?? (store ? recordedRatings(store) : []),
+				);
 			});
 		}),
 
