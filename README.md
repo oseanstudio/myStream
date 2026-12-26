@@ -1,7 +1,8 @@
 # punktfunk-plugin-igdb
 
 An Art & Metadata source for the [punktfunk](https://git.unom.io/unom/punktfunk) host: description,
-developer, publisher, release year, genres and local player count from [IGDB](https://www.igdb.com)
+developer, publisher, release year, genres, local player count and
+age ratings (PEGI, ESRB, USK) from [IGDB](https://www.igdb.com)
 for every game in the library, whichever plugin lists it. It also offers a cover and a hero image.
 
 ## Use

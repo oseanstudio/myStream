@@ -32,6 +32,8 @@ const GAME_FIELDS = [
 	"artworks.height",
 	"multiplayer_modes.offlinemax",
 	"multiplayer_modes.offlinecoopmax",
+	"age_ratings.organization.name",
+	"age_ratings.rating_category.rating",
 ].join(",");
 
 export interface IgdbImage {
@@ -57,6 +59,10 @@ export interface IgdbGame {
 	readonly multiplayer_modes?: ReadonlyArray<{
 		readonly offlinemax?: number;
 		readonly offlinecoopmax?: number;
+	}>;
+	readonly age_ratings?: ReadonlyArray<{
+		readonly organization?: { readonly name?: string };
+		readonly rating_category?: { readonly rating?: string };
 	}>;
 }
 
