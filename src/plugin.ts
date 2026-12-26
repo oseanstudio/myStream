@@ -311,6 +311,8 @@ const StoreItem = Schema.Struct({
 	developer: Schema.optionalKey(Schema.String),
 	publisher: Schema.optionalKey(Schema.String),
 	release_year: Schema.optionalKey(Schema.Number),
+	/** By the host's names. A host that knows no ratings ignores them. */
+	age_ratings: Schema.optionalKey(Schema.Array(Schema.String)),
 	vr_only: Schema.optionalKey(Schema.Boolean),
 });
 export type StoreItem = typeof StoreItem.Type;
@@ -406,29 +408,80 @@ export const withStoreItem = (
 /** Appids whose lookup failed in this process: retried after a restart, not on every poll. */
 const failed = new Set<number>();
 
-/** One keyless store request for up to 50 appids. An app the store omits is cached empty. */
-const lookup = (appids: readonly number[]) =>
+/** Steam's `agency` ids for the boards the host knows. 17 is Steam's own German rating, no board's. */
+const BOARDS: Readonly<Record<number, string>> = {
+	1: "ESRB",
+	2: "PEGI",
+	4: "USK",
+};
+
+/**
+ * The age ratings in `items` by appid, named as the host names them (`PEGI 12`). Steam answers
+ * with one rating per item, the asked country's, so `items` holds an app once per country.
+ */
+export const ratingsOf = (
+	items: ReadonlyArray<unknown>,
+): Map<number, string[]> => {
+	const out = new Map<number, string[]>();
+	for (const it of items) {
+		const appid = at(it, "appid");
+		const board = BOARDS[Number(at(it, "game_rating", "agency"))];
+		const rating = str(at(it, "game_rating", "rating"))?.toUpperCase();
+		if (typeof appid !== "number" || !board || !rating) continue;
+		const name = `${board} ${rating === "E10" ? "E10+" : rating}`;
+		const had = out.get(appid) ?? [];
+		if (!had.includes(name)) out.set(appid, [...had, name]);
+	}
+	return out;
+};
+
+/** One keyless store request for up to 50 appids, as `country` sees them. */
+const getItems = (
+	appids: readonly number[],
+	country: string,
+	dataRequest: Readonly<Record<string, true>>,
+) =>
 	fetchJson(
 		`https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?input_json=${encodeURIComponent(
 			JSON.stringify({
 				ids: appids.map((appid) => ({ appid })),
-				context: { language: "english", country_code: "US" },
-				data_request: {
-					include_assets: true,
-					include_basic_info: true,
-					include_release: true,
-				},
+				context: { language: "english", country_code: country },
+				data_request: { ...dataRequest, include_ratings: true },
 			}),
 		)}`,
 	).pipe(
-		Effect.map((v) => {
+		Effect.map((v): ReadonlyArray<unknown> => {
 			const items = at(v, "response", "store_items");
+			return Array.isArray(items) ? items : [];
+		}),
+	);
+
+/**
+ * What the store knows about up to 50 appids. The US answer carries ESRB, the British one PEGI,
+ * the German one USK. An app the store omits is cached empty; a failed request caches none of them.
+ */
+const lookup = (appids: readonly number[]) =>
+	Effect.all([
+		getItems(appids, "US", {
+			include_assets: true,
+			include_basic_info: true,
+			include_release: true,
+		}),
+		getItems(appids, "GB", {}),
+		getItems(appids, "DE", {}),
+	]).pipe(
+		Effect.map((answers) => {
 			const found = new Map(
-				(Array.isArray(items) ? items : [])
-					.map(storeItemOf)
-					.filter((x) => x !== undefined),
+				answers[0].map(storeItemOf).filter((x) => x !== undefined),
 			);
-			return appids.map((id) => [String(id), found.get(id) ?? {}] as const);
+			const ratings = ratingsOf(answers.flat());
+			return appids.map((id): readonly [string, StoreItem] => {
+				const ages = ratings.get(id);
+				return [
+					String(id),
+					{ ...found.get(id), ...(ages ? { age_ratings: ages } : {}) },
+				];
+			});
 		}),
 		Effect.catch(() =>
 			Effect.sync(() => {
@@ -493,8 +546,8 @@ export const plugin = defineLibraryPlugin({
 			const cache = yield* makeCacheStore({
 				schema: Schema.Record(Schema.String, StoreItem),
 				empty: {},
-				// Versioned: entries cached before `vr_only` existed would never be fetched again.
-				fileName: "store-v2.json",
+				// Versioned: entries cached before `age_ratings` existed would never be fetched again.
+				fileName: "store-v3.json",
 			}).pipe(Effect.provide(pluginInfoLayer({ name: "steam" })));
 			const known = yield* cache.get;
 			// A shortcut's appid has the high bit set and is never a store app.

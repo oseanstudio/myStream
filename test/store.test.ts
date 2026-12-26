@@ -1,7 +1,7 @@
 // The store lookup: one `IStoreBrowseService/GetItems` item → hashed art and metadata, and how it
 // is laid over an entry whose local art must still win.
 import { describe, expect, test } from "bun:test";
-import { storeItemOf, withStoreItem } from "../src/plugin.js";
+import { ratingsOf, storeItemOf, withStoreItem } from "../src/plugin.js";
 
 const ASSETS = "https://shared.fastly.steamstatic.com/store_item_assets/";
 
@@ -49,6 +49,37 @@ describe("a store item", () => {
 			storeItemOf({ appid: 1, categories: { feature_categoryids: ids } });
 		expect(vr([22, 52, 54])).toEqual([1, { vr_only: true }]);
 		expect(vr([22, 52, 53])).toEqual([1, {}]);
+	});
+});
+
+describe("age ratings", () => {
+	const rated = (appid: number, agency: number, rating: string) => ({
+		appid,
+		game_rating: { agency, rating },
+	});
+
+	test("one a country's board, under the host's names", () => {
+		const got = ratingsOf([
+			rated(413150, 1, "e10"),
+			{ appid: 504230 },
+			rated(413150, 2, "12"),
+			rated(413150, 4, "6"),
+			rated(413150, 4, "6"),
+		]);
+		expect([...got]).toEqual([[413150, ["ESRB E10+", "PEGI 12", "USK 6"]]]);
+	});
+
+	test("Steam's own rating for Germany is no board's", () => {
+		expect(ratingsOf([rated(504230, 17, "6")]).size).toBe(0);
+	});
+
+	test("reach the entry", () => {
+		const e = { external_id: "1", title: "Stardew Valley", platform: "PC" };
+		expect(withStoreItem(e, { age_ratings: ["PEGI 12"] })).toEqual({
+			...e,
+			art: {},
+			age_ratings: ["PEGI 12"],
+		} as never);
 	});
 });
 
