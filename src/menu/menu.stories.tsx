@@ -1,6 +1,15 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { Archive, Copy, Pencil, Trash2 } from "lucide-react";
-import { useState } from "react";
+import {
+	Archive,
+	Copy,
+	Image,
+	Languages,
+	Pencil,
+	SunMoon,
+	Trash2,
+} from "lucide-react";
+import { Direction } from "radix-ui";
+import { type FC, useEffect, useState } from "react";
 import { Button } from "../button";
 import {
 	Dialog,
@@ -16,6 +25,7 @@ import {
 	MenuCheck,
 	MenuChoice,
 	MenuContent,
+	MenuGroup,
 	MenuItem,
 	MenuLabel,
 	MenuSeparator,
@@ -121,4 +131,82 @@ export const InsideDialog: Story = {
 			</Dialog>
 		</div>
 	),
+};
+
+const ProfileMenu: FC<{ name: string }> = ({ name }) => {
+	const [theme, setTheme] = useState("dark");
+	const [language, setLanguage] = useState("de");
+	return (
+		<Menu>
+			<MenuTrigger asChild>
+				<Button variant="outline">{name}</Button>
+			</MenuTrigger>
+			<MenuContent>
+				<MenuItem>
+					<Pencil aria-hidden /> Profil
+				</MenuItem>
+				<MenuChoice
+					icon={<SunMoon aria-hidden />}
+					label="Darstellung"
+					tick="end"
+					showValue={false}
+					value={theme}
+					onChange={setTheme}
+					options={[
+						{ value: "system", label: "Wie das System" },
+						{ value: "light", label: "Hell" },
+						{ value: "dark", label: "Dunkel" },
+					]}
+				/>
+				<MenuChoice
+					icon={<Languages aria-hidden />}
+					label="Sprache"
+					value={language}
+					onChange={setLanguage}
+					options={[
+						{ value: "de", label: "Deutsch" },
+						{ value: "ar", label: "العربية" },
+					]}
+				/>
+				<MenuGroup label="Mit KI ergänzen">
+					<MenuItem>
+						<Image aria-hidden /> Bild
+					</MenuItem>
+					<MenuItem disabled>
+						<Languages aria-hidden /> Übersetzung
+					</MenuItem>
+				</MenuGroup>
+				<MenuItem destructive>
+					<Trash2 aria-hidden /> Löschen
+				</MenuItem>
+			</MenuContent>
+		</Menu>
+	);
+};
+
+/** Entries with icons: a choice with its icon, the tick at the end, and a named group. */
+export const WithIcons: Story = {
+	render: () => (
+		<div className="flex justify-end p-4">
+			<ProfileMenu name="Ada Lovelace" />
+		</div>
+	),
+};
+
+/** The same menu where reading runs from right to left. */
+export const RightToLeft: Story = {
+	render: () => {
+		// The menu's portal hangs on the body, so the page itself has to be right to left.
+		useEffect(() => {
+			document.documentElement.dir = "rtl";
+			return () => document.documentElement.removeAttribute("dir");
+		}, []);
+		return (
+			<Direction.Provider dir="rtl">
+				<div className="flex justify-end p-4">
+					<ProfileMenu name="آدا" />
+				</div>
+			</Direction.Provider>
+		);
+	},
 };
