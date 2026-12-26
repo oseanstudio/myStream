@@ -372,6 +372,15 @@ export const Frame: Story = {
 					Belegwerk
 				</a>
 			}
+			footer={
+				<nav
+					aria-label="Rechtliches"
+					className="flex gap-4 border-t pt-4 text-xs text-muted-foreground"
+				>
+					<a href="#impressum">Impressum</a>
+					<a href="#datenschutz">Datenschutz</a>
+				</nav>
+			}
 		>
 			<PageHeader
 				title="Anmelden"

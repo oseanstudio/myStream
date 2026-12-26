@@ -575,11 +575,13 @@ const FRAME_INSET =
 export const AppFrame: FC<{
 	/** The banner's content: the brand link first, then whatever the app adds. */
 	header: ReactNode;
+	/** Under the page, its edges in line with the header's, e.g. the legal links. */
+	footer?: ReactNode;
 	children: ReactNode;
 	/** Renders a skip link with this text as the first focusable element. */
 	skip?: string;
 	maxWidth?: MaxWidth;
-}> = ({ header, children, skip, maxWidth = "5xl" }) => {
+}> = ({ header, footer, children, skip, maxWidth = "5xl" }) => {
 	const mainId = useId();
 	return (
 		<>
@@ -607,6 +609,13 @@ export const AppFrame: FC<{
 			>
 				{children}
 			</main>
+			{footer && (
+				<footer
+					className={cn("mx-auto w-full pb-6", MAX[maxWidth], FRAME_INSET)}
+				>
+					{footer}
+				</footer>
+			)}
 		</>
 	);
 };
