@@ -6,6 +6,7 @@ export default defineConfig({
 	// more blocks without a breaking export move. Stories are not entries, so
 	// they never reach dist.
 	entry: {
+		"api-tokens/index": "./src/api-tokens/index.tsx",
 		"app-shell/index": "./src/app-shell/index.tsx",
 		"badge/index": "./src/badge/index.tsx",
 		"button/index": "./src/button/index.tsx",
@@ -22,6 +23,7 @@ export default defineConfig({
 		"event-feed/index": "./src/event-feed/index.tsx",
 		"field/index": "./src/field/index.tsx",
 		"file-dropzone/index": "./src/file-dropzone/index.tsx",
+		"fill/index": "./src/fill/index.tsx",
 		"filter-bar/index": "./src/filter-bar/index.tsx",
 		"footer/index": "./src/footer/index.tsx",
 		"menu/index": "./src/menu/index.tsx",
@@ -33,6 +35,7 @@ export default defineConfig({
 		"problem/index": "./src/problem/index.tsx",
 		"query-state/index": "./src/query-state/index.tsx",
 		"segmented/index": "./src/segmented/index.tsx",
+		"select/index": "./src/select/index.tsx",
 		"settings/index": "./src/settings/index.tsx",
 		"sortable-list/index": "./src/sortable-list/index.tsx",
 		"stagger/index": "./src/stagger/index.tsx",

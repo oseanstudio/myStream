@@ -1,6 +1,6 @@
 {
 	"name": "@unom/app-ui",
-	"version": "0.6.0",
+	"version": "0.7.0",
 	"license": "MIT",
 	"type": "module",
 	"description": "Composite, app-level UI blocks shared across unom/punktfunk apps (web apps, marketing site, docs, plugin UIs). One layer up from @unom/ui, which is primitives only.",
@@ -8,6 +8,10 @@
 		"dist"
 	],
 	"exports": {
+		"./api-tokens": {
+			"types": "./dist/api-tokens/index.d.mts",
+			"default": "./dist/api-tokens/index.mjs"
+		},
 		"./app-shell": {
 			"types": "./dist/app-shell/index.d.mts",
 			"default": "./dist/app-shell/index.mjs"
@@ -72,6 +76,10 @@
 			"types": "./dist/file-dropzone/index.d.mts",
 			"default": "./dist/file-dropzone/index.mjs"
 		},
+		"./fill": {
+			"types": "./dist/fill/index.d.mts",
+			"default": "./dist/fill/index.mjs"
+		},
 		"./filter-bar": {
 			"types": "./dist/filter-bar/index.d.mts",
 			"default": "./dist/filter-bar/index.mjs"
@@ -116,6 +124,10 @@
 			"types": "./dist/segmented/index.d.mts",
 			"default": "./dist/segmented/index.mjs"
 		},
+		"./select": {
+			"types": "./dist/select/index.d.mts",
+			"default": "./dist/select/index.mjs"
+		},
 		"./settings": {
 			"types": "./dist/settings/index.d.mts",
 			"default": "./dist/settings/index.mjs"
@@ -155,6 +167,7 @@
 		"dev": "tsdown --watch",
 		"typecheck": "tsc --noEmit",
 		"check": "biome check .",
+		"test": "bun test src/",
 		"storybook": "storybook dev -p 6012",
 		"build-storybook": "storybook build"
 	},
@@ -186,7 +199,7 @@
 		"@tailwindcss/vite": "^4.3.3",
 		"@types/react": "^19.2.18",
 		"@unom/style": "^0.6.0",
-		"@unom/ui": "^0.12.0",
+		"@unom/ui": "^0.12.1",
 		"@vitejs/plugin-react": "^6.1.0",
 		"class-variance-authority": "^0.7.1",
 		"cmdk": "^1.1.1",

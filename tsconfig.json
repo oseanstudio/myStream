@@ -17,5 +17,6 @@
 		"noImplicitOverride": true
 	},
 	"include": ["src", ".storybook"],
-	"exclude": ["node_modules", "dist"]
+	// The tests import `bun:test` and `react-dom/server`, whose types this repo doesn't install.
+	"exclude": ["node_modules", "dist", "src/**/*.test.tsx"]
 }

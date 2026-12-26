@@ -1,17 +1,17 @@
 "use client";
 
+import { cn } from "@unom/ui/lib/utils";
+import { Spinner } from "@unom/ui/spinner";
+import { ChevronLeft, ChevronRight } from "lucide-react";
+import type { FC } from "react";
+import { Button } from "../button";
 import {
 	Select,
 	SelectContent,
 	SelectItem,
 	SelectTrigger,
 	SelectValue,
-} from "@unom/ui/form/select";
-import { cn } from "@unom/ui/lib/utils";
-import { Spinner } from "@unom/ui/spinner";
-import { ChevronLeft, ChevronRight } from "lucide-react";
-import type { FC } from "react";
-import { Button } from "../button";
+} from "../select";
 
 export type PaginationLabels = {
 	/** Names the landmark, e.g. "Pages". */
@@ -82,6 +82,7 @@ export const Pagination: FC<{
 							onValueChange={(v) => onPageSize(Number(v))}
 						>
 							<SelectTrigger
+								block={false}
 								size="sm"
 								aria-label={labels.pageSize}
 								title={labels.pageSize}
@@ -94,7 +95,7 @@ export const Pagination: FC<{
 									<SelectItem
 										key={n}
 										value={String(n)}
-										className="tabular-nums focus:bg-primary/15 focus:text-foreground"
+										className="tabular-nums"
 									>
 										{n}
 									</SelectItem>
@@ -146,9 +147,11 @@ export const LoadMore: FC<{
 				type="button"
 				variant="outline"
 				size="sm"
-				disabled={busy}
+				// Not `disabled` while busy: that would drop the keyboard's place in the list.
+				aria-disabled={busy || undefined}
 				aria-busy={busy || undefined}
-				onClick={onMore}
+				className={busy ? "opacity-50!" : undefined}
+				onClick={busy ? undefined : onMore}
 			>
 				{busy && <Spinner className="size-4" aria-hidden />}
 				{label}

@@ -2,6 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { AnimatedButton, Button } from "@unom/ui/button";
 import { Toaster, toast } from "@unom/ui/toast";
 import { useState } from "react";
+import { MenuItem, RowMenu } from "../menu";
 import { ConfirmDialog, DialogsProvider, useDialogs } from "./index";
 
 const meta: Meta<typeof ConfirmDialog> = {
@@ -122,6 +123,15 @@ const Asker = () => {
 			>
 				Rename
 			</Button>
+			<RowMenu label="More">
+				<MenuItem
+					onSelect={async () =>
+						setAnswer(String(await confirm({ title: "Archive this note?" })))
+					}
+				>
+					Archive
+				</MenuItem>
+			</RowMenu>
 			<span className="text-muted-foreground text-sm">answer: {answer}</span>
 		</div>
 	);
