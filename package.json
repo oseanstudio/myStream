@@ -72,6 +72,10 @@
 			"types": "./dist/file-dropzone/index.d.mts",
 			"default": "./dist/file-dropzone/index.mjs"
 		},
+		"./fill": {
+			"types": "./dist/fill/index.d.mts",
+			"default": "./dist/fill/index.mjs"
+		},
 		"./filter-bar": {
 			"types": "./dist/filter-bar/index.d.mts",
 			"default": "./dist/filter-bar/index.mjs"

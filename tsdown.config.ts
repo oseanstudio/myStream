@@ -22,6 +22,7 @@ export default defineConfig({
 		"event-feed/index": "./src/event-feed/index.tsx",
 		"field/index": "./src/field/index.tsx",
 		"file-dropzone/index": "./src/file-dropzone/index.tsx",
+		"fill/index": "./src/fill/index.tsx",
 		"filter-bar/index": "./src/filter-bar/index.tsx",
 		"footer/index": "./src/footer/index.tsx",
 		"menu/index": "./src/menu/index.tsx",
