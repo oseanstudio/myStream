@@ -29,9 +29,18 @@ export const PageHeader: FC<{
 	back?: ReactNode;
 	/** Badges beside the title, e.g. a document's status. */
 	meta?: ReactNode;
+	/**
+	 * `false` draws the title at once, outside the page's cadence. The server's HTML then shows it
+	 * before any script runs, which a page read by strangers wants.
+	 */
+	entrance?: boolean;
 	className?: string;
-}> = ({ title, hint, actions, back, meta, className }) => (
-	<motion.div variants={ROW} className={cn("flex flex-col gap-2", className)}>
+}> = ({ title, hint, actions, back, meta, entrance = true, className }) => (
+	// Without variants a motion element is a plain `div`, and takes no turn in the page's entrance.
+	<motion.div
+		variants={entrance ? ROW : undefined}
+		className={cn("flex flex-col gap-2", className)}
+	>
 		{back &&
 			(isValidElement(back) ? (
 				<div>
@@ -68,14 +77,17 @@ export const PageHeader: FC<{
 		>
 			<div className="min-w-0 space-y-1">
 				<div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-					<h1 className="text-2xl font-semibold">{title}</h1>
+					{/* As tall as its line even while the title still loads. */}
+					<h1 className="min-h-8 text-2xl font-semibold">{title}</h1>
 					{meta}
 				</div>
 				{hint && (
 					<p className="max-w-prose text-sm text-muted-foreground">{hint}</p>
 				)}
 			</div>
-			{actions && <div className="flex items-center gap-1">{actions}</div>}
+			{actions && (
+				<div className="flex flex-wrap items-center gap-1">{actions}</div>
+			)}
 		</div>
 	</motion.div>
 );

@@ -56,3 +56,32 @@ export const WithBackAndMeta: Story = {
 export const TitleOnly: Story = {
 	render: () => <PageHeader title="Einstellungen" />,
 };
+
+/** Drawn at once: the server's HTML shows the title before any script runs. */
+export const NoEntrance: Story = {
+	render: () => (
+		<PageHeader
+			entrance={false}
+			title="Ideen"
+			hint="Was als Nächstes kommen soll, nach Stimmen sortiert"
+		/>
+	),
+};
+
+/** On a phone the actions wrap under the title. */
+export const ManyActions: Story = {
+	render: () => (
+		<PageHeader
+			title="Kundschaft"
+			hint="Wer Rechnungen bekommt"
+			actions={
+				<>
+					<Button variant="ghost">Papierkorb</Button>
+					<Button variant="outline">Importieren</Button>
+					<Button variant="outline">Exportieren</Button>
+					<Button>Neuer Eintrag</Button>
+				</>
+			}
+		/>
+	),
+};
