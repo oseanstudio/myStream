@@ -10,6 +10,7 @@ import {
 	parseAppxManifest,
 	parseGameConfig,
 	productFromCatalog,
+	ratingsOf,
 	scanPackages,
 	scanRoots,
 	withProduct,
@@ -348,5 +349,30 @@ describe("UWP titles the Xbox app installed", () => {
 		expect(withProduct(entry("My Own Name"), product).title).toBe(
 			"My Own Name",
 		);
+	});
+});
+
+describe("age ratings", () => {
+	const rated = (...ids: string[]) => ({
+		MarketProperties: [
+			{
+				ContentRatings: ids.map((id) => ({
+					RatingSystem: id.split(":")[0],
+					RatingId: id,
+				})),
+			},
+		],
+	});
+
+	test("the known boards', by the host's names", () => {
+		expect(
+			ratingsOf(rated("GRB:All", "ESRB:E10", "PEGI:7", "DJCTQ:14", "USK:6")),
+		).toEqual(["ESRB E10+", "PEGI 7", "USK 6"]);
+		expect(ratingsOf(rated("USK:Everyone", "IARC:3"))).toEqual(["USK 0"]);
+	});
+
+	test("PEGI's advice to parents is no rating", () => {
+		expect(ratingsOf(rated("PEGI:!"))).toEqual([]);
+		expect(ratingsOf({})).toEqual([]);
 	});
 });

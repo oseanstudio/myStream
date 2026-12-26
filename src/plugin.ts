@@ -367,6 +367,8 @@ const Product = Schema.Struct({
 	publisher: Schema.optionalKey(Schema.String),
 	release_year: Schema.optionalKey(Schema.Number),
 	genres: Schema.optionalKey(Schema.Array(Schema.String)),
+	/** By the host's names. A host that knows no ratings ignores them. */
+	age_ratings: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 export type Product = typeof Product.Type;
 
@@ -380,6 +382,22 @@ const at = (x: unknown, ...keys: (string | number)[]): unknown =>
 	);
 const str = (x: unknown): string | undefined =>
 	typeof x === "string" && x.trim() !== "" ? x.trim() : undefined;
+
+/**
+ * A product's age ratings as the host names them. The catalog's `RatingId` is `PEGI:12`, with
+ * `ESRB:E10` for E10+ and `USK:Everyone` for 0; `PEGI:!` advises parents and names no age.
+ */
+export const ratingsOf = (p: unknown): string[] => {
+	const list = at(p, "MarketProperties", 0, "ContentRatings");
+	return (Array.isArray(list) ? list : []).flatMap((r) => {
+		const [board, rating] = (str(at(r, "RatingId")) ?? "").split(":");
+		if (!rating || !["ESRB", "PEGI", "USK"].includes(board ?? "")) return [];
+		if (rating === "!") return [];
+		const name =
+			rating === "E10" ? "E10+" : rating === "Everyone" ? "0" : rating;
+		return [`${board} ${name}`];
+	});
+};
 
 /**
  * One `displaycatalog` product → its StoreId and {@link Product}. Images are picked by
@@ -416,6 +434,7 @@ export const productFromCatalog = (
 		),
 	);
 	const category = str(at(p, "Properties", "Category"));
+	const ages = ratingsOf(p);
 	return [
 		id,
 		{
@@ -430,6 +449,7 @@ export const productFromCatalog = (
 			// A delisted title carries the catalog's 9998 sentinel.
 			...(year > 1970 && year < 2100 ? { release_year: year } : {}),
 			...(category ? { genres: [category] } : {}),
+			...(ages.length > 0 ? { age_ratings: ages } : {}),
 		},
 	];
 };
@@ -553,7 +573,8 @@ export const plugin = defineLibraryPlugin({
 			const cache = yield* makeCacheStore({
 				schema: Schema.Record(Schema.String, Product),
 				empty: {},
-				fileName: "products.json",
+				// Versioned: a product cached before `age_ratings` existed would never be fetched again.
+				fileName: "products-v2.json",
 			}).pipe(Effect.provide(pluginInfoLayer({ name: "xbox" })));
 			const known = yield* cache.get;
 			// Entries keyed by the Identity fallback have no StoreId to look up.
