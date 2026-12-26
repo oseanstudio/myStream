@@ -64,6 +64,17 @@ const open = async () => {
 			about: "A very long store page. ".repeat(150),
 		});
 	}
+	// Cut from Steam's answer for the game; Hydra keeps the whole of it.
+	await cache.put("steam:1091500:en", {
+		objectId: "1091500",
+		name: "Cyberpunk 2077",
+		ratings: {
+			esrb: { rating: "m", required_age: "17" },
+			pegi: { rating: "18", required_age: "18" },
+			usk: { rating: "18", required_age: "18" },
+			cero: { rating: "z", required_age: "18" },
+		},
+	});
 	await games.put(
 		"steam:1091500",
 		game("steam", "1091500", "Cyberpunk 2077", {

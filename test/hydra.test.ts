@@ -7,6 +7,7 @@ import {
 	type HydraDownload,
 	type Launchers,
 	launcherEntries,
+	ratingsOf,
 	readDownloads,
 	readLibrary,
 	type Seen,
@@ -37,6 +38,7 @@ describe("entries", () => {
 
 	test("an installed Windows game runs through Hydra and is found by its folder and umu id", () => {
 		expect(byId().get("steam:1091500")).toEqual({
+			age_ratings: ["ESRB M", "PEGI 18", "USK 18"],
 			external_id: "steam:1091500",
 			title: "Cyberpunk 2077",
 			launch: {
@@ -59,7 +61,7 @@ describe("entries", () => {
 				exe: "/home/deck/Games/Hydra/Cyberpunk 2077/bin/x64/Cyberpunk2077.exe",
 				env_marker: { key: "GAMEID", value: "umu-1091500" },
 			},
-		});
+		} as ReturnType<typeof toEntries>[number]);
 	});
 
 	test("a native game without Hydra's art falls back to Steam's", () => {
@@ -185,5 +187,19 @@ describe("downloads", () => {
 			startRefusal({ ...missing, executablePath: "/g/game" }, row("done")),
 		).toContain("just finished");
 		expect(startRefusal(missing, undefined)).toContain("Pick a download");
+	});
+});
+
+describe("age ratings", () => {
+	test("come from the store page Hydra keeps for a library game", () => {
+		expect(byId().get("steam:1091500")).toHaveProperty("age_ratings");
+		expect(byId().get("steam:620")).not.toHaveProperty("age_ratings");
+	});
+
+	test("Steam's E10 is the ESRB's E10+", () => {
+		expect(ratingsOf({ esrb: { rating: "e10" }, usk: { rating: "" } })).toEqual(
+			["ESRB E10+"],
+		);
+		expect(ratingsOf(undefined)).toEqual([]);
 	});
 });

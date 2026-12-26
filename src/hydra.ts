@@ -52,6 +52,8 @@ export interface HydraLibrary {
 	readonly games: Map<string, HydraGame>;
 	readonly downloads: Map<string, Seen<HydraDownload>>;
 	readonly assets: Map<string, HydraAssets>;
+	/** Age ratings as the host names them, `PEGI 12`. */
+	readonly ratings: Map<string, string[]>;
 }
 
 /** `[A-Za-z0-9._-]`, the host's `id` parameter class for the run link's values. */
@@ -122,10 +124,54 @@ const sublevel = <T>(
 const records = <T>(seen: Map<string, Seen<T>>): Map<string, T> =>
 	new Map([...seen].map(([key, { record }]) => [key, record]));
 
+/** The boards the host knows, as Steam's store pages key them. */
+const BOARDS = { esrb: "ESRB", pegi: "PEGI", usk: "USK" } as const;
+
+/** `ratings` of a Steam store page, `{ pegi: { rating: "16" }, … }`, as the host names them. */
+export const ratingsOf = (ratings: unknown): string[] => {
+	const boards = (ratings ?? {}) as Record<
+		string,
+		{ rating?: unknown } | undefined
+	>;
+	return Object.entries(BOARDS).flatMap(([key, board]) => {
+		const said = boards[key]?.rating;
+		if (typeof said !== "string" || !said.trim()) return [];
+		const rating = said.trim().toUpperCase();
+		return [`${board} ${rating === "E10" ? "E10+" : rating}`];
+	});
+};
+
+/**
+ * The ratings of `games` from the Steam store pages Hydra keeps, one per game and language it
+ * showed. A page is long, so only a library game's is parsed.
+ */
+const storeRatings = (
+	rows: ReturnType<typeof readLevelDb>,
+	games: ReadonlyMap<string, HydraGame>,
+): Map<string, string[]> => {
+	const prefix = "!gameShopCache!";
+	const out = new Map<string, string[]>();
+	for (const [key, row] of rows) {
+		if (!key.startsWith(prefix)) continue;
+		const game = key.slice(prefix.length).split(":").slice(0, 2).join(":");
+		if (!games.has(game) || out.has(game)) continue;
+		const names = ratingsOf(parsed<{ ratings?: unknown }>(row.value)?.ratings);
+		if (names.length > 0) out.set(game, names);
+	}
+	return out;
+};
+
 export const readLibrary = (db: string): HydraLibrary => {
-	const rows = readLevelDb(db, ["!games!", "!downloads!", "!gameShopAssets!"]);
+	const rows = readLevelDb(db, [
+		"!games!",
+		"!downloads!",
+		"!gameShopAssets!",
+		"!gameShopCache!",
+	]);
+	const games = records(sublevel<HydraGame>(rows, "games"));
 	return {
-		games: records(sublevel<HydraGame>(rows, "games")),
+		games,
+		ratings: storeRatings(rows, games),
 		downloads: sublevel<HydraDownload>(rows, "downloads"),
 		assets: records(sublevel<HydraAssets>(rows, "gameShopAssets")),
 	};
@@ -197,6 +243,7 @@ export const toEntries = (
 		const file = runnable(g);
 		if (!file && (!download || download.status === "removed")) continue;
 		const a = lib.assets.get(key);
+		const ages = lib.ratings.get(key);
 		const appid = g.shop === "steam" ? Number(g.objectId) : Number.NaN;
 		const steam = (kind: "portrait" | "hero" | "logo") =>
 			Number.isSafeInteger(appid) ? steamCdnUrl(appid, kind) : undefined;
@@ -233,6 +280,8 @@ export const toEntries = (
 			},
 			platform: g.shop === "launchbox" ? (g.platform ?? null) : "PC",
 			...(g.shop === "steam" ? { ids: { steam: g.objectId } } : {}),
+			// A host that knows no ratings ignores them.
+			...(ages ? { age_ratings: ages } : {}),
 			...(file
 				? { detect: detectOf(g, file, download, launchers) }
 				: {
