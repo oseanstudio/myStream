@@ -16,6 +16,9 @@ later; an older host lists the games and ignores the rest.
 - A **Hydra** tile that opens Hydra's window, and a **Hydra Big Picture** tile that opens its
   controller interface. Either can be switched off in the settings.
 
+Age ratings (ESRB, PEGI, USK) come from the Steam store pages Hydra has shown, so a Steam game gets
+its rating once you have opened its page in Hydra.
+
 A game you only added to Hydra's library, with no download, is left out: the host has nothing
 to start or wait for.
 

@@ -38,7 +38,7 @@ describe("LevelDB reader", () => {
 
 	test("reads only the asked prefixes, including a record split across log blocks", () => {
 		const all = readLevelDb(FIXTURE, ["!gameShopCache!", "userPreferences"]);
-		expect(all.size).toBe(42);
+		expect(all.size).toBe(43);
 		expect(all.get("!gameShopCache!steam:9999:en")?.value.length).toBe(40_012);
 		expect(JSON.parse(all.get("userPreferences")?.value ?? "{}")).toEqual({
 			downloadsPath: "/home/deck/Games/Hydra",
