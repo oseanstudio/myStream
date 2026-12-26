@@ -8,6 +8,10 @@
 		"dist"
 	],
 	"exports": {
+		"./api-tokens": {
+			"types": "./dist/api-tokens/index.d.mts",
+			"default": "./dist/api-tokens/index.mjs"
+		},
 		"./app-shell": {
 			"types": "./dist/app-shell/index.d.mts",
 			"default": "./dist/app-shell/index.mjs"

@@ -6,6 +6,7 @@ export default defineConfig({
 	// more blocks without a breaking export move. Stories are not entries, so
 	// they never reach dist.
 	entry: {
+		"api-tokens/index": "./src/api-tokens/index.tsx",
 		"app-shell/index": "./src/app-shell/index.tsx",
 		"badge/index": "./src/badge/index.tsx",
 		"button/index": "./src/button/index.tsx",
