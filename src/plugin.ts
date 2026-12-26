@@ -146,6 +146,8 @@ const Product = Schema.Struct({
 	publisher: Schema.optionalKey(Schema.String),
 	release_year: Schema.optionalKey(Schema.Number),
 	genres: Schema.optionalKey(Schema.Array(Schema.String)),
+	/** By the host's names. A host that knows no ratings ignores them. */
+	age_ratings: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 export type Product = typeof Product.Type;
 
@@ -163,6 +165,30 @@ const names = (x: unknown): string[] =>
 	Array.isArray(x)
 		? x.map((e) => str(at(e, "name"))).filter((n) => n !== undefined)
 		: [];
+
+/** The ESRB rating by the age GOG gives with it. */
+const ESRB: Readonly<Record<number, string>> = {
+	6: "E",
+	10: "E10+",
+	13: "T",
+	17: "M",
+	18: "AO",
+};
+
+/** A product's age ratings as the host names them: `PEGI 12`, `ESRB T`, `USK 6`. */
+export const ratingsOf = (v: unknown): string[] => {
+	const age = (board: string) => {
+		const n = at(v, "_embedded", `${board}Rating`, "ageRating");
+		return typeof n === "number" ? n : undefined;
+	};
+	const [esrb, pegi, usk] = [age("esrb"), age("pegi"), age("usk")];
+	const letter = esrb === undefined ? undefined : ESRB[esrb];
+	return [
+		...(letter ? [`ESRB ${letter}`] : []),
+		...(pegi === undefined ? [] : [`PEGI ${pegi}`]),
+		...(usk === undefined ? [] : [`USK ${usk}`]),
+	];
+};
 
 /**
  * `api.gog.com/v2/games/<id>` → {@link Product}. No auth. `boxArtImage` is the 342×482 cover
@@ -185,6 +211,7 @@ export const productFromV2 = (v: unknown): Product => {
 		),
 	);
 	const genres = names(at(v, "_embedded", "tags")).slice(0, 4);
+	const ages = ratingsOf(v);
 	return {
 		...(portrait ? { portrait } : {}),
 		...(hero ? { hero } : {}),
@@ -193,6 +220,7 @@ export const productFromV2 = (v: unknown): Product => {
 		...(publisher ? { publisher } : {}),
 		...(year > 1970 ? { release_year: year } : {}),
 		...(genres.length > 0 ? { genres } : {}),
+		...(ages.length > 0 ? { age_ratings: ages } : {}),
 	};
 };
 
@@ -298,7 +326,8 @@ export const plugin = defineLibraryPlugin({
 			const cache = yield* makeCacheStore({
 				schema: Schema.Record(Schema.String, Product),
 				empty: {},
-				fileName: "products.json",
+				// Versioned: a product cached before `age_ratings` existed would never be fetched again.
+				fileName: "products-v2.json",
 			}).pipe(Effect.provide(pluginInfoLayer({ name: "gog" })));
 			const known = yield* cache.get;
 			const missing = games
