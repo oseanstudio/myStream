@@ -30,7 +30,8 @@ The Amazon Games app's own install list,
 `%LocalAppData%\Amazon Games\Data\Games\Sql\GameInstallInfo.sqlite` (table `DbSet`: `Id`,
 `ProductTitle`, `InstallDirectory`, `Installed`), opened read-only. A title is listed when the app
 marks it installed and its folder still exists. `<install>\fuel.json` names the game's exe, which is
-what lets the host notice when you quit.
+what lets the host notice when you quit. Age ratings (ESRB, PEGI, USK) come from
+`GameProductInfo.sqlite` beside it.
 
 Launch is the app's own `amazon-games://play/<id>`, so the app must be installed and signed in. No
 art: the database carries none, and the store's CDN needs an entitlement token.

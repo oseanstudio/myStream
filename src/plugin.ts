@@ -15,6 +15,7 @@ import {
 } from "@punktfunk/plugin-kit/library";
 import type { ProviderEntry } from "@punktfunk/plugin-kit/wire";
 import { Effect, Schema } from "effect";
+import { ratingName } from "./ratings.js";
 
 const WINDOWS = process.platform === "win32";
 
@@ -124,6 +125,33 @@ interface Row {
 	InstallDirectory?: unknown;
 }
 
+/** The app's own catalog of the account's games, beside the install database. */
+const PRODUCTS = "GameProductInfo.sqlite";
+
+/**
+ * Age ratings by product id from `GameProductInfo.sqlite`, as the host names them. Empty when the
+ * file is missing or an app version has other columns.
+ */
+export const productRatings = (file: string): Map<string, string[]> => {
+	const rows =
+		withReadOnlyDb(file, (db) =>
+			db.query<{ id: unknown; esrb: unknown; pegi: unknown; usk: unknown }>(
+				"SELECT ProductIdStr AS id, EsrbRating AS esrb, PegiRating AS pegi, " +
+					"UskRating AS usk FROM DbSet",
+			),
+		) ?? [];
+	return new Map(
+		rows.map((r) => [
+			String(r.id),
+			[
+				ratingName("ESRB", r.esrb),
+				ratingName("PEGI", r.pegi),
+				ratingName("USK", r.usk),
+			].filter((n) => n !== undefined),
+		]),
+	);
+};
+
 /** The host interpolates the id into `amazon-games://play/<id>` and refuses anything else. */
 const VALID_ID = /^[A-Za-z0-9._-]{1,128}$/;
 
@@ -146,6 +174,7 @@ export const scanDatabase = (file: string): ProviderEntry[] | undefined =>
 				(have.has("Installed") ? " WHERE Installed = 1" : "") +
 				" ORDER BY ProductTitle COLLATE NOCASE",
 		);
+		const ratings = productRatings(path.join(path.dirname(file), PRODUCTS));
 		const out: ProviderEntry[] = [];
 		for (const row of rows) {
 			const id = typeof row.Id === "string" ? row.Id : "";
@@ -158,6 +187,7 @@ export const scanDatabase = (file: string): ProviderEntry[] | undefined =>
 			// only fail to start. Playnite skips these too. One this sandbox may not read stays.
 			if (dirCol && dirAccess(dir) === "missing") continue;
 			const exe = dirCol ? fuelExe(dir) : undefined;
+			const ages = ratings.get(id) ?? [];
 			out.push({
 				external_id: id,
 				title,
@@ -166,6 +196,8 @@ export const scanDatabase = (file: string): ProviderEntry[] | undefined =>
 					? { detect: { install_dir: dir, ...(exe ? { exe } : {}) } }
 					: {}),
 				platform: "PC",
+				// A host that knows no ratings ignores them.
+				...(ages.length > 0 ? { age_ratings: ages } : {}),
 			});
 		}
 		return out;
