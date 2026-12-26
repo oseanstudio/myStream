@@ -86,7 +86,9 @@ export const PageHeader: FC<{
 				)}
 			</div>
 			{actions && (
-				<div className="flex flex-wrap items-center gap-1">{actions}</div>
+				<div className="flex flex-wrap items-center gap-1 empty:hidden">
+					{actions}
+				</div>
 			)}
 		</div>
 	</motion.div>
