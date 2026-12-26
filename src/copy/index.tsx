@@ -100,14 +100,15 @@ export const CopyField: FC<{
 		{label && <p className="text-xs text-muted-foreground">{label}</p>}
 		{multiline ? (
 			<div className="relative">
-				<pre className="whitespace-pre-wrap wrap-anywhere rounded-md bg-muted py-2.5 pr-12 pl-3 font-mono text-xs">
+				{/* `min-h-11` holds the button when the value is one line. */}
+				<pre className="min-h-11 content-center whitespace-pre-wrap wrap-anywhere rounded-md bg-muted py-2.5 ps-3 pe-12 font-mono text-xs">
 					{value}
 				</pre>
 				<CopyButton
 					value={value}
 					labels={labels}
 					onCopy={onCopy}
-					className="absolute top-1 right-1"
+					className="absolute top-1 end-1"
 				/>
 			</div>
 		) : (
