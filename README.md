@@ -75,7 +75,8 @@ seen and **Home** says so. A folder the host turns down shows there too, with th
 ## RomM servers
 
 A [RomM](https://github.com/rommapp/romm) library is a source beside the local folders: every
-game on the server whose system an emulator plays is listed, with RomM's name, details and cover,
+game on the server whose system an emulator plays is listed, with RomM's name, details, age ratings
+and cover,
 and marked "Not installed" with its size until its files are in the source's download folder.
 Start it from a client and its cover shows the download, with speed and time left, until the game
 starts; or install, pause, cancel and remove it from the game's page in the console. A download
@@ -126,7 +127,7 @@ them from the console's plugin store:
 
 | Source | Key? | What it adds |
 |---|---|---|
-| **Libretro** | no | Box art from [libretro-thumbnails](https://thumbnails.libretro.com); developer, publisher, genres, year and players from libretro-database |
+| **Libretro** | no | Box art from [libretro-thumbnails](https://thumbnails.libretro.com); developer, publisher, genres, year, players and ESRB rating from libretro-database |
 | **SteamGridDB** | yes | Covers, heroes and logos, for ROMs and every other game in the library |
 
 Each entry carries the ids they match on: `ids.libretro` (`<libretro system>/<No-Intro name>`) for

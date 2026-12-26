@@ -6,6 +6,7 @@ import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { type FolderFs, localFolder } from "@punktfunk/plugin-kit";
 import { Effect, Schema } from "effect";
+import { ageRatingsOf } from "./ratings.js";
 
 const TIMEOUT_MS = 30_000;
 const MAX_JSON_BYTES = 64 * 1024 * 1024;
@@ -63,14 +64,23 @@ export const Rom = Schema.Struct({
 			player_count: maybe(Schema.String),
 			/** Milliseconds. */
 			first_release_date: maybe(Schema.Number),
+			/** Without the board each is from: says only that the title has ratings. */
+			age_ratings: maybe(Schema.Array(Schema.String)),
 		}),
 	),
+	/** Read from the providers' data by `trimRom`; absent while RomM left that data out. */
+	age_ratings: maybe(Schema.Array(Schema.String)),
 	files: maybe(Schema.Array(RomFile)),
 });
 export type Rom = typeof Rom.Type;
 
+const decodeRom = Schema.decodeUnknownSync(Rom);
+
 /** Keeps the fields above, drops the rest of RomM's answer. */
-export const trimRom = Schema.decodeUnknownSync(Rom);
+export const trimRom = (answer: unknown): Rom => {
+	const ages = ageRatingsOf(answer);
+	return { ...decodeRom(answer), ...(ages ? { age_ratings: ages } : {}) };
+};
 
 /** One save on the server, as `/api/saves` lists it. */
 export const RommSave = Schema.Struct({
@@ -521,9 +531,13 @@ export const makeClient = (
 
 		/**
 		 * Every ROM on these platforms, without its files: a folder game lists thousands, and a
-		 * platform of them takes minutes to answer. `romDetail` has one title's files.
+		 * platform of them takes minutes to answer. `romDetail` has one title's files. The
+		 * providers' own data makes the answer many times longer, so it is asked for by name.
 		 */
-		roms: async (platformIds: ReadonlyArray<number>): Promise<Rom[]> => {
+		roms: async (
+			platformIds: ReadonlyArray<number>,
+			providerMetadata = false,
+		): Promise<Rom[]> => {
 			if (platformIds.length === 0) return [];
 			const out: Rom[] = [];
 			for (let offset = 0; ; offset += PAGE) {
@@ -535,7 +549,7 @@ export const makeClient = (
 					with_files: "false",
 					with_char_index: "false",
 					with_rom_id_index: "false",
-					with_provider_metadata: "false",
+					with_provider_metadata: String(providerMetadata),
 				});
 				for (const id of platformIds) q.append("platform_ids", String(id));
 				const page = await json<{ items?: unknown[]; total?: number | null }>(

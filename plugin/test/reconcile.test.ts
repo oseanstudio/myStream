@@ -161,6 +161,7 @@ describe("computeDesired", () => {
 			"genres",
 			"release_year",
 			"players",
+			"age_ratings",
 		]) {
 			expect(field in entry).toBe(false);
 		}

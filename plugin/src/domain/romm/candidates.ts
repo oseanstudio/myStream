@@ -183,6 +183,9 @@ export const rommCandidates = (params: {
 				...(players(meta?.player_count)
 					? { players: players(meta?.player_count) }
 					: {}),
+				...(rom.age_ratings?.length
+					? { ageRatings: [...rom.age_ratings] }
+					: {}),
 				...(rom.regions?.[0] ? { region: rom.regions[0] } : {}),
 				...(portrait || hero
 					? {

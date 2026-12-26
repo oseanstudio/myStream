@@ -47,6 +47,7 @@ const rom = (extra: Partial<Rom> = {}): Rom => ({
 	igdb_id: 1103,
 	path_cover_large: "/assets/romm/resources/roms/2/42/cover/big.png?ts=1",
 	merged_screenshots: ["/assets/romm/resources/roms/2/42/screenshots/0.jpg"],
+	age_ratings: ["ESRB E"],
 	metadatum: {
 		genres: ["Platform"],
 		developers: ["Nintendo R&D1"],
@@ -131,6 +132,7 @@ describe("RomM titles in the library", () => {
 			release_year: 1994,
 			genres: ["Platform"],
 			players: 1,
+			age_ratings: ["ESRB E"],
 			region: "USA",
 			ids: {
 				igdb: "1103",
