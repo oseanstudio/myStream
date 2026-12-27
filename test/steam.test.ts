@@ -10,6 +10,10 @@ import {
 	installedApps,
 	launcherEntries,
 	parseHiddenAppIds,
+	parsePersonaName,
+	reportedAccounts,
+	shortcutEntries,
+	steamAccounts,
 	wantedDirs,
 } from "../src/plugin.js";
 
@@ -287,3 +291,127 @@ describe("Steam's hidden collection", () => {
 		);
 	});
 });
+
+describe("the accounts on this PC", () => {
+	/** One account's `config` dir: its name, its shortcuts and the appids it hides. */
+	const account = (
+		root: string,
+		id: string,
+		name: string | undefined,
+		appids: number[],
+		hides: number[] = [],
+	): string => {
+		const dir = path.join(root, "userdata", id, "config");
+		fs.mkdirSync(dir, { recursive: true });
+		const rows = appids.map((appid, i) => {
+			const stored = Buffer.alloc(4);
+			stored.writeUInt32LE(appid);
+			return Buffer.concat([
+				Buffer.from(`\x00${i}\x00\x02appid\x00`),
+				stored,
+				Buffer.from('\x01AppName\x00Doom\x00\x01Exe\x00"/doom.sh"\x00'),
+				Buffer.from([8]),
+			]);
+		});
+		fs.writeFileSync(
+			path.join(dir, "shortcuts.vdf"),
+			Buffer.concat([
+				Buffer.from("\x00shortcuts\x00"),
+				...rows,
+				Buffer.from([8, 8]),
+			]),
+		);
+		fs.writeFileSync(
+			path.join(dir, "localconfig.vdf"),
+			[
+				...(name ? [vdfLine("PersonaName", name)] : []),
+				vdfLine("user-collections.hidden", hiddenCollection(hides)),
+			].join("\n"),
+		);
+		return dir;
+	};
+	const [OWN, SHARED, HERS] = [0x80000001, 0x80000002, 0x80000003];
+	const tags = (dirs: string[]) =>
+		shortcutEntries([], steamAccounts(dirs)).map((e) => [
+			Number(e.external_id),
+			e.accounts,
+			e.hidden_by,
+		]);
+
+	test("each shortcut names the accounts that have it, once", () => {
+		const root = tmp();
+		const dirs = [
+			account(root, "10", "Ann", [OWN, SHARED]),
+			account(root, "20", "Ben", [SHARED, HERS]),
+		];
+		expect(tags(dirs)).toEqual([
+			[OWN, ["10"], undefined],
+			[SHARED, undefined, undefined],
+			[HERS, ["20"], undefined],
+		]);
+	});
+
+	test("a hide is its account's own; a title everyone hides is gone", () => {
+		const root = tmp();
+		const dirs = [
+			account(root, "10", "Ann", [OWN, SHARED], [OWN, SHARED, HERS]),
+			account(root, "20", "Ben", [SHARED, HERS]),
+		];
+		expect(tags(dirs)).toEqual([
+			[SHARED, undefined, ["10"]],
+			[HERS, ["20"], undefined],
+		]);
+	});
+
+	test("one account tags nothing", () => {
+		const root = tmp();
+		// Steam's folder for nobody signed in is no second account.
+		const dirs = [
+			account(root, "0", undefined, []),
+			account(root, "10", "Ann", [OWN, SHARED], [SHARED]),
+		];
+		expect(tags(dirs)).toEqual([[OWN, undefined, undefined]]);
+	});
+
+	test("an account in two Steam installs is one", () => {
+		const [a, b] = [tmp(), tmp()];
+		const dirs = [
+			account(a, "10", "Ann", [OWN]),
+			account(b, "10", "Ann", [OWN]),
+		];
+		expect(tags(dirs)).toEqual([[OWN, undefined, undefined]]);
+	});
+
+	test("the console offers each by name, or by id without one, never `0`", () => {
+		const root = tmp();
+		const dirs = [
+			account(root, "0", undefined, []),
+			account(root, "10", 'Ann "Q" \\o/', []),
+			account(root, "20", undefined, []),
+		];
+		expect(reportedAccounts(steamAccounts(dirs))).toEqual([
+			{ id: "10", name: 'Ann "Q" \\o/' },
+			{ id: "20", name: "20" },
+		]);
+		expect(parsePersonaName('"PersonaName"\t\t"  "')).toBeUndefined();
+	});
+});
+
+test.skipIf(process.platform !== "win32")(
+	"a Windows seat asks for its own Steam copy alone",
+	() => {
+		const before = process.env.PUNKTFUNK_SEAT_STEAM;
+		process.env.PUNKTFUNK_SEAT_STEAM = "C:\\Users\\seat\\Steam\\steam.exe";
+		try {
+			expect(wantedDirs([]).map((w) => w.path)).toEqual([
+				"C:\\Users\\seat\\Steam\\steamapps",
+				"C:\\Users\\seat\\Steam\\userdata\\*\\config",
+				"C:\\Users\\seat\\Steam\\userdata\\*\\config\\grid",
+				"C:\\Users\\seat\\Steam\\appcache\\librarycache\\*",
+			]);
+		} finally {
+			if (before === undefined) delete process.env.PUNKTFUNK_SEAT_STEAM;
+			else process.env.PUNKTFUNK_SEAT_STEAM = before;
+		}
+	},
+);

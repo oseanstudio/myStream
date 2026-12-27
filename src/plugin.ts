@@ -48,7 +48,12 @@ import {
 	steamRoots,
 	steamUserConfigDirs,
 } from "@punktfunk/plugin-kit/library";
-import type { Artwork, ProviderEntry } from "@punktfunk/plugin-kit/wire";
+import {
+	AgeRating,
+	type Artwork,
+	type LauncherAccount,
+	type ProviderEntry,
+} from "@punktfunk/plugin-kit/wire";
 import { Effect, Schema } from "effect";
 
 const SteamConfig = Schema.Struct({
@@ -124,9 +129,14 @@ type Config = {
 	hideVrOnly?: boolean;
 };
 
-/** Steam install roots before `steamapps` existence filtering, including HKLM's custom path. */
+/**
+ * Steam install roots before `steamapps` existence filtering, including HKLM's custom path. A
+ * Windows seat has one: the folder of its own Steam copy, as the kit's `steamRoots` has it.
+ */
 const steamRootCandidates = (): string[] => {
 	const candidates: string[] = [];
+	const seat = process.env.PUNKTFUNK_SEAT_STEAM;
+	if (process.platform === "win32" && seat) return [path.dirname(seat)];
 	if (process.platform === "win32") {
 		for (const v of ["ProgramFiles(x86)", "ProgramFiles", "ProgramW6432"]) {
 			const pf = process.env[v];
@@ -397,12 +407,25 @@ export const withStoreItem = (
 	item: StoreItem | undefined,
 ): ProviderEntry => {
 	if (!item) return e;
-	const { portrait, hero, header, vr_only: _vrOnly, ...meta } = item;
+	const {
+		portrait,
+		hero,
+		header,
+		vr_only: _vrOnly,
+		age_ratings: ages,
+		...meta
+	} = item;
+	const age_ratings = ages?.filter(Schema.is(AgeRating));
 	const art: Record<string, string | null | undefined> = { ...e.art };
 	for (const [k, v] of Object.entries({ portrait, hero, header })) {
 		if (v && !String(art[k] ?? "").startsWith("file:")) art[k] = v;
 	}
-	return { ...e, art: art as Artwork, ...meta };
+	return {
+		...e,
+		art: art as Artwork,
+		...meta,
+		...(age_ratings?.length ? { age_ratings } : {}),
+	};
 };
 
 /** Appids whose lookup failed in this process: retried after a restart, not on every poll. */
@@ -495,6 +518,7 @@ const lookup = (appids: readonly number[]) =>
 const scanLocal = (cfg: Config): ProviderEntry[] => {
 	const roots = steamRoots();
 	const configDirs = steamUserConfigDirs(roots);
+	const accounts = steamAccounts(configDirs);
 	const out: ProviderEntry[] = [];
 
 	const installed =
@@ -522,11 +546,11 @@ const scanLocal = (cfg: Config): ProviderEntry[] => {
 		});
 	}
 
-	if (cfg.shortcuts !== false) out.push(...shortcutEntries(roots, configDirs));
-	// One filter for every source above: `external_id` is the appid for a store title and for a
-	// shortcut alike, which is exactly what the hidden collection lists.
-	const hidden = hiddenAppIds(configDirs);
-	return out.filter((e) => !hidden.has(Number(e.external_id)));
+	// Steam's files don't say which account owns an installed game, so every account has it.
+	const games = out.flatMap((e) => forAccounts(e, accounts, accounts));
+	return cfg.shortcuts === false
+		? games
+		: [...games, ...shortcutEntries(roots, accounts)];
 };
 
 export const plugin = defineLibraryPlugin({
@@ -573,6 +597,9 @@ export const plugin = defineLibraryPlugin({
 				.map((e) => withStoreItem(e, all[e.external_id]));
 		}),
 
+	accounts: () =>
+		Effect.sync(() => reportedAccounts(steamAccounts(steamUserConfigDirs()))),
+
 	launchers: launcherEntries,
 
 	wants: () => wantedDirs(),
@@ -585,54 +612,139 @@ export const plugin = defineLibraryPlugin({
 	],
 });
 
+/** One `userdata/<id>`: an account that signed in to Steam here, and what is its own. */
+export interface SteamAccount {
+	readonly id: string;
+	/** Its Steam name, or its id while Steam has not written one. */
+	readonly name: string;
+	/** Its `config` folders, one per Steam install it signed in to. */
+	readonly configDirs: readonly string[];
+	readonly shortcuts: ReturnType<typeof parseShortcuts>;
+	/** The appids it hides. */
+	readonly hidden: ReadonlySet<number>;
+}
+
 /**
- * Non-Steam shortcuts, from each user's `userdata/<id>/config/shortcuts.vdf`.
+ * The accounts of `configDirs`, each `<root>/userdata/<id>/config`. `userdata/0`, Steam's folder
+ * for nobody signed in, counts only while it holds shortcuts.
+ */
+export const steamAccounts = (
+	configDirs: readonly string[],
+): SteamAccount[] => {
+	const byId = new Map<string, string[]>();
+	for (const dir of configDirs) {
+		const id = path.basename(path.dirname(dir));
+		byId.set(id, [...(byId.get(id) ?? []), dir]);
+	}
+	const all = [...byId].map(([id, dirs]) => {
+		// Text, but far past a manifest's cap on a heavy account.
+		const configs = dirs.map(
+			(d) =>
+				readTextCapped(path.join(d, "localconfig.vdf"), MAX_CACHE_BYTES) ?? "",
+		);
+		const shortcuts = dirs.flatMap((d) => {
+			const buf = readBytesCapped(
+				path.join(d, "shortcuts.vdf"),
+				MAX_CACHE_BYTES,
+			);
+			return buf ? parseShortcuts(buf) : [];
+		});
+		return {
+			id,
+			name: configs.map(parsePersonaName).find((n) => n !== undefined) ?? id,
+			configDirs: dirs,
+			shortcuts,
+			hidden: new Set([
+				...configs.flatMap(parseHiddenAppIds),
+				...shortcuts.filter((sc) => sc.hidden).map((sc) => sc.appid),
+			]),
+		};
+	});
+	return all.filter((a) => a.id !== "0" || a.shortcuts.length > 0);
+};
+
+/** What the console offers per profile. */
+export const reportedAccounts = (
+	accounts: readonly SteamAccount[],
+): LauncherAccount[] =>
+	accounts.filter((a) => a.id !== "0").map(({ id, name }) => ({ id, name }));
+
+/** The account's own name in its `localconfig.vdf`; friends' names are under other keys. */
+export const parsePersonaName = (text: string): string | undefined =>
+	/"PersonaName"\s+"((?:[^"\\]|\\.)*)"/
+		.exec(text)?.[1]
+		?.replace(/\\(.)/g, "$1")
+		.trim() || undefined;
+
+/**
+ * `e`, which the accounts in `has` have, tagged where `all` of them differ; nothing when every
+ * one that has it hides it. The host leaves a tagged title out per profile.
+ */
+export const forAccounts = (
+	e: ProviderEntry,
+	has: readonly SteamAccount[],
+	all: readonly SteamAccount[],
+): ProviderEntry[] => {
+	const hides = has.filter((a) => a.hidden.has(Number(e.external_id)));
+	if (has.length > 0 && hides.length === has.length) return [];
+	return [
+		{
+			...e,
+			...(has.length < all.length ? { accounts: has.map((a) => a.id) } : {}),
+			...(hides.length > 0 ? { hidden_by: hides.map((a) => a.id) } : {}),
+		},
+	];
+};
+
+/**
+ * Non-Steam shortcuts of every account, each once, with the art of the accounts that have it.
+ * They have no `appmanifest`, so the manifest walk cannot see them.
  *
- * These have no `appmanifest`, so the manifest walk cannot see them — they are gathered separately.
- * Three behaviours are carried over from the host scanner verbatim, because the parity harness
- * compares the resulting set:
- *
- *   * a shortcut Steam has hidden (`IsHidden`) is skipped — see {@link hiddenAppIds} for the
- *     modern list, which is where a hide made this decade actually lands;
- *   * duplicate appids across user profiles collapse to the first seen;
- *   * the launch value is the **64-bit** `rungameid` composition, NOT the 32-bit appid — handing
- *     `rungameid` the bare appid does not launch a shortcut. `shortcutGameId` is the kit's
- *     implementation of that composition.
+ * The launch value is the **64-bit** `rungameid` composition, NOT the 32-bit appid: handing
+ * `rungameid` the bare appid does not launch a shortcut.
  */
 export const shortcutEntries = (
 	roots: readonly string[],
-	configDirs: readonly string[],
+	accounts: readonly SteamAccount[],
 ): ProviderEntry[] => {
-	const out: ProviderEntry[] = [];
 	const seen = new Set<number>();
-	for (const dir of configDirs) {
-		const buf = readBytesCapped(
-			path.join(dir, "shortcuts.vdf"),
-			MAX_CACHE_BYTES,
-		);
-		if (!buf) continue;
-		for (const sc of parseShortcuts(buf)) {
-			if (sc.hidden || seen.has(sc.appid)) continue;
+	return accounts
+		.flatMap((a) => a.shortcuts)
+		.flatMap((sc) => {
+			if (seen.has(sc.appid)) return [];
 			seen.add(sc.appid);
-			out.push({
-				external_id: String(sc.appid),
-				title: sc.name,
-				launch: { kind: "steam_appid", value: shortcutGameId(sc.appid) },
-				art: artFor(sc.appid, roots, configDirs),
-				// Steam's stored target is quoted and may carry trailing arguments; the exe is the
-				// only detect signal a shortcut has, and the host does not own its process.
-				...detectFromExe(sc.exe),
-				platform: "PC",
-			});
-		}
-	}
-	return out;
+			const has = accounts.filter((a) =>
+				a.shortcuts.some((own) => own.appid === sc.appid),
+			);
+			return forAccounts(
+				{
+					external_id: String(sc.appid),
+					title: sc.name,
+					launch: { kind: "steam_appid", value: shortcutGameId(sc.appid) },
+					art: artFor(
+						sc.appid,
+						roots,
+						has.flatMap((a) => a.configDirs),
+					),
+					// Steam's stored target is quoted and may carry trailing arguments; the exe is the
+					// only detect signal a shortcut has, and the host does not own its process.
+					...detectFromExe(sc.exe),
+					platform: "PC",
+				},
+				has,
+				accounts,
+			);
+		});
 };
 
 const HIDDEN_COLLECTION_KEY = "user-collections.hidden";
 
 /**
  * The appids in one `localconfig.vdf`'s hidden collection.
+ *
+ * Hiding a store game or a shortcut adds its appid to this collection. The client keeps it in a
+ * database a plugin can't read and mirrors it here when it syncs, so a hide made while Steam runs
+ * lands a while later; `watchDirs` covers the folder, and the write rescans.
  *
  * A text scan rather than a parse. The payload is JSON inside a JSON string inside a VDF string,
  * and Steam has already moved it once (a bare `user-collections.hidden` key, then a cloud-storage
@@ -655,29 +767,6 @@ export const parseHiddenAppIds = (text: string): number[] => {
 	// A shortcut appid has the high bit set and Steam may write it signed; `>>> 0` is the unsigned
 	// form `parseShortcuts` produces, or the two never match.
 	return ids.filter((n) => Number.isInteger(n) && n !== 0).map((n) => n >>> 0);
-};
-
-/**
- * Every appid Steam has hidden, across the box's user profiles.
- *
- * Modern Steam does not write `shortcuts.vdf`'s `IsHidden` any more: hiding a title — a store game
- * or a non-Steam shortcut alike — adds its appid to the built-in `hidden` collection, which the
- * client keeps in a Chromium LevelDB and mirrors into `localconfig.vdf` on sync. The mirror is the
- * only copy a plugin can read, so a hide made while Steam is running lands here at its next sync,
- * not instantly. `watchDirs` already covers this dir, so that write rescans on its own.
- */
-export const hiddenAppIds = (configDirs: readonly string[]): Set<number> => {
-	const out = new Set<number>();
-	for (const dir of configDirs) {
-		// localconfig.vdf is text but far past a manifest's cap on a heavy account.
-		const text = readTextCapped(
-			path.join(dir, "localconfig.vdf"),
-			MAX_CACHE_BYTES,
-		);
-		if (!text) continue;
-		for (const id of parseHiddenAppIds(text)) out.add(id);
-	}
-	return out;
 };
 
 /**
