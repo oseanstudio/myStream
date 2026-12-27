@@ -309,9 +309,6 @@ public enum DefaultsKey {
     /// macOS: the player has answered the question that sets `vrShareGaze`. A record beside it,
     /// because the switch reads as off before the question too.
     public static let vrGazeAsked = "punktfunk.vrGazeAsked"
-    /// visionOS: hosts offer Start in VR on this Vision Pro. A debug switch without a settings row, off
-    /// until VR was judged on a device.
-    public static let visionVr = "punktfunk.visionVr"
     /// Settings show their advanced rows (cross-client `show_advanced`). Default off; hiding a
     /// row keeps its value.
     public static let showAdvanced = "punktfunk.showAdvanced"
@@ -333,6 +330,8 @@ public enum DefaultsKey {
     /// stream preset. An unknown value reads as the default: a newer client may have shipped a
     /// palette this build doesn't know.
     public static let uiPalette = "punktfunk.uiPalette"
+    /// The console's sound font — the cross-client `menu_sounds` key. Only the console reads it.
+    public static let menuSounds = "punktfunk.menuSounds"
     /// The cross-client `pad_rumble` key. Off, the host's rumble never reaches a controller or
     /// this device's own motor, and the console plays no menu pulses. On by default;
     /// `GamepadFeedback` and `VrStreamSession` read it per command, so a change lands mid-stream.
@@ -429,6 +428,7 @@ public enum SettingDefault {
     public static let advancedStats = false
     public static let fullscreenAlways = false
     public static let uiPalette = "violet"
+    public static let menuSounds = "original"
     public static let librarySort = ""
     public static let librarySections = ""
     public static let startIn = StartIn.hosts.stored
@@ -474,7 +474,8 @@ public enum SettingDefault {
         DefaultsKey.hudEnabled, DefaultsKey.statsVerbosity, DefaultsKey.hudPlacement,
         DefaultsKey.statsScalePct, DefaultsKey.exitHint, DefaultsKey.showAdvanced,
         DefaultsKey.advancedStats, DefaultsKey.gamepadUIEnabled, DefaultsKey.gamepadUIMode,
-        DefaultsKey.uiPalette, DefaultsKey.padRumble, DefaultsKey.keepAwake,
+        DefaultsKey.uiPalette, DefaultsKey.menuSounds, DefaultsKey.padRumble,
+        DefaultsKey.keepAwake,
         DefaultsKey.rumbleOnDevice, DefaultsKey.gyroFromDevice, DefaultsKey.autoWake,
         DefaultsKey.backgroundKeepAlive, DefaultsKey.backgroundTimeoutMinutes,
         DefaultsKey.vrShareGaze, DefaultsKey.vrGazeAsked,

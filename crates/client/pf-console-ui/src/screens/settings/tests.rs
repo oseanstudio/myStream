@@ -1512,23 +1512,28 @@ fn the_reset_ends_general_and_asks_first() {
     );
 }
 
-/// A platform's own fresh value is not a change: Android starts the pad speaker off.
+/// A platform's own fresh value is not a change: Apple starts V-Sync off, Linux and Windows on.
 #[test]
 fn a_platform_default_is_not_counted_as_changed() {
-    let mut settings = Settings {
-        pad_speaker: "off".into(),
-        ..Settings::default()
-    };
+    use crate::platform::Platform;
     let library = crate::library::LibraryShared::default();
-    let android = crate::screens::Device {
-        platform: crate::platform::Platform::Android,
-        ..crate::screens::Device::test()
+    let counted = |platform| {
+        let mut settings = Settings {
+            vsync: false,
+            ..Settings::default()
+        };
+        let device = crate::screens::Device {
+            platform,
+            ..crate::screens::Device::test()
+        };
+        let ctx = Ctx {
+            device: &device,
+            ..Ctx::test(&mut settings, &library)
+        };
+        changed_advanced(tab_of(RowId::Vsync), &ctx).contains(&RowId::Vsync)
     };
-    let ctx = Ctx {
-        device: &android,
-        ..Ctx::test(&mut settings, &library)
-    };
-    assert!(changed_advanced(tab_of(RowId::PadSpeaker), &ctx).is_empty());
+    assert!(counted(Platform::Desktop));
+    assert!(!counted(Platform::Apple));
 }
 
 #[test]
@@ -1999,7 +2004,7 @@ fn every_row_has_exactly_one_tab() {
             seen.push(*id);
         }
     }
-    assert_eq!(seen.len(), 79, "{seen:?}");
+    assert_eq!(seen.len(), 80, "{seen:?}");
     assert!(
         !seen.contains(&RowId::AdvancedChanged),
         "built per tab, never listed"
@@ -2209,7 +2214,7 @@ fn palette_row_names_the_pick_and_opens_the_cards() {
     let mut fx = Outbox::default();
     s.act(RowId::Palette, None, &mut ctx, &mut fx);
     assert!(matches!(fx.nav, Some(crate::screens::Nav::Push(ref b))
-        if matches!(**b, Screen::Palette(_))));
+        if matches!(**b, Screen::Style(_))));
 }
 
 /// Input lists Shortcuts right after Quick actions on every platform, and a press opens the

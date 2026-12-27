@@ -26,7 +26,7 @@ use punktfunk_core::audio::AudioPlayout;
 use punktfunk_core::client::{AudioPacket, NativeClient};
 use punktfunk_core::error::PunktfunkError;
 use std::collections::VecDeque;
-use std::ffi::c_void;
+use std::ffi::{c_void, CStr};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 use std::sync::{Arc, OnceLock};
@@ -42,6 +42,8 @@ struct LiveStream {
     tx: SyncSender<Vec<f32>>,
     free_rx: Receiver<Vec<f32>>,
     rung: OpenRung,
+    /// The device takes 16-bit samples; else float.
+    pcm16: bool,
 }
 
 /// The device a session plays into. Dropping it closes the stream or releases the track.
@@ -52,13 +54,13 @@ enum Output {
 }
 
 impl Output {
-    /// `(rate, channels, f32)` as granted, for [`arm`]'s check against the session.
-    fn granted(&self) -> (i32, i32, bool) {
+    /// `(rate, channels, format is the asked one)`, for [`arm`]'s check against the session.
+    fn granted(&self, pcm16: bool) -> (i32, i32, bool) {
         match self {
             Output::AAudio(s) => (
                 s.sample_rate(),
                 s.channel_count(),
-                s.format() == AudioFormat::PCM_Float,
+                s.format() == aaudio_format(pcm16),
             ),
             Output::Track(t) => (t.granted.rate_hz, t.granted.channels, true),
         }
@@ -92,6 +94,14 @@ impl Output {
             },
         };
         (heard_at - crate::sys::now_monotonic_ns()).max(0) as u64
+    }
+}
+
+fn aaudio_format(pcm16: bool) -> AudioFormat {
+    if pcm16 {
+        AudioFormat::PCM_I16
+    } else {
+        AudioFormat::PCM_Float
     }
 }
 
@@ -216,17 +226,39 @@ type SetChannelMaskFn = unsafe extern "C" fn(*mut c_void, u32);
 fn set_channel_mask_fn() -> Option<SetChannelMaskFn> {
     static SET_MASK: OnceLock<Option<SetChannelMaskFn>> = OnceLock::new();
     *SET_MASK.get_or_init(|| {
-        // SAFETY: the `ndk` audio wrapper links `libaaudio.so`, so `dlopen` only bumps its
-        // refcount (process-lifetime handle; null is checked). The type is the NDK header's.
-        unsafe {
-            let lib = libc::dlopen(c"libaaudio.so".as_ptr(), libc::RTLD_NOW);
-            if lib.is_null() {
-                None
-            } else {
-                crate::sym::<SetChannelMaskFn>(lib, c"AAudioStreamBuilder_setChannelMask")
-            }
-        }
+        // SAFETY: the type is the NDK header's.
+        unsafe { aaudio_sym::<SetChannelMaskFn>(c"AAudioStreamBuilder_setChannelMask") }
     })
+}
+
+/// A symbol of `libaaudio.so`; `None` where the device's library lacks it.
+///
+/// # Safety
+/// `F` must be the C signature of `name`.
+unsafe fn aaudio_sym<F: Copy>(name: &CStr) -> Option<F> {
+    // SAFETY: the `ndk` audio wrapper links `libaaudio.so`, so `dlopen` only bumps its refcount
+    // (process-lifetime handle; null is checked). The caller vouches for `F`.
+    unsafe {
+        let lib = libc::dlopen(c"libaaudio.so".as_ptr(), libc::RTLD_NOW);
+        if lib.is_null() {
+            None
+        } else {
+            crate::sym::<F>(lib, name)
+        }
+    }
+}
+
+// bool AAudioStream_isMMapUsed(AAudioStream*)  (AAudioTesting.h; exported, in no NDK header)
+type IsMmapUsedFn = unsafe extern "C" fn(*mut c_void) -> bool;
+
+/// Whether `stream` plays through AAudio's MMAP path, past AudioFlinger's mixer. `None` where the
+/// library does not say.
+fn uses_mmap(stream: &AudioStream) -> Option<bool> {
+    // SAFETY: the type is the platform header's, and `stream` is open for the whole call.
+    unsafe {
+        let is_mmap = aaudio_sym::<IsMmapUsedFn>(c"AAudioStream_isMMapUsed")?;
+        Some(is_mmap(stream.as_ptr().cast()))
+    }
 }
 
 /// `builder` set to the wire layout: the channel count, plus AAudio's speaker mask above stereo.
@@ -321,6 +353,8 @@ struct OpenCtx<'a> {
     playout: AudioPlayout,
     hard_cap_max: usize,
     game_audio: bool,
+    /// Open the device at 16-bit, from [`crate::audio_format::surround_is_pcm16`].
+    pcm16: bool,
     counters: &'a Arc<Counters>,
     sync: &'a Arc<punktfunk_core::audio::AudioSyncCell>,
     /// Set by the AAudio error callback or a failed track write when the device goes — see
@@ -345,7 +379,8 @@ enum ArmError {
 /// The GRANTED modes, which need not be the ones asked for: AAudio may resolve an Exclusive
 /// request to Shared and LowLatency to None, and `perf != LowLatency` means it fell to a legacy
 /// path with different burst behaviour. Printing both sides is what lets a field log distinguish
-/// that from plain jitter.
+/// that from plain jitter. `mmap` tells the two LowLatency paths apart: a Shared stream runs on
+/// either, and the two leave the device through different HAL code.
 ///
 /// [`arm`] refuses any rung whose granted rate is not the one the session negotiated, because
 /// playing a 96 kHz wire through a 48 kHz stream is the wrong audio (`design/hi-res-audio.md`
@@ -370,12 +405,13 @@ fn log_started(live: &LiveStream, proven: bool) {
         }
     };
     log::info!(
-        "audio: AAudio started rate={} ch={} fmt={:?} perf={:?} share={:?} burst={} buf={}/{} (asked {:?}{})",
+        "audio: AAudio started rate={} ch={} fmt={:?} perf={:?} share={:?} mmap={} burst={} buf={}/{} (asked {:?}{})",
         s.sample_rate(),
         s.channel_count(),
         s.format(),
         s.performance_mode(),
         s.sharing_mode(),
+        uses_mmap(s).map_or("?", |m| if m { "yes" } else { "no" }),
         s.frames_per_burst(),
         s.buffer_size_in_frames(),
         s.buffer_capacity_in_frames(),
@@ -467,7 +503,7 @@ fn arm(
     prove_pulling: Option<&AtomicBool>,
 ) -> Result<(), ArmError> {
     grant_matches(
-        live.output.granted(),
+        live.output.granted(live.pcm16),
         live.rung.rate,
         fmt.rate_hz,
         fmt.channels,
@@ -606,6 +642,8 @@ fn supervise_format(
     };
     while !shutdown.load(Ordering::Relaxed) {
         let disconnected = Arc::new(AtomicBool::new(false));
+        // Asked per open: the sink can change between two, and its formats with it.
+        let pcm16 = fmt.channels > 2 && surround_pcm16(fmt, game_audio);
         let ctx = OpenCtx {
             fmt,
             playout,
@@ -614,6 +652,7 @@ fn supervise_format(
             // 44 100 Hz: the cap is a hard ceiling on latency.
             hard_cap_max: fmt.ms_samples(playout.tuning.hard_cap_ms),
             game_audio,
+            pcm16,
             counters: &counters,
             sync: &sync,
             disconnected: &disconnected,
@@ -678,6 +717,25 @@ fn supervise_format(
     carry.filter(|pkt| pkt.new_format.is_some())
 }
 
+/// [`crate::audio_format::surround_is_pcm16`] for the current sink, with the answers logged.
+fn surround_pcm16(fmt: PlaneFormat, game_audio: bool) -> bool {
+    let direct = |pcm16| {
+        crate::audio_track::plays_direct(&crate::audio_track::TrackConfig {
+            rate_hz: fmt.rate_hz,
+            channels: fmt.channels,
+            low_latency: false,
+            game_audio,
+            pcm16,
+        })
+    };
+    let (int, float) = (direct(true), direct(false));
+    log::info!(
+        "audio: {} ch multichannel output: pcm16={int} float={float}",
+        fmt.channels
+    );
+    crate::audio_format::surround_is_pcm16(fmt.bits, |pcm16| if pcm16 { int } else { float })
+}
+
 /// What the decoded-frame counter is called in the log lines: `opus` on the Opus plane, `pcm` on
 /// the lossless one, so a lossless session is visibly a different line.
 fn plane_counter_key(fmt: PlaneFormat) -> &'static str {
@@ -724,6 +782,8 @@ struct Render {
     free_tx: SyncSender<Vec<f32>>,
     channels: usize,
     ring: VecDeque<f32>,
+    /// One callback's f32 on a 16-bit device, before the conversion. `None` on a float device.
+    scratch: Option<Vec<f32>>,
     policy: punktfunk_core::audio::JitterPolicy,
     xrun: XrunGrowth,
 }
@@ -734,6 +794,7 @@ impl Render {
             fmt,
             playout,
             hard_cap_max,
+            pcm16,
             ..
         } = *ctx;
         let channels = usize::from(fmt.channels);
@@ -752,6 +813,7 @@ impl Render {
             free_tx,
             channels,
             ring,
+            scratch: pcm16.then(|| Vec::with_capacity(hard_cap_max)),
             policy,
             xrun: XrunGrowth::default(),
         }
@@ -774,11 +836,21 @@ impl Render {
         if data.is_null() {
             return AudioCallbackResult::Stop;
         }
-        // SAFETY: AAudio provides `num_frames * channel_count` f32 slots at non-null `data`.
-        // `arm` verified the granted channel count and PCM_Float format; checked arithmetic above
-        // rejected nonpositive or unrepresentable lengths before this slice was formed.
-        let out = unsafe { std::slice::from_raw_parts_mut(data.cast::<f32>(), want) };
-        self.fill(out, num_frames);
+        // `scratch` is `Some` exactly when the stream was asked for PCM_I16.
+        if let Some(mut pcm) = self.scratch.take() {
+            pcm.resize(want, 0.0);
+            self.fill(&mut pcm, num_frames);
+            // SAFETY: AAudio provides `num_frames * channel_count` samples at non-null `data`, and
+            // `arm` refuses a grant that is not the asked PCM_I16 and channel count. `want` is
+            // that product, checked above.
+            let out = unsafe { std::slice::from_raw_parts_mut(data.cast::<i16>(), want) };
+            crate::audio_format::write_pcm16(&pcm, out);
+            self.scratch = Some(pcm);
+        } else {
+            // SAFETY: as above, for the asked PCM_Float.
+            let out = unsafe { std::slice::from_raw_parts_mut(data.cast::<f32>(), want) };
+            self.fill(out, num_frames);
+        }
         self.grow_on_xrun(s);
         AudioCallbackResult::Continue
     }
@@ -884,7 +956,10 @@ fn log_no_configuration(fmt: PlaneFormat) {
 /// A `track` rung feeds the same ring to an `AudioTrack` writer instead of an AAudio callback.
 fn try_open(rung: OpenRung, ctx: &OpenCtx) -> Result<LiveStream, String> {
     let OpenCtx {
-        fmt, game_audio, ..
+        fmt,
+        game_audio,
+        pcm16,
+        ..
     } = *ctx;
     let channels = fmt.channels;
     let (tx, rx) = sync_channel::<Vec<f32>>(RING_CHUNKS);
@@ -901,6 +976,7 @@ fn try_open(rung: OpenRung, ctx: &OpenCtx) -> Result<LiveStream, String> {
             channels,
             low_latency: rung.perf == Perf::LowLatency,
             game_audio,
+            pcm16,
         };
         let fill = Box::new(move |out: &mut [f32]| render.pull(out));
         let track = crate::audio_track::Track::open(&cfg, ctx.disconnected.clone(), fill)?;
@@ -909,6 +985,7 @@ fn try_open(rung: OpenRung, ctx: &OpenCtx) -> Result<LiveStream, String> {
             tx,
             free_rx,
             rung,
+            pcm16,
         });
     }
     let callback = move |s: &AudioStream, data: *mut c_void, num_frames: i32| {
@@ -921,14 +998,9 @@ fn try_open(rung: OpenRung, ctx: &OpenCtx) -> Result<LiveStream, String> {
     // The wire order (FL FR FC LFE RL RR SL SR) is AAudio's speaker-bit order, so with the mask
     // `with_layout` sets this is an IDENTITY mapping — no permute.
     let builder = with_layout(builder, channels)
-        // ⚠ The DEVICE format is f32 on BOTH planes, deliberately — this is not an oversight
-        // left over from the Opus-only era. Core decodes each plane to interleaved f32 (libopus
-        // `decode_float`; `pcm::to_f32` normalises 16/24-bit codes by their full scale), so a
-        // 24-bit session already arrives as floats and asking AAudio for PCM_I24_PACKED would
-        // mean quantising them BACK — a second rounding, of the very samples the plane exists to
-        // deliver unrounded. It would also be unreachable here: that format is API 31, above this
-        // client's minSdk-28 floor. The wire depth is a WIRE fact; it never reaches the HAL.
-        .format(AudioFormat::PCM_Float);
+        // Core decodes both planes to f32, and the device takes that as it is. Surround asks for
+        // 16-bit where only that format reaches a multichannel output.
+        .format(aaudio_format(pcm16));
     // The rate is per-rung: an explicit request (honoured or the open fails — AAudio never
     // substitutes silently) or, on the last rate rung, nothing at all, letting the HAL name its
     // own. `arm` holds an unspecified rung to the session's rate afterwards, so "let AAudio
@@ -974,6 +1046,7 @@ fn try_open(rung: OpenRung, ctx: &OpenCtx) -> Result<LiveStream, String> {
         tx,
         free_rx,
         rung,
+        pcm16,
     })
 }
 
