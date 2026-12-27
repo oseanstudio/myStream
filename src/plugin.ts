@@ -126,8 +126,28 @@ const LAUNCHER_EXEC =
 
 const FLATPAK_RUN = /^(?:\S*\/)?flatpak\s+run\s+(.*)$/;
 const APP_ID = /^[A-Za-z0-9._-]+$/;
-/** The ids the host launches: `Bloons TD 6.desktop` has no desktop id it will accept. */
-const DESKTOP_ID = /^[A-Za-z0-9._+-]{1,255}$/;
+/**
+ * The ids the host launches: any file name of at most 255 bytes without a control character.
+ * U+FFFD stands for bytes that are not UTF-8, and the host could not find that file again.
+ */
+const isDesktopId = (id: string): boolean => {
+	const stem = id.replace(/\.desktop$/, "");
+	return (
+		stem !== "" &&
+		Buffer.byteLength(stem) <= 255 &&
+		!/[\p{Cc}/\uFFFD]/u.test(stem)
+	);
+};
+
+/**
+ * The id a title keeps in the library. Links, Decky shortcuts and cover URLs carry it as it is,
+ * so each byte of a space, a quote or a non-ASCII letter becomes `@` and its hex. No `%`: Decky
+ * refuses it, and a cover URL would be decoded back to the space.
+ */
+export const externalId = (id: string): string =>
+	id.replace(/[^A-Za-z0-9._+-]+/g, (s) =>
+		Buffer.from(s).toString("hex").replace(/../g, "@$&"),
+	);
 
 const onPath = (exe: string): boolean =>
 	path.isAbsolute(exe)
@@ -194,7 +214,7 @@ const readGame = (id: string, file: string): DesktopGame | undefined => {
 	const exec = kv.get("Exec");
 	const name = kv.get("Name");
 	if (!exec || !name || kv.get("Type") !== "Application") return undefined;
-	if (!DESKTOP_ID.test(id.replace(/\.desktop$/, ""))) return undefined;
+	if (!isDesktopId(id)) return undefined;
 	if (!(kv.get("Categories") ?? "").split(";").includes("Game")) {
 		return undefined;
 	}
@@ -304,7 +324,7 @@ export const toEntry = (
 ): ProviderEntry => {
 	const icon = game.icon ? iconFile(game.icon, roots) : undefined;
 	return {
-		external_id: game.id,
+		external_id: externalId(game.id),
 		title: game.name,
 		// The id of the entry, nothing more: the host reads that .desktop file's own `Exec` line
 		// at launch, so no command of ours is ever stored or answered.

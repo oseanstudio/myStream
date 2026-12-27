@@ -7,6 +7,7 @@ import * as path from "node:path";
 import {
 	applicationDirs,
 	cleanExec,
+	externalId,
 	iconFile,
 	parseDesktopEntry,
 	scanDirs,
@@ -116,11 +117,16 @@ beforeAll(() => {
 		"io.unom.Punktfunk.desktop",
 		"Type=Application\nName=Punktfunk\nExec=punktfunk\nCategories=Game;",
 	);
-	// A space is no desktop id the host launches, so it is never published.
+	// A menu shows a file whose name has spaces, so the library does too.
 	entry(
 		user,
 		"Bloons TD 6.desktop",
 		"Type=Application\nName=Bloons TD 6\nExec=bloons\nCategories=Game;",
+	);
+	entry(
+		user,
+		"line\nbreak.desktop",
+		"Type=Application\nName=Line\nExec=line\nCategories=Game;",
 	);
 });
 
@@ -132,6 +138,7 @@ describe("scan", () => {
 	test("lists games, first dir wins, launchers, their shortcuts and bad ids are skipped", () => {
 		const ids = scan().map((g) => g.id);
 		expect(ids).toEqual([
+			"Bloons TD 6.desktop",
 			"dup.desktop",
 			"quail.desktop",
 			"org.example.Flap.desktop",
@@ -178,6 +185,23 @@ describe("launch", () => {
 			kind: "desktop_id",
 			value: "quail.desktop",
 		});
+	});
+
+	test("a name with spaces launches as it is, under an id every client accepts", () => {
+		const game = scanDirs([user]).find((g) => g.name === "Bloons TD 6");
+		const { external_id, launch } = toEntry(game!, []);
+		expect(launch).toEqual({
+			kind: "desktop_id",
+			value: "Bloons TD 6.desktop",
+		});
+		expect(external_id).toBe("Bloons@20TD@206.desktop");
+		// Decky's allowlist, the narrowest one an id passes through.
+		for (const id of ["Baldur's Gate (GOG) 100%", "Pokémon", "a@20b", "🎮"]) {
+			expect(externalId(id)).toMatch(/^[A-Za-z0-9._:@[\]-]+$/);
+		}
+		expect(externalId("a@20b")).not.toBe(externalId("a b"));
+		// An id that was already published stays what it is.
+		expect(externalId("org.x_y-z+1.desktop")).toBe("org.x_y-z+1.desktop");
 	});
 
 	test("what the menu hides, we never publish", () => {
