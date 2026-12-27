@@ -193,3 +193,23 @@
 	url = https://git.unom.io/unom/punktfunk-plugin-faugus.git
 	branch = main
 	shallow = true
+[submodule "plugins/cook"]
+	path = plugins/cook
+	url = https://git.unom.io/unom/cook.git
+	branch = main
+	shallow = true
+[submodule "plugins/improve"]
+	path = plugins/improve
+	url = https://git.unom.io/unom/improve.git
+	branch = main
+	shallow = true
+[submodule "plugins/invoice"]
+	path = plugins/invoice
+	url = https://git.unom.io/unom/invoice.git
+	branch = main
+	shallow = true
+[submodule "plugins/translate"]
+	path = plugins/translate
+	url = https://git.unom.io/unom/translate.git
+	branch = main
+	shallow = true

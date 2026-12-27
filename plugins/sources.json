@@ -3,14 +3,14 @@
     "name": "app-kit",
     "upstream": "https://git.unom.io/unom/app-kit.git",
     "branch": "main",
-    "revision": "82f3fc8639ec0f62aa6b6d457b86f90344226b4a",
+    "revision": "17c3346c3d88ba8ac541fae8b638de3393389397",
     "status": "upstream link"
   },
   {
     "name": "app-ui",
     "upstream": "https://git.unom.io/unom/app-ui.git",
     "branch": "main",
-    "revision": "b031af6863565fc8caab18176c8530298ea165ee",
+    "revision": "468560636f2496cf39ebc64f4394fb3590207a91",
     "status": "mirror"
   },
   {
@@ -18,6 +18,27 @@
     "upstream": "https://git.unom.io/unom/brand.git",
     "branch": "master",
     "revision": "0e22e6c48b09371fb45c6dfb148419724372634e",
+    "status": "upstream link"
+  },
+  {
+    "name": "cook",
+    "upstream": "https://git.unom.io/unom/cook.git",
+    "branch": "main",
+    "revision": "97d7c1fee01d32e93d2263f65409f5259678b2e8",
+    "status": "upstream link"
+  },
+  {
+    "name": "improve",
+    "upstream": "https://git.unom.io/unom/improve.git",
+    "branch": "main",
+    "revision": "62471ba8cf8d5a6f89e1ccc2b427674f3679dbb5",
+    "status": "upstream link"
+  },
+  {
+    "name": "invoice",
+    "upstream": "https://git.unom.io/unom/invoice.git",
+    "branch": "main",
+    "revision": "58c8bc46bf15505e072491c3c8743420105d3c7a",
     "status": "upstream link"
   },
   {
@@ -258,10 +279,17 @@
     "status": "mirror"
   },
   {
+    "name": "translate",
+    "upstream": "https://git.unom.io/unom/translate.git",
+    "branch": "main",
+    "revision": "31975cf95b84c9aab04fbc40067e0b43ae1f7127",
+    "status": "upstream link"
+  },
+  {
     "name": "ui",
     "upstream": "https://git.unom.io/unom/ui.git",
     "branch": "main",
-    "revision": "4a6561ebb37c958cf10ee8e32a090d06b1c7620b",
+    "revision": "36b6ceb60528980e0b026ec2ad27ca51aa855d45",
     "status": "mirror"
   },
   {
@@ -275,7 +303,7 @@
     "name": "website",
     "upstream": "https://git.unom.io/unom/website.git",
     "branch": "main",
-    "revision": "c40895b878cad8c7397de4439fd7425427b8017a",
+    "revision": "90e0cdff175da551c66d88c055c66ed4d9bb02c4",
     "status": "upstream link"
   }
 ]
