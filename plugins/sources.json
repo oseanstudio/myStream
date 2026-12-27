@@ -38,7 +38,7 @@
     "name": "invoice",
     "upstream": "https://git.unom.io/unom/invoice.git",
     "branch": "main",
-    "revision": "63fc6236c41db316b2d18a65ccf2b988007415ee",
+    "revision": "b8ba1a635804a8152f9e121a86948dfdddb19aed",
     "status": "upstream link"
   },
   {
@@ -66,7 +66,7 @@
     "name": "punktfunk-plugin-desktop",
     "upstream": "https://git.unom.io/unom/punktfunk-plugin-desktop.git",
     "branch": "main",
-    "revision": "89363f1dcf9d54ca5e3eb2205087d9bd274bbacb",
+    "revision": "e5cabdd33cec50dec0c9d90ea764bf6582017c6d",
     "status": "mirror"
   },
   {
@@ -135,7 +135,7 @@
     "name": "punktfunk-plugin-index",
     "upstream": "https://git.unom.io/unom/punktfunk-plugin-index.git",
     "branch": "main",
-    "revision": "f70a831bf7b4ee03fbdb58552cb71dd3105782d0",
+    "revision": "90eaac42ffd7b9ef45bf08c45df52e6dec967295",
     "status": "upstream link"
   },
   {
