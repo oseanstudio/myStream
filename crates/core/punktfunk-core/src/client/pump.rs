@@ -140,6 +140,8 @@ pub(super) async fn run_pump(mut args: WorkerArgs) {
         ctrl_rx,
         ctrl_tx,
         clip_cmd_rx,
+        file_cmd_rx,
+        file_cmd_tx,
         ready_tx,
     } = args;
     let negotiated_codec = welcome.codec;
@@ -366,6 +368,7 @@ pub(super) async fn run_pump(mut args: WorkerArgs) {
             shared: shared.clone(),
             events: events_tx.clone(),
             clip_event_tx: planes.clip_event.clone(),
+            file_event_tx: planes.file_event.clone(),
             cursor_shape_tx: planes.cursor_shape,
             access_tx: planes.access,
             follows_caps,
@@ -388,6 +391,23 @@ pub(super) async fn run_pump(mut args: WorkerArgs) {
         (*conn).clone(),
         planes.clip_event,
         clip_cmd_rx,
+        file_cmd_tx,
+    ));
+    // What the video lost, for a send to slow down by. A dropped frame weighs as 16
+    // recovered shards, so one shows over a link's usual loss.
+    let video_loss = {
+        let shared = shared.clone();
+        move || {
+            shared.fec_recovered.load(Ordering::Relaxed)
+                + 16 * shared.frames_dropped.load(Ordering::Relaxed)
+        }
+    };
+    tokio::spawn(crate::files::run(
+        (*conn).clone(),
+        ep.clone(),
+        planes.file_event,
+        file_cmd_rx,
+        Arc::new(video_loss),
     ));
 
     // Connection close: classify, then shutdown. A lost `punktfunk/2` session is kept for the

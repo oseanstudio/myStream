@@ -128,10 +128,51 @@ level "Controller only", which limits what a device may send in any session.
 after a stream. At the first key press or pointer move there, the host wakes them. Only a
 compositor that leaves a monitor dark after a client powered it off needs one.
 
+## Files
+
+**Send**: the files and folders a device gives the host in one go, such as one drop. Each file
+travels on a transfer stream of its own, and all of them carry the send's number.
+
+**File connection**: a connection a device opens for files, beside its session and to the
+same host: one for each send, and one it keeps for copied files. File bytes never travel on
+the session's connection, where input would wait behind them.
+
+**The desktop's user**: the person whose desktop a session streams. Files a device sends are
+written as that person, into that person's download folder: the owner on a plain host, the seat's
+account on a seat host.
+
+**Land**: a sent file lands when it appears in the download folder under its final name. Until
+then it is a **partial**: a file in a hidden folder beside it, deleted if the send stops.
+
+**Copied files**: the files and folders one side copied to its clipboard. The offer says only
+that the copy is files. They stay where they are until the other side pastes.
+
+**Ask**: one question the pasting side puts to the side that holds copied files: the list of
+the copied items, the list of a folder among them, or a file's bytes from an offset. The
+answer is called what the holder **tells**.
+
+**Show**: a Linux desktop shows the other side's copied files in a read-only folder, so a paste
+gets paths at once. A file there is read from the other side when something opens it.
+
+**Pull**: one copied item written to a place the pasting desktop names, for a desktop that
+pastes files it is promised. Nothing is at that place unless the pull ends well.
+
+**Dragged files**: the files of a drag that is under way on the host's desktop when a device's
+pointer leaves the stream with a button held. The device asks what is dragged, the host names
+the files, and the device drags them on its own desktop. An ask reads them, as it reads copied
+files.
+
+**Cover**: a transparent surface the host maps over a screen while a device asks what is
+dragged. A drag that moves over a cover names its files to it. Covers go when the ask ends.
+
 ## Invites
 
 **Invite**: a time-limited permission, made by the operator, for devices to knock at this host
-over the internet. Its link carries its secret.
+over the internet. Its link carries its id and its secret.
+
+**Invite id**: what the invite server knows an invite by. It is the hash of a random token that
+only the host and the server see, so holding the link is not enough to answer in the host's place
+at the server.
 
 **Invite server**: a UDP server that the host and an invited device can both reach. It tells each
 of them the other's public address. It never carries a stream.
@@ -328,7 +369,7 @@ beside the eyes'. The waiting room and SteamVR's frames show behind the room scr
 
 **Controller route**: who gets the VR controllers' buttons, SteamVR or the flat game. The flat game
 has them while the room screen shows and SteamVR's dashboard is closed. The controllers are one
-gamepad to the flat game.
+gamepad to the flat game. Both have them while a game that Steam started in VR has not drawn yet.
 
 **Mirror**: what the headset's wearer sees, shown in the VR stream's window on the Mac for the people
 around: the left eye's picture without the lens, at most 60 times a second. It has whatever the client

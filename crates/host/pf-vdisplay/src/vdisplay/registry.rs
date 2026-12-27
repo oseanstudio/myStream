@@ -344,10 +344,11 @@ pub fn retire(generation: u64) {
     let _ = generation;
 }
 
-/// Tear down the kept displays whose compositor's pid `ends` picks. An active one is left alone.
+/// Tear down the kept displays whose compositor's pid `ends` picks, logged with `why`. An active
+/// one is left alone. Blocks for the teardown.
 #[cfg(target_os = "linux")]
-pub(crate) fn retire_kept_compositor(ends: impl Fn(u32) -> bool) {
-    linux::retire_kept_compositor(ends);
+pub fn retire_kept_compositor(why: &'static str, ends: impl Fn(u32) -> bool) {
+    linux::retire_kept_compositor(why, ends);
 }
 
 /// A hold on the display of `generation` beside its owner's, for a second picture of it, and the
@@ -2390,6 +2391,9 @@ mod linux {
         // Held across the reuse probe and the create below: a second create on this seat is a
         // second compositor under one Steam home, and a waiter must see what the first publishes.
         let _seat = create_slot(backend, &isolation);
+        if vd.sole_instance() {
+            let_game_close(backend, &isolation);
+        }
         if let Some(out) = try_reuse(vd, screen, &isolation, cur_epoch, park, &quit) {
             return Ok(out);
         }
@@ -3211,6 +3215,28 @@ mod linux {
             .and_then(|e| e.pid)
     }
 
+    /// Longer than the host gives a game to close before it kills it.
+    const GAME_CLOSE: Duration = Duration::from_secs(12);
+
+    /// While the host ends the game a kept compositor goes down with, wait until that compositor
+    /// is gone. A session that took it would lose its display, and a create would retire it
+    /// before the game has saved.
+    fn let_game_close(backend: &'static str, isolation: &Option<String>) {
+        let Some(hooks) = crate::GAME_HOOKS.get() else {
+            return;
+        };
+        let pids: Vec<u32> = (reg().entries.lock().unwrap().iter())
+            .filter(|e| kept(e) && e.backend == backend && e.isolation == *isolation)
+            .filter_map(|e| e.pid)
+            .collect();
+        let deadline = Instant::now() + GAME_CLOSE;
+        for pid in pids.into_iter().filter(|&pid| (hooks.ends_in)(pid)) {
+            while crate::proc::pid_alive(pid) && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+    }
+
     /// Tear down every kept display of `backend` sharing `isolation`, so a sole-instance
     /// backend never runs two. Active entries are left alone (`force_release` refuses them):
     /// a live session keeps its own compositor, and this acquire creates alongside it.
@@ -3229,17 +3255,14 @@ mod linux {
     }
 
     /// [`super::retire_kept_compositor`]. `ends` runs outside the pool lock.
-    pub(super) fn retire_kept_compositor(ends: impl Fn(u32) -> bool) {
+    pub(super) fn retire_kept_compositor(why: &'static str, ends: impl Fn(u32) -> bool) {
         let Some(r) = REG.get() else { return };
         let pids: Vec<(u64, u32)> = {
             let es = r.entries.lock().unwrap();
             (es.iter().filter_map(|e| Some((e.generation, e.pid?)))).collect()
         };
         for (g, _) in pids.into_iter().filter(|&(_, pid)| ends(pid)) {
-            release_kept(
-                Some(g),
-                "retired (the session about to start needs its Steam)",
-            );
+            release_kept(Some(g), why);
         }
     }
 

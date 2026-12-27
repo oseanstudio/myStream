@@ -132,6 +132,26 @@ pub const MSG_CLIP_OFFER: u64 = 0x42;
 pub const MSG_CLIP_FETCH: u64 = 0x43;
 /// Transfer stream, answer: status and size, then the bytes until FIN.
 pub const MSG_CLIP_FETCH_HDR: u64 = 0x44;
+/// `client → host`, transfer stream, first frame: one file of a send (`FilePut`). Under
+/// [`FEATURE_FILES`].
+pub const MSG_FILE_PUT: u64 = 0x45;
+/// `host → client`, transfer stream, twice: whether the file may come, then where it landed
+/// (`FileAnswer`).
+pub const MSG_FILE_ANSWER: u64 = 0x46;
+
+/// Transfer stream, first frame: a question about copied files (`FileAsk`).
+pub const MSG_FILE_ASK: u64 = 0x47;
+/// Transfer stream: the answer to it (`FileTell`), then the list or the bytes until FIN.
+pub const MSG_FILE_TELL: u64 = 0x48;
+/// Transfer stream, after a `FileTell`: one entry of a list (`FileEntry`).
+pub const MSG_FILE_ENTRY: u64 = 0x49;
+/// `client → host`, control stream: the pointer left the stream with a button held, so what
+/// is being dragged there (`DragAsk`). Under [`FEATURE_FILE_DRAG`].
+pub const MSG_DRAG_ASK: u64 = 0x4A;
+/// `host → client`, control stream: the files in that drag, or none (`DragFiles`).
+pub const MSG_DRAG_FILES: u64 = 0x4B;
+/// `client → host`, control stream: what the client did with the drag (`DragEnd`).
+pub const MSG_DRAG_END: u64 = 0x4C;
 
 /// Control stream: one input edge ([`crate::quic::InputEdge`]) — a key or mouse-button press or
 /// release, or a character of text — that must not be lost, in order with the others. The body
@@ -212,6 +232,14 @@ pub const FRAMES: &[(&str, u64, usize, Reader)] = {
         ("MSG_CLIP_OFFER", MSG_CLIP_OFFER, 8 * 1024, Both),
         ("MSG_CLIP_FETCH", MSG_CLIP_FETCH, 1024, Both),
         ("MSG_CLIP_FETCH_HDR", MSG_CLIP_FETCH_HDR, 256, Both),
+        ("MSG_FILE_PUT", MSG_FILE_PUT, 2048, Host),
+        ("MSG_FILE_ANSWER", MSG_FILE_ANSWER, 4096, Client),
+        ("MSG_FILE_ASK", MSG_FILE_ASK, 2048, Both),
+        ("MSG_FILE_TELL", MSG_FILE_TELL, 256, Both),
+        ("MSG_FILE_ENTRY", MSG_FILE_ENTRY, 2048, Both),
+        ("MSG_DRAG_ASK", MSG_DRAG_ASK, 256, Host),
+        ("MSG_DRAG_FILES", MSG_DRAG_FILES, 256, Client),
+        ("MSG_DRAG_END", MSG_DRAG_END, 256, Host),
         ("MSG_INPUT_EVENT", MSG_INPUT_EVENT, 256, Host),
         ("MSG_PAD_IDENTITY", MSG_PAD_IDENTITY, 8 * 1024, Host),
         ("MSG_PAD_FEATURE", MSG_PAD_FEATURE, 256, Client),
@@ -283,7 +311,8 @@ pub const STREAM_CONTROL: u64 = 0x00;
 /// Client → host, unidirectional: reserved for input edges. This release sends them on the
 /// control stream as [`MSG_INPUT_EVENT`].
 pub const STREAM_INPUT: u64 = 0x01;
-/// Bidirectional, one per transfer: clipboard formats and files.
+/// Bidirectional, one per transfer: clipboard formats and files. A connection whose first
+/// stream is a transfer carries the files a device sends, beside the device's session.
 pub const STREAM_TRANSFER: u64 = 0x02;
 /// Bidirectional, one per request: the management API.
 pub const STREAM_MANAGEMENT: u64 = 0x03;
@@ -502,6 +531,16 @@ pub const FEATURE_PAD_SESSION: u32 = 56;
 /// (`AudioWanted`). It sends none before that, and captures nothing. The `Welcome`'s audio fields
 /// state the format.
 pub const FEATURE_PAD_SESSION_AUDIO: u32 = 57;
+/// Both ends: the client may send files, one transfer stream each (`FilePut`, `FileAnswer`). A
+/// host without it drops such a stream unanswered.
+pub const FEATURE_FILES: u32 = 58;
+/// Host, beside [`FEATURE_FILES`]: its setting takes files, so a send can land. The client
+/// offers it to read it, and opens no transfer without it.
+pub const FEATURE_FILES_OPEN: u32 = 59;
+/// Both ends: the client may ask what is dragged where its pointer left the stream
+/// (`DragAsk`) and take those files. A host sets it where it can look at a drag and its
+/// setting takes files.
+pub const FEATURE_FILE_DRAG: u32 = 60;
 
 #[cfg(test)]
 mod tests {
@@ -564,6 +603,9 @@ mod tests {
         ("FEATURE_HOST_LOAD", FEATURE_HOST_LOAD),
         ("FEATURE_PAD_SESSION", FEATURE_PAD_SESSION),
         ("FEATURE_PAD_SESSION_AUDIO", FEATURE_PAD_SESSION_AUDIO),
+        ("FEATURE_FILES", FEATURE_FILES),
+        ("FEATURE_FILES_OPEN", FEATURE_FILES_OPEN),
+        ("FEATURE_FILE_DRAG", FEATURE_FILE_DRAG),
     ];
 
     const VR_MODELS: &[(&str, u16)] = &[

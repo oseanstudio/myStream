@@ -695,6 +695,7 @@ pub const WAKE_TIMEOUT_SECS: u64 = 90;
 /// only wake on a fresh packet after dropping into a deeper sleep.
 pub const WAKE_RESEND_SECS: u64 = 6;
 /// How long one tick of a wait stands still for its probe.
+#[cfg(not(target_family = "wasm"))]
 const WAKE_TICK_ASK: Duration = Duration::from_millis(900);
 
 /// The cadence of [`wake_and_wait_with`], a tick per probe: at most one a second, and fewer when
@@ -1945,7 +1946,7 @@ pub(crate) mod tests {
     fn a_failed_join_says_so_and_never_pairs() {
         use punktfunk_core::reject::RejectReason as R;
         use ExitRoute::*;
-        let code = "abcdefghjkmnpqrs";
+        let code = "0123456789abcdefghjkmnpqrstvwxyz";
         let url = format!(
             "punktfunk://invite/{code}?server=a.example&pq={}",
             "b1".repeat(32)
