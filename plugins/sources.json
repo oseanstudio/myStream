@@ -3,7 +3,7 @@
     "name": "app-kit",
     "upstream": "https://git.unom.io/unom/app-kit.git",
     "branch": "main",
-    "revision": "17c3346c3d88ba8ac541fae8b638de3393389397",
+    "revision": "2d17f0c3980016c1f19fd110c0a5b8322f898d86",
     "status": "upstream link"
   },
   {
@@ -24,21 +24,21 @@
     "name": "cook",
     "upstream": "https://git.unom.io/unom/cook.git",
     "branch": "main",
-    "revision": "97d7c1fee01d32e93d2263f65409f5259678b2e8",
+    "revision": "0b9a995c6fceb5f8a2f01e5f903861fc5828c6d5",
     "status": "upstream link"
   },
   {
     "name": "improve",
     "upstream": "https://git.unom.io/unom/improve.git",
     "branch": "main",
-    "revision": "62471ba8cf8d5a6f89e1ccc2b427674f3679dbb5",
+    "revision": "1e648546887a14014f35bff37802bcf287462179",
     "status": "upstream link"
   },
   {
     "name": "invoice",
     "upstream": "https://git.unom.io/unom/invoice.git",
     "branch": "main",
-    "revision": "58c8bc46bf15505e072491c3c8743420105d3c7a",
+    "revision": "63fc6236c41db316b2d18a65ccf2b988007415ee",
     "status": "upstream link"
   },
   {
@@ -135,7 +135,7 @@
     "name": "punktfunk-plugin-index",
     "upstream": "https://git.unom.io/unom/punktfunk-plugin-index.git",
     "branch": "main",
-    "revision": "789258dc3cd255f1511da91ae0713ce5351b5c34",
+    "revision": "f70a831bf7b4ee03fbdb58552cb71dd3105782d0",
     "status": "upstream link"
   },
   {
@@ -212,7 +212,7 @@
     "name": "punktfunk-plugin-steam",
     "upstream": "https://git.unom.io/unom/punktfunk-plugin-steam.git",
     "branch": "main",
-    "revision": "e353acee6188f4a50d075154c64931b40d68b8b2",
+    "revision": "08a773fc612600d0f3c64e70781ff639bfb2a92c",
     "status": "mirror"
   },
   {
@@ -282,7 +282,7 @@
     "name": "translate",
     "upstream": "https://git.unom.io/unom/translate.git",
     "branch": "main",
-    "revision": "31975cf95b84c9aab04fbc40067e0b43ae1f7127",
+    "revision": "e04f472955931de7d4e6f8af9a8b86040feaf018",
     "status": "upstream link"
   },
   {
