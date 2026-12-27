@@ -20,6 +20,7 @@ pub(crate) use std::path::{Path, PathBuf};
 pub(crate) use std::time::{SystemTime, UNIX_EPOCH};
 pub(crate) use utoipa::ToSchema;
 
+mod accounts;
 mod age_limit;
 mod art;
 mod custom;
@@ -34,6 +35,7 @@ mod scanners;
 mod stats;
 mod steam_entries;
 
+pub use accounts::*;
 pub use age_limit::*;
 pub use art::*;
 pub use custom::*;
@@ -317,6 +319,11 @@ pub struct GameEntry {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     #[schema(required = false)]
     pub own: bool,
+    /// Whose the title is among its launcher's accounts. Never serialized: the operator's row
+    /// names them ([`OperatorGameEntry::accounts`]).
+    #[serde(skip)]
+    #[schema(ignore)]
+    pub accounts: TitleAccounts,
     #[serde(flatten)]
     pub meta: GameMeta,
 }
@@ -343,6 +350,15 @@ pub struct OperatorGameEntry {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(required = false)]
     pub age_limit: Option<AgeStanding>,
+    /// Why the accounts the profile in view plays as leave the title out. Absent when it shows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(required = false)]
+    pub by_account: Option<AccountStanding>,
+    /// The names of the launcher accounts the title belongs to. Absent when every account on this
+    /// host has it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[schema(required = false)]
+    pub accounts: Vec<String>,
 }
 
 fn is_not_hidden(hidden: &bool) -> bool {
@@ -406,6 +422,18 @@ pub fn all_games_for(view: &View) -> Vec<GameEntry> {
         .collect()
 }
 
+/// [`all_games_for`] as a plugin reads it: with the titles the view's accounts leave out, and the
+/// own titles of [`sorted_games_for_plugins`]. The art and details it finds serve every profile,
+/// so no profile's choice of accounts narrows them.
+pub fn all_games_for_plugins(view: &View) -> Vec<GameEntry> {
+    let held = Withheld::load(view);
+    sorted_games_for_plugins(view)
+        .iter()
+        .filter(|g| !held.hides(&g.id) && !held.age.holds(g))
+        .cloned()
+        .collect()
+}
+
 /// Title `id` as [`all_games_for`] lists it in `view`, with one entry cloned, not the list.
 pub fn find_game_for(view: &View, id: &str) -> Option<GameEntry> {
     let game = sorted_games_for(view).iter().find(|g| g.id == id)?.clone();
@@ -449,7 +477,7 @@ pub(crate) fn listed_entries(
 /// list, and launch resolution use [`all_games_for`] and [`find_game_for`], which omit hidden
 /// titles. With a profile in view the flag is the profile's, and a title the box hides is left
 /// out: only the box brings it back. A title the profile's age limit holds back is listed, and
-/// says so.
+/// says so, and so does one its accounts leave out.
 pub fn all_games_for_operator(view: &View) -> Vec<OperatorGameEntry> {
     let held = Withheld::load(view);
     let own = OwnValues::load(view);
@@ -473,6 +501,8 @@ pub(crate) fn operator_row(
         hidden: held.hides(&entry.id),
         profile: own.of(&entry.id),
         age_limit: held.age.standing(entry),
+        by_account: held.accounts.of(entry),
+        accounts: held.accounts.names(entry),
         entry: entry.clone(),
     })
 }
@@ -575,6 +605,31 @@ pub(crate) fn sorted_games_for(view: &View) -> std::sync::Arc<Vec<GameEntry>> {
     games
 }
 
+/// [`sorted_games_for`], and in the box's own view also the titles that each profile's seat keeps
+/// of its own, for an Art & Metadata source to fill. A title its profile hides stays out.
+pub(crate) fn sorted_games_for_plugins(view: &View) -> std::sync::Arc<Vec<GameEntry>> {
+    let games = sorted_games_for(view);
+    if view.layer().is_some() {
+        return games;
+    }
+    let mut own = Vec::new();
+    for v in View::layers() {
+        if own_titles(&v).is_empty() {
+            continue;
+        }
+        let held = Withheld::load(&v);
+        let theirs = sorted_games_for(&v);
+        let shown = theirs.iter().filter(|g| g.own && !held.hides(&g.id));
+        own.extend(shown.cloned());
+    }
+    if own.is_empty() {
+        return games;
+    }
+    own.extend(games.iter().cloned());
+    own.sort_by_cached_key(sort_key);
+    std::sync::Arc::new(own)
+}
+
 /// Merge every enabled source, the custom entries and the profile in view's own titles in `view`,
 /// sorted by [`sort_key`], each carrying its play stats, its game overrides and what Art & Metadata
 /// sources fill, plus the host's own [`GAME_MODE_ID`] tile. The Steam entries the Decky plugin
@@ -588,10 +643,12 @@ fn collect_games(view: &View) -> Vec<GameEntry> {
     let synced = SteamEntries::load().hidden();
     // Every row of the box's passes [`source_off`]: its source's toggle and the seat rules. The
     // profile's own titles are its account's: no rule for the box's rows applies to them.
-    let mut games: Vec<GameEntry> = load_custom()
+    let mut rows = load_custom();
+    rows.retain(|e| !source_off(e, &gate));
+    let own = own_beside(view, &rows);
+    let mut games: Vec<GameEntry> = rows
         .into_iter()
-        .filter(|e| !source_off(e, &gate))
-        .chain(own_entries(view))
+        .chain(own)
         .map(GameEntry::from)
         .filter(|g| !synced_away(&g.id, &synced))
         .collect();
@@ -640,6 +697,7 @@ pub(crate) fn game_mode_entry(gamescope_session: bool, contract_seat: bool) -> O
         filled: BTreeMap::new(),
         install: None,
         own: false,
+        accounts: TitleAccounts::default(),
         meta: GameMeta::default(),
     })
 }
@@ -730,6 +788,7 @@ mod tests {
             filled: BTreeMap::new(),
             install: None,
             own: false,
+            accounts: TitleAccounts::default(),
             meta: GameMeta::default(),
         }
     }
@@ -777,6 +836,8 @@ mod tests {
             hidden: false,
             profile: None,
             age_limit: None,
+            by_account: None,
+            accounts: Vec::new(),
         };
         let v = serde_json::to_value(&visible).expect("serializes");
         assert_eq!(v["id"], "steam:70", "the entry's fields stay at top level");
@@ -791,6 +852,8 @@ mod tests {
             hidden: true,
             profile: None,
             age_limit: None,
+            by_account: None,
+            accounts: Vec::new(),
         };
         let v = serde_json::to_value(&hidden).expect("serializes");
         assert_eq!(v["hidden"], true);
@@ -831,6 +894,8 @@ mod tests {
                 entry,
                 profile: None,
                 age_limit: None,
+                by_account: None,
+                accounts: Vec::new(),
             })
             .collect();
         let played: Vec<GameEntry> = games
