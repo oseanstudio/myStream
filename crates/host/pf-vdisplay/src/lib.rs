@@ -108,24 +108,24 @@ pub use toplevels::{
 #[path = "vdisplay/routing.rs"]
 pub(crate) mod routing;
 pub use routing::{
-    box_left_game_mode, cancel_pending_tv_restore, input_backend_id, managed_session_available,
-    mark_session, preflight_takeover_privilege, reclaim_topology_journal, release_autologin_mask,
-    resolve_gamescope_route, restore_managed_session, restore_takeover_now,
-    restore_takeover_on_startup, session_left, start_restore_worker, takeover_privilege_verdict,
-    wants_dedicated_game_session, GamescopeRoute, SessionMark, TakeoverInapplicable,
-    TakeoverVerdict,
+    box_left_game_mode, cancel_pending_tv_restore, gamescope_installed, input_backend_id,
+    managed_session_available, mark_session, preflight_takeover_privilege,
+    reclaim_topology_journal, release_autologin_mask, resolve_gamescope_route,
+    restore_managed_session, restore_takeover_now, restore_takeover_on_startup, session_left,
+    start_restore_worker, takeover_privilege_verdict, wants_dedicated_game_session, GamescopeRoute,
+    SessionMark, TakeoverInapplicable, TakeoverVerdict,
 };
 #[cfg(target_os = "linux")]
 pub use routing::{
     cancel_tv_restore_unless, claim_workspace, dedicated_game_exited,
     flatpak_without_document_portal, focus_streamed_output, game_mode_takes_input,
-    gamescope_captured_pointer, gamescope_presenting, gamescope_xwayland_cursor_targets,
-    held_managed_session, home_steam_pid, launch_into_gamescope_session, launch_is_nested,
-    launch_is_steam, log_silent_gamescope, pin_tablet_to_streamed_head,
-    point_injector_at_game_mode, point_injector_at_managed_session, release_managed_session,
-    steam_appid_from_launch, steam_in_managed_session, steam_in_spawned_gamescope, steam_owns_desk,
-    steam_runs_beside, watch_steam_game_exit, GamescopeHdrContent, GamescopeHeldOnScreen,
-    TabletIdentity, WorkspaceClaim,
+    gamescope_captured_pointer, gamescope_presenting, gamescope_show_running_game,
+    gamescope_xwayland_cursor_targets, held_managed_session, home_steam_pid,
+    launch_into_gamescope_session, launch_is_nested, launch_is_steam, log_silent_gamescope,
+    pin_tablet_to_streamed_head, point_injector_at_game_mode, point_injector_at_managed_session,
+    release_managed_session, steam_appid_from_launch, steam_in_managed_session,
+    steam_in_spawned_gamescope, steam_owns_desk, steam_runs_beside, watch_steam_game_exit,
+    GamescopeHdrContent, GamescopeHeldOnScreen, TabletIdentity, WorkspaceClaim,
 };
 
 /// Each compositor's facts and how the host picks the one it drives.
@@ -938,8 +938,8 @@ mod kwin_windows;
 mod gnome_windows;
 
 // DPMS of the box's own panels: gamescope honors `Topology::Exclusive` with
-// no desktop output. GNOME cannot (Mutter has no client DPMS). Outputs cannot
-// be disabled (KWin refuses zero enabled); DPMS-off is the translation.
+// no desktop output. GNOME cannot (Mutter has no client DPMS). KWin refuses zero enabled
+// outputs, so there a stand-in output of ours takes the desktop; elsewhere it is DPMS-off.
 // Refcounted; `gamescope` consumes it, best-effort. `mirror` and `desk` wake a head here.
 #[cfg(target_os = "linux")]
 #[path = "vdisplay/linux/panel_dpms.rs"]

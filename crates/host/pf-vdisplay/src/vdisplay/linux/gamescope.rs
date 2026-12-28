@@ -50,9 +50,9 @@ pub(crate) use discovery::{
     gamescope_can_composite_cursor, gamescope_can_resize_game_mode, gamescope_can_resize_output,
     gamescope_captures_sdr10, gamescope_hdr_capable, gamescope_offers_tiled_capture,
     gamescope_offers_tiled_planar_capture, gamescope_planar_capture_in_vram,
-    gamescope_resizes_under_a_stream, gamescope_runs_exact_rates, is_available,
-    release_left_on_screen, steam_appid_from_launch, steam_owns_desk, wait_for_steam_game_exit,
-    xwayland_cursor_targets, SteamGameWatch,
+    gamescope_resizes_under_a_stream, gamescope_runs_exact_rates, is_available, is_installed,
+    release_left_on_screen, show_running_game, steam_appid_from_launch, steam_owns_desk,
+    wait_for_steam_game_exit, xwayland_cursor_targets, SteamGameWatch,
 };
 pub use discovery::{HdrContent, HeldOnScreen};
 pub(crate) use heads::list_monitors;
@@ -570,7 +570,8 @@ impl GamescopeDisplay {
         );
         // After spawn succeeds, so a failed create never blanks the screen. Refcounted in
         // `panel_dpms`: every spawn is its own group, so a group-float would re-light when the
-        // first of two concurrent spawns ends. KWin refuses zero enabled outputs, so DPMS-off.
+        // first of two concurrent spawns ends. What turns them off depends on the
+        // desktop: a stand-in output on KWin, DPMS elsewhere.
         if exclusive {
             self.pending_restore = Some(darken_for_stream());
         }

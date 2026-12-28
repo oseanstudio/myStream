@@ -181,6 +181,12 @@ object NativeBridge {
     external fun nativeStartStatus(handle: Long): Int
 
     /**
+     * A whole video frame has arrived. It was received, not shown: under the console's launch hold
+     * there is no decoder. Poll it until it is true. Cheap; safe on the UI thread.
+     */
+    external fun nativeFrameArrived(handle: Long): Boolean
+
+    /**
      * Run the SPAKE2 PIN ceremony, presenting [certPem]/[keyPem] and offering the ML-DSA-87
      * identity [pqCertPem]/[pqKeyPem] when both are set. Returns the host's verified fingerprint
      * (64-hex) to persist + pin, then, when the host answered the offer, ` 1 ` (pending) or ` 2 `
@@ -716,6 +722,13 @@ object NativeBridge {
      * native side's own `ro.build.characteristics` check is not answered by every TV device.
      */
     external fun nativeStartAudio(handle: Long, lowLatencyMode: Boolean, isTv: Boolean)
+
+    /**
+     * Find out with silence, once per app start, whether the output really plays lossless surround
+     * in more than 16 bits; sessions then open in what works. Returns at once. [channels] is the
+     * setting, the rest as in [nativeStartAudio].
+     */
+    external fun nativeTestSurround(channels: Int, lowLatencyMode: Boolean, isTv: Boolean)
 
     /** Stop + join the audio thread and close AAudio, without closing the session. No-op on `0`. */
     external fun nativeStopAudio(handle: Long)
@@ -1456,6 +1469,7 @@ object NativeBridge {
         const val DIAL_END = 25
         const val SEAT_WAKE = 26
         const val PAD_SESSION = 27
+        const val FIRST_PICTURE = 28
     }
 
     /**
