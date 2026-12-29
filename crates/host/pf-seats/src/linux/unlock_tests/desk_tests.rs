@@ -156,6 +156,94 @@ fn a_proof_opens_a_login_at_the_desk() {
     }
 }
 
+/// While the host at the desk runs, its person's controllers are theirs, in the same udev lines as
+/// in their own session. They are nobody's before and after. The file counts only for the person
+/// whose row names it, and only as that person's own regular file.
+#[test]
+#[ignore = "needs root: writes the host's environment under /run/punktfunk"]
+fn a_person_at_the_desk_gets_their_controllers() {
+    let _alone = DESK.lock().unwrap_or_else(|e| e.into_inner());
+    let rig = at_the_desk(true);
+    let ledger = rig.temp.path().join("ledger");
+    let lines = |account: &str, uid: u32| {
+        let user = format!("{account}:x:{uid}:{uid}:Jane:/home/{account}:/bin/bash");
+        let user = accounts::parse_passwd(&user).unwrap();
+        node_owner::lines_of(account, &user, &ledger)
+    };
+    assert_eq!(lines("jdoe", 1500), None, "no host yet");
+    assert_eq!(rig.dial(1, password(false, None), false), Ok(true));
+    let theirs = Some(node_owner::lines("jdoe", 1500));
+    assert_eq!(lines("jdoe", 1500), theirs);
+    assert_eq!(lines("jdoe", 1600), None, "the name is another user's now");
+    assert_eq!(lines("bob", 1500), None, "another account of that user");
+    assert_eq!(lines("bob", 1600), None, "another person");
+
+    let env = desk::env_path(&rig.seat.id);
+    let give =
+        |file: &std::path::Path, uid| std::os::unix::fs::chown(file, Some(uid), None).unwrap();
+    for uid in [0, 1600] {
+        give(&env, uid);
+        assert_eq!(lines("jdoe", 1500), None, "the file is user {uid}'s");
+        assert_eq!(lines("bob", 1600), None, "no row of theirs names it");
+    }
+    give(&env, 1500);
+    assert_eq!(lines("jdoe", 1500), theirs);
+
+    // A made seat's row names no person, whoever owns a file by its id.
+    let made = desk::env_path(&rig.made.id);
+    std::fs::write(&made, "").unwrap();
+    give(&made, 1700);
+    let account = rig.made.account.as_str();
+    assert_eq!(lines(account, 1700), None, "a made seat's file");
+
+    // A link to a file that is the person's own isn't the file.
+    std::fs::rename(&env, &made).unwrap();
+    std::os::unix::fs::symlink(&made, &env).unwrap();
+    assert_eq!(lines("jdoe", 1500), None, "a link");
+    std::fs::rename(&made, &env).unwrap();
+    assert_eq!(lines("jdoe", 1500), theirs);
+
+    rig.stop();
+    assert_eq!(lines("jdoe", 1500), None, "the host is gone");
+}
+
+/// udev runs its rules on a lent controller as its record appears, and gives it only to a person
+/// whose host's environment is there. So the environment comes first.
+#[test]
+#[ignore = "needs root: writes the host's environment under /run/punktfunk"]
+fn a_lent_controller_follows_the_host_s_environment() {
+    let _alone = DESK.lock().unwrap_or_else(|e| e.into_inner());
+    // The token's owner is looked up before the environment is written. The wait there tells the
+    // times of what is written before it and after it apart.
+    let slow: Getent = |args| match args {
+        ["passwd", "jdoe"] => (0, "jdoe:x:1500:1500:Jane:/home/jdoe:/bin/bash\n".into()),
+        ["passwd", "punktfunk"] => {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            (2, String::new())
+        }
+        _ => (2, String::new()),
+    };
+    let rig = rig_for("jdoe", 1500, Some(slow));
+    rig.machine.at_desk.store(true, Ordering::SeqCst);
+    rig.login(true, false);
+    let mut seat = rig.seat.clone();
+    let key = "usb-054c-0ce6-s-A1B2";
+    let pad = serde_json::json!({ "key": key, "name": "DualSense" });
+    seat.lent = vec![serde_json::from_value(pad).unwrap()];
+    let ask = Opening {
+        proved: true,
+        password: None,
+        take_over: false,
+    };
+    let linux = &rig.service.backend().linux;
+    linux.open(&seat, ask).unwrap();
+    let written = |file: &std::path::Path| std::fs::metadata(file).unwrap().modified().unwrap();
+    let record = rig.state().join("run/punktfunk/pads/lent").join(key);
+    assert_eq!(std::fs::read_to_string(&record).unwrap(), "jdoe\n");
+    assert!(written(&desk::env_path(&seat.id)) <= written(&record));
+    linux.stop(&seat).unwrap();
+}
+
 /// While the host at the desk runs, each device meets the login as it is now. An unlocked one
 /// lets nobody back without the ask, a fresh proof included. A device that isn't on the seat's
 /// list proves itself first.
@@ -346,6 +434,62 @@ fn a_device_let_on_at_the_desk_restarts_a_silent_host() {
     assert_eq!((behind, kills()), (refused("account_at_desk"), 3));
     assert_eq!(rig.asked_desk("start"), 1);
     rig.stop();
+}
+
+/// A list read while the login has no host records the row as starting. A device that waits for
+/// the next host still gets a running row, whether it was admitted before or just proved itself.
+#[test]
+#[ignore = "needs root: writes the host's environment under /run/punktfunk"]
+fn a_device_that_waited_for_the_next_host_gets_a_running_row() {
+    let _alone = DESK.lock().unwrap_or_else(|e| e.into_inner());
+    let rig = at_the_desk(true);
+    rig.dial(1, password(true, None), false).unwrap();
+    rig.service.backend().linux.startup_over();
+    for (restarts, proof) in [(1, Proof::None), (2, password(false, None))] {
+        *rig.machine.desk_host.lock().unwrap() = None;
+        rig.machine.desk_restarts.store(true, Ordering::SeqCst);
+        assert_eq!(rig.row(), RuntimeState::Starting);
+        let (seat, started) = rig.unlock(&device(1), proof).unwrap();
+        assert_eq!(
+            (seat.runtime.state, started),
+            (RuntimeState::Running, false)
+        );
+        let kills = rig.asked_desk("kill --kill-who=main --signal=KILL");
+        assert_eq!(kills, restarts);
+    }
+    rig.stop();
+}
+
+/// The desktop turns the monitors on as soon as its host is killed. So the login that the host's
+/// mark names is seen locked first, and only that one. A desktop that hangs keeps no host.
+#[test]
+#[ignore = "needs root: writes the host's mark under /run/user"]
+fn a_silent_host_is_killed_behind_the_lock_screen() {
+    let _alone = DESK.lock().unwrap_or_else(|e| e.into_inner());
+    let rig = at_the_desk(true);
+    let end = |mark: &str, hangs| {
+        rig.login(false, false);
+        rig.machine.hangs.store(hangs, Ordering::SeqCst);
+        rig.mark(mark);
+        let from = fake::calls().len();
+        silent_host::end_desk_host(&rig.seat, &desk::unit(&rig.seat.id)).unwrap();
+        let calls = fake::calls().split_off(from);
+        let kill = calls.iter().position(|c| c.contains("--signal=KILL"));
+        assert_eq!(kill, Some(calls.len() - 1), "{calls:?}");
+        // What was asked of logind to lock, and how often the login was looked at from then on.
+        let asked = calls.iter().position(|c| c.contains("lock-session"))?;
+        let looks = calls[asked..].iter().filter(|c| c.contains("show-session"));
+        let locked = rig.machine.locked.load(Ordering::SeqCst);
+        Some((calls[asked].clone(), looks.count(), locked))
+    };
+    let seven = "loginctl lock-session 7".to_owned();
+    assert_eq!(end("7\n", false), Some((seven.clone(), 1, true)));
+    let (asked, looks, locked) = end("7\n", true).unwrap();
+    assert!(asked == seven && looks > 1 && !locked, "{looks} looks");
+    for other in ["8", "--host=elsewhere", ""] {
+        assert_eq!(end(other, false), None, "{other:?}");
+    }
+    std::fs::remove_dir_all(rig.runtime()).unwrap();
 }
 
 /// A silent host of the person's own session is restarted for a device that is admitted or just

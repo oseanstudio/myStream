@@ -22,6 +22,7 @@ pub(crate) mod pad_menu;
 pub(crate) mod pair;
 pub(crate) mod pin_hosts;
 pub(crate) mod players;
+pub(crate) mod power;
 pub(crate) mod preset;
 pub(crate) mod profiles;
 pub(crate) mod prompt;
@@ -252,15 +253,6 @@ impl Device {
             && self.screen.is_none()
             && !self.tv
             && !self.spatial
-    }
-
-    /// The rows behind the Controllers tab's "Not showing?" card; empty, no card. A Mac's
-    /// system lists a Steam Controller without the switch, so a Mac has none.
-    pub(crate) fn pad_rows(&self) -> &'static [crate::screens::players::PadRow] {
-        match self.is_mac() {
-            true => &[],
-            false => self.platform.facts().pad_rows,
-        }
     }
 
     /// Whether the app may close itself: the platform's answer, and a Mac's, which the one
@@ -627,6 +619,8 @@ screens! {
     PadMenu(Hosted<pad_menu::PadMenuScreen>),
     /// A question the app asks through the console ([`prompt::Prompt`]).
     Prompt(Hosted<prompt::Question>),
+    /// Sleep, restart or shut down this device, or leave. Raised by Back at the root.
+    Power(Hosted<power::PowerMenu>),
     /// The in-stream shortcuts. Raised by the Shortcuts settings row.
     Shortcuts(Hosted<shortcuts::ShortcutsScreen>),
     /// One shortcut: its action, buttons or keys, press or hold. Raised by a Shortcuts row.

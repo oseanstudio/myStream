@@ -200,14 +200,18 @@ fn headset() -> VrHeadset {
     }
 }
 
-/// Wait until the host has freed the driver's slot after a client that left. A client with no
-/// identity takes over no session, so its ask is refused as busy until then.
+/// Wait until no session holds the driver's slot, which a client that left frees a moment later.
 fn vacated() {
-    let free = || started_host().is_some_and(|h| h.held().is_none());
-    assert!(wait_for(free), "the vr session still holds the driver");
+    let free = || started_host().is_none_or(|h| h.held().is_none());
+    assert!(wait_for(free), "a vr session still holds the driver");
 }
 
+/// A client with no identity takes over no session: while another one holds the driver, the host
+/// refuses its ask for VR as busy. So that ask waits for the slot.
 fn dial(port: u16, vr: Option<VrHeadset>) -> NativeClient {
+    if vr.is_some() {
+        vacated();
+    }
     NativeClient::connect(ConnectParams {
         vr,
         ..ConnectParams::new("127.0.0.1", port, MODE, HANG)
@@ -1551,6 +1555,7 @@ fn a_dropped_session_keeps_steamvr_for_its_redial() {
     let first = dial(19902, Some(headset()));
     trailed(&first, |n| n >= 10);
     drop(first);
+    vacated();
     let left = Instant::now();
     std::thread::sleep(Duration::from_millis(500));
     assert!(fake.running(), "steamvr stopped while a redial may come");
@@ -1745,7 +1750,6 @@ fn a_blocked_driver_says_so() {
     let client = dial(19997, Some(headset()));
     trailed(&client, |n| n >= 10);
     drop(client);
-    vacated();
     let client = dial(19997, Some(headset()));
     trailed(&client, |n| n >= 10);
     fake.crash();
@@ -2765,6 +2769,7 @@ fn a_redial_that_ended_keeps_steamvr_for_its_own_window() {
     let first = dial(19917, Some(headset()));
     trailed(&first, |n| n >= 10);
     drop(first);
+    vacated();
     let first_end = std::time::Instant::now();
     let again = dial(19917, Some(headset()));
     trailed(&again, |n| n >= 10);
@@ -3346,7 +3351,6 @@ fn a_monitor_started_during_the_stop_is_ended_too() {
     fake.room_setup_starts(None);
     client.disconnect_quit();
     drop(client);
-    vacated();
     let again = dial(19941, Some(headset()));
     // SteamVR ignores the quit: the stop's first signal is its SIGTERM, once the quit's bound
     // is over. From there only LEFT_WITHIN runs out, for the launch client to hand its SIGTERM on.
@@ -3881,7 +3885,6 @@ fn a_setup_that_stalls_twice_says_so() {
     assert!(!fake.running(), "the stalled run still runs");
     assert_eq!(seen(&fake), (2, 2, vec![]));
     drop(client);
-    vacated();
     let next = dial(19977, Some(headset()));
     trailed(&next, |n| n >= 10);
     assert_eq!(seen(&fake).0, 3);

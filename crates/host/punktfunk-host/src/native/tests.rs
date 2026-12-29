@@ -4948,6 +4948,15 @@ fn a_person_s_own_account_opens_only_on_the_supervisor_s_word() {
             ),
         ),
         (
+            "an older client at an unlocked desktop",
+            PERSON,
+            old,
+            Sends::Nothing,
+            Err(refused("account_at_desk", "jdoe is signed in.")),
+            0,
+            closed(SeatUnavailable, "jdoe is signed in."),
+        ),
+        (
             "an unlock announced and not sent",
             PERSON,
             new,
@@ -6204,15 +6213,16 @@ fn every_session_at_a_person_s_desk_ends_behind_another_user() {
             };
             let stopped = tokio::time::timeout(Duration::from_secs(5), stopped).await;
             stopped.expect("the host stops");
-            // Only the stream lifted the lock screen.
+            // Only the stream lifted the lock screen. Nobody saw it back behind the other user, so
+            // the second watch asks for it once more, and then it is seen.
             let asked = async {
-                let both = "unlock-session 7\nlock-session 7\n";
-                while std::fs::read_to_string(folder.join("asked")).unwrap() != both {
+                let all = "unlock-session 7\n".to_owned() + &"lock-session 7\n".repeat(round + 1);
+                while std::fs::read_to_string(folder.join("asked")).unwrap() != all {
                     tokio::time::sleep(Duration::from_millis(10)).await;
                 }
             };
             let asked = tokio::time::timeout(Duration::from_secs(5), asked).await;
-            asked.expect("the lock is asked back once");
+            asked.expect("the lock is asked back until it is seen");
         }
     });
 }
