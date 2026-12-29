@@ -142,6 +142,7 @@ impl Launcher {
                 title,
                 preset,
                 profile,
+                take_over,
             } => {
                 let consoles = self.consoles.borrow();
                 let console = (consoles.iter())
@@ -161,7 +162,6 @@ impl Launcher {
                     tracing::warn!(%addr, "launch without a stored pin — refusing");
                     return ActionOutcome::Handled;
                 };
-                tell_code(console, &self.identity, join.is_some());
                 // A press before any sweep asked this host still learns whether it is here.
                 trust::local::look_once(port, &fp_hex);
                 if trust::local::is_this_device(&fp_hex) {
@@ -193,7 +193,8 @@ impl Launcher {
                     None,
                     addr.clone(),
                     port,
-                    pin,
+                    // Only a paired card launches, so the host has a record.
+                    (pin, None),
                     self.identity.clone(),
                     (launch, profile.as_deref()),
                     (gamepad, side),
@@ -208,6 +209,7 @@ impl Launcher {
                 // host refuses it: the presenter reports that refusal to it.
                 params.prompts_unlock = true;
                 params.unlock = Arc::new(Mutex::new(unlock));
+                params.take_over = Arc::new(AtomicBool::new(take_over));
                 if let Some(join) = join {
                     params.join_through(join);
                 }
@@ -226,19 +228,6 @@ impl Launcher {
             | OverlayAction::SaveLauncherFiles { .. } => ActionOutcome::Handled,
             OverlayAction::Quit => ActionOutcome::Quit,
         }
-    }
-}
-
-/// Gives `console` the code its approval wait shows, before each dial that can wait: the code of
-/// the certificate that dial presents, which is the one the host's operator sees. A join presents
-/// this device's ML-DSA-87 certificate, and any other dial the P-256 one in `identity`.
-fn tell_code(console: &ConsoleShared, identity: &(String, String), joins: bool) {
-    let code = match joins {
-        true => trust::invite_device_code(),
-        false => trust::device_code(identity),
-    };
-    if let Some(code) = code {
-        console.set_device_code(code);
     }
 }
 
@@ -313,7 +302,6 @@ pub fn run(target: Option<&str>) -> u8 {
     let mut opts = ConsoleOptions::desktop(trust::device_name(), is_steam_deck());
     let wifi_lock = wifi_lock_offered();
     opts.device.wifi_lock = wifi_lock;
-    opts.device.code = trust::device_code(&identity);
     opts.device.version = crate::version::get().into();
     let pairs = crate::pairing::pairs();
     opts.device.pairs = pairs;
@@ -342,16 +330,23 @@ pub fn run(target: Option<&str>) -> u8 {
         pads.0.clone(),
         pairing,
     );
+    #[cfg(target_os = "linux")]
+    if let Some(version) = pf_client_core::nvidia_flatpak::missing() {
+        handles
+            .console
+            .set_notice(pf_l10n::desktop::desktop_nvidia_flatpak_body(
+                version,
+                pf_client_core::nvidia_flatpak::FIX,
+            ));
+    }
     // A side opened later gets a console of its own, which the service and the launcher
     // answer from then on.
     let consoles: SideConsoles = std::rc::Rc::new(std::cell::RefCell::new(vec![(
         SideId::FIRST,
         handles.console.clone(),
     )]));
-    let code = trust::device_code(&identity);
     let options = move || {
         let mut opts = ConsoleOptions::desktop(trust::device_name(), is_steam_deck());
-        opts.device.code = code.clone();
         opts.device.pairs = pairs;
         opts.device.wifi_lock = wifi_lock;
         opts
@@ -1062,9 +1057,10 @@ impl ServiceState {
                 else {
                     return;
                 };
-                tell_code(&to.console, &self.identity, false);
+                let console = to.console.clone();
                 self.run_pairing(at, req, trust::access_error_message, move |id, cancel| {
-                    trust::request_access_and_save(&host, id, &device_name, Some(cancel))
+                    let held = move |code| console.set_device_code(code);
+                    trust::request_access_and_save(&host, id, &device_name, Some(cancel), held)
                 })
             }
             // The Pair screen closed as it sent this, so the failure the withdrawal ends in
@@ -1371,12 +1367,12 @@ impl ServiceState {
             .name("punktfunk-speedtest".into())
             .spawn(move || {
                 console.advance_speed(&key, SpeedPhase::Measuring);
-                let fp = (!fp_hex.is_empty()).then_some(fp_hex.as_str());
+                let host = HostTarget::typed(String::new(), addr, port).dialing(&fp_hex);
                 let progress = |kbps| console.advance_speed(&key, SpeedPhase::Progress { kbps });
                 // The whole check, not just the speed: the takeover lists what it found.
                 let run = pf_client_core::speed::run_network_check_with;
                 let codecs = pf_client_core::video::decodable_codecs();
-                match run(&addr, port, fp, identity, codecs, progress) {
+                match run(&host, identity, codecs, progress) {
                     Ok(r) => {
                         tracing::info!(
                             host = %host_name,
@@ -1453,7 +1449,6 @@ impl ServiceState {
                 tracing::warn!(%addr, "pad session without a stored pin");
                 return console.end_pad_session(&req);
             };
-            tell_code(&console, &identity, join.is_some());
             trust::local::look_once(port, &fp_hex);
             if trust::local::is_this_device(&fp_hex) {
                 return refused(pf_l10n::client::error_local_nothing_to_stream().into());
@@ -1468,6 +1463,8 @@ impl ServiceState {
                 host: addr,
                 port,
                 pin,
+                // Only a paired card offers this, so the host has a record.
+                advert_pq: None,
                 identity,
                 profile: remembered.map(|p| p.id.clone()),
                 gamepad: kind,
@@ -1480,7 +1477,10 @@ impl ServiceState {
             let (cancel, landed) = (Arc::new(AtomicBool::new(false)), AtomicBool::new(false));
             let pending = {
                 let (console, req) = (console.clone(), req.clone());
-                move || console.advance_pad_session(&req, PadSessionPhase::AwaitingApproval)
+                move |code| {
+                    console.set_device_code(code);
+                    console.advance_pad_session(&req, PadSessionPhase::AwaitingApproval)
+                }
             };
             let dialed = std::thread::scope(|s| {
                 s.spawn(|| {
@@ -1816,18 +1816,20 @@ impl ServiceState {
     /// advert's MACs; a saved one carries none, so the store keeps its own.
     fn listed_at(&mut self, addr: &str, port: u16) -> Vec<HostTarget> {
         let rows = self.rows();
-        let mac = |r: &HostRow| match r.saved {
-            true => Vec::new(),
-            false => (self.discovered.values())
+        let advert = |r: &HostRow| {
+            (self.discovered.values())
+                .filter(|_| !r.saved)
                 .find(|d| trust::same_pin(&d.fp_hex, &r.fp_hex) == Some(true))
-                .map_or_else(Vec::new, |d| d.mac.clone()),
+                .map(HostTarget::advert)
         };
         (rows.into_iter())
             .filter(|r| r.addr == addr && r.port == port)
             .map(|r| {
-                let mac = mac(&r);
+                let advert = advert(&r);
                 let mut host = HostTarget::typed(r.name, r.addr, r.port).dialing(&r.fp_hex);
-                host.mac = mac;
+                if let Some(heard) = advert {
+                    (host.mac, host.pq) = (heard.mac, heard.pq);
+                }
                 host
             })
             .chain([HostTarget::typed(addr.into(), addr.into(), port)])
@@ -2399,6 +2401,7 @@ fn spawn_fetch(
                             title: pf_l10n::client::lib_load_failed().into(),
                             body: e.to_string(),
                             can_retry: e.can_retry(),
+                            pair: e.needs_pairing(),
                         };
                         shared.set_phase(&req, error);
                     }

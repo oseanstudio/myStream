@@ -408,6 +408,7 @@ pub(super) struct StreamState {
     pub(super) health_published_at: std::time::Instant,
     pub(super) game_life: Option<crate::gamelease::SessionGuard>,
     pub(super) live: Live,
+    pub(super) paused: super::pause::Paused,
     pub(super) display: DisplayRequest,
     /// The VR session this stream sends: the trailers of its frames. `None` on every other.
     /// Declared after `live`, so the source drops first and the driver's slot is free before
@@ -843,6 +844,7 @@ impl StreamState {
                 format_result_tx: c.ends.format_result_tx,
             },
             screens: None,
+            paused: Default::default(),
             send,
             health_published_at: now,
             next: now,
@@ -990,6 +992,11 @@ impl StreamState {
             if !self.follow_source_mode()? {
                 continue;
             }
+            match self.follow_pause()? {
+                Flow::Next => {}
+                Flow::Continue => continue,
+                Flow::Break => break,
+            }
             let (t_cap, repeat) = (tick.t_cap, tick.repeat);
             match self.encode_and_send(tick)? {
                 Flow::Next => {}
@@ -1040,6 +1047,9 @@ impl StreamState {
         } else {
             crate::events::SessionEndReason::HostError
         });
+        // Before the display goes with `self`, which brings the monitors back.
+        #[cfg(target_os = "linux")]
+        crate::hostsys::desk_lock::settle();
     }
 }
 

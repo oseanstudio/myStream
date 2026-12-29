@@ -194,6 +194,13 @@ pub mod hide;
 // The unlock of a profile on a person's own account: prompt, device key, refusal.
 #[cfg(portable)]
 pub mod unlock;
+// Terminal unlock prompt for `--as` on Linux, shared by `punktfunk` and `punktfunk-session`.
+#[cfg(desktop)]
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, reason = "only Linux prompts")
+)]
+pub mod unlock_prompt;
 // The `host_sort` / `host_grouping` order every shell on a device shares.
 #[cfg(portable)]
 pub mod host_order;
@@ -226,6 +233,8 @@ pub use pf_client_video::{video_color, video_csc_spv, video_types, video_vk};
 #[cfg(all(feature = "d3d11va", windows))]
 pub use pf_client_video::{video_d3d11, video_d3d11_native};
 
+#[cfg(all(desktop, target_os = "linux"))]
+pub mod nvidia_flatpak;
 #[cfg(all(desktop, target_os = "linux"))]
 pub mod screen_hold;
 #[cfg(all(desktop, target_os = "linux"))]

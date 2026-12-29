@@ -27,8 +27,9 @@ object NativeBridge {
     /**
      * Connect as [ConnectRequest.toJson] describes. Returns an opaque session handle, or `0` on
      * failure ([nativeTakeLastError] says why). Pair with exactly one [nativeClose].
+     * [takeOver]: the player said yes to taking the profile from whoever uses it, for this dial.
      */
-    external fun nativeConnect(requestJson: String): Long
+    external fun nativeConnect(requestJson: String, takeOver: Boolean): Long
 
     /**
      * [nativeConnect] for a profile on a person's own account. [promptsUnlock]: this app asks for
@@ -39,6 +40,7 @@ object NativeBridge {
      */
     external fun nativeConnectWithUnlock(
         requestJson: String,
+        takeOver: Boolean,
         promptsUnlock: Boolean,
         kind: Int,
         secret: ByteArray?,
@@ -72,16 +74,17 @@ object NativeBridge {
     ): ByteArray?
 
     /**
-     * True while the dial [nativeConnect] is blocked on has been parked by the host for its
-     * operator's approval. The dial then waits for the verdict; show the approval wait.
+     * The device code to show while the host's operator decides about the [nativeConnect] or
+     * [nativeRequestAccess] in flight, `""` until the host asks and once [nativeCancelDial] ended
+     * it. The host lists this device under that code: show no other one, and none before.
      */
-    external fun nativeDialPending(): Boolean
+    external fun nativePendingCode(): String
 
     /**
-     * Ends the dial [nativeConnect] is blocked on, which then fails with "timeout". No effect
-     * with none in flight.
+     * Ends the [nativeConnect] or [nativeRequestAccess] in flight, which then fails with
+     * "timeout". `false` with none to end.
      */
-    external fun nativeCancelDial()
+    external fun nativeCancelDial(): Boolean
 
     /**
      * What the host on [handle] told this device as it let it in through an invite:
@@ -187,11 +190,12 @@ object NativeBridge {
     external fun nativeFrameArrived(handle: Long): Boolean
 
     /**
-     * Run the SPAKE2 PIN ceremony, presenting [certPem]/[keyPem] and offering the ML-DSA-87
-     * identity [pqCertPem]/[pqKeyPem] when both are set. Returns the host's verified fingerprint
-     * (64-hex) to persist + pin, then, when the host answered the offer, ` 1 ` (pending) or ` 2 `
-     * (confirmed) and its ML-DSA-87 pin (64-hex): `parsePaired` reads it. `""` on failure (wrong
-     * PIN / MITM / unreachable). Blocking — call off the main thread.
+     * Run the SPAKE2 PIN ceremony on the ML-DSA-87 identity [pqCertPem]/[pqKeyPem], or on
+     * [certPem]/[keyPem], which a host may refuse, when that is empty. Returns the host's
+     * verified fingerprint (64-hex) to persist + pin, then ` 2 ` (confirmed) and its ML-DSA-87
+     * pin (64-hex): `parsePaired` reads it. `""` on failure (wrong PIN / MITM / unreachable), with
+     * the token `host-needs-update` for a host with no ML-DSA-87 certificate. Blocking — call off
+     * the main thread.
      */
     external fun nativePair(
         host: String,
@@ -206,9 +210,10 @@ object NativeBridge {
 
     /**
      * Ask for access with no PIN and wait (up to `pf_client_core::trust::REQUEST_ACCESS_TIMEOUT`)
-     * for the host's operator to approve. [pinHex] is the host's advertised fingerprint; a host
-     * that advertised none pairs by PIN, and `""` comes back for it at once. Otherwise returns
-     * what [nativePair] does, to persist as paired, or `""` with the cause in
+     * for the host's operator to approve; [nativePendingCode] has the code to show meanwhile.
+     * [pinHex] and [pqPinHex] are the advert's `fp` and `pq`, the second `""` when it has none; a
+     * host that advertised no `fp` pairs by PIN, and `""` comes back for it at once. Otherwise
+     * returns what [nativePair] does, to persist as paired, or `""` with the cause in
      * [nativeTakeLastError]. Never streams. Blocking — call off the main thread.
      */
     external fun nativeRequestAccess(
@@ -219,6 +224,7 @@ object NativeBridge {
         pqCertPem: String,
         pqKeyPem: String,
         pinHex: String,
+        pqPinHex: String,
         name: String,
     ): String
 
@@ -355,9 +361,11 @@ object NativeBridge {
 
     /**
      * `method path` with [body] over the host's stream port as this device, refusing any host
-     * but [pinHex]. An empty [contentType] sends none. The reply as two bytes of big-endian
-     * status, then its body; null when the port carried nothing, so HTTPS may. One connection
-     * per host serves every call. Blocking; never on the main thread.
+     * but [pinHex]. The identity is the ML-DSA-87 one, and [pinHex] the host's saved ML-DSA-87
+     * pin, else its P-256 one. An empty [contentType] sends none. The reply as two bytes of
+     * big-endian status, then its body; `[0, 1]` when the host has no ML-DSA-87 certificate and
+     * needs an update; null when the port carried nothing, so HTTPS may. One connection per host
+     * serves every call. Blocking; never on the main thread.
      */
     external fun nativeMgmtRequest(
         host: String,
@@ -375,8 +383,9 @@ object NativeBridge {
     /**
      * [nativeMgmtRequest]'s arguments, sent over HTTPS to the host's management port on core's
      * pinned TLS, which Android's own has no ML-DSA-87 certificates to match. The reply as two
-     * bytes of big-endian status, then its body; `[0, 0]` when the host is not the pinned one;
-     * null when it did not answer. At most four calls to one host run at once, and the rest wait.
+     * bytes of big-endian status, then its body; `[0, 1]` as there; `[0, 0]` when the host is not
+     * the pinned one, or moved to ML-DSA-87 while [pinHex] is its P-256 pin, so the device pairs
+     * again; null when it did not answer. At most four calls to one host run at once, and the rest wait.
      * Blocking; never on the main thread.
      */
     external fun nativeHttpsRequest(
@@ -629,9 +638,9 @@ object NativeBridge {
     external fun nativeVideoNoPicture(handle: Long): Int
 
     /**
-     * The background keep-alive's video drain: pop access units and discard them while no decode
-     * thread runs. Without it the frame queue stands, the client jumps to live and asks the host
-     * for a keyframe every two seconds for as long as the app is away. Idempotent; no-op on `0`.
+     * The video drain of a stream that is off screen, for while no decode thread runs: ask the
+     * host to send no video, then pop and discard what an older host sends all the same. The pause
+     * ends when the next [nativeStartVideo] has its decoder up. Idempotent; no-op on `0`.
      */
     external fun nativeVideoDrain(handle: Long, on: Boolean)
 
@@ -1227,6 +1236,12 @@ object NativeBridge {
      * (`pf_client_core::players::table` names both). [PlayerNumbers] is the one caller.
      */
     external fun nativePlayers(event: String): String
+
+    /**
+     * A `punktfunk://` link's fields as JSON, or why it was refused
+     * ([io.unom.punktfunk.kit.link.DeepLinks.read]); null when [url] is no valid text.
+     */
+    external fun nativeParseLink(url: String): String?
 
     /**
      * One raw HID input report from a client-captured controller (the as-is Steam Controller 2

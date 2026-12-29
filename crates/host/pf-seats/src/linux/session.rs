@@ -511,7 +511,7 @@ fn manager_parts<'a>(
 }
 
 /// Removes `path`. `true` when there was one.
-fn remove_if_present(path: &Path) -> std::io::Result<bool> {
+pub(super) fn remove_if_present(path: &Path) -> std::io::Result<bool> {
     match std::fs::remove_file(path) {
         Ok(()) => Ok(true),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
@@ -594,26 +594,24 @@ impl UnitState {
     }
 }
 
+/// The properties of a unit that [`parse_show`] reads.
+pub(super) const SHOWN: [&str; 10] = [
+    "-p",
+    "ActiveState",
+    "-p",
+    "SubState",
+    "-p",
+    "Result",
+    "-p",
+    "ExecMainCode",
+    "-p",
+    "ExecMainStatus",
+];
+
 pub(super) fn state(account: &str) -> Result<UnitState, BackendError> {
-    let shown = run(
-        "systemctl_failed",
-        "systemctl",
-        &[
-            "show",
-            &unit(account),
-            "-p",
-            "ActiveState",
-            "-p",
-            "SubState",
-            "-p",
-            "Result",
-            "-p",
-            "ExecMainCode",
-            "-p",
-            "ExecMainStatus",
-        ],
-    )?;
-    Ok(parse_show(&shown))
+    let unit = unit(account);
+    let args = [&["show", unit.as_str()], &SHOWN[..]].concat();
+    run("systemctl_failed", "systemctl", &args).map(|shown| parse_show(&shown))
 }
 
 /// The users that own a TCP listener that answers `127.0.0.1:port`, from the kernel's tables:
@@ -930,6 +928,7 @@ mod tests {
         let defaults = pf_host_config::seat_defaults::SeatDefaults {
             end_on_game_exit: true,
             max_mode: None,
+            takeover: true,
             library_writable: true,
             dualsense_usbip: false,
             browser: true,

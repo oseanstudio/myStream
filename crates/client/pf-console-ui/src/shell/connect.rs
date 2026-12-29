@@ -269,6 +269,8 @@ impl Shell {
     pub(crate) fn session_streaming(&mut self) {
         if let Some(d) = &mut self.dialed {
             d.attempt.on_ready();
+            // A redial of this stream takes nothing over.
+            d.intent.take_over = false;
             d.streamed = true;
         }
         if self.pictures && self.connect.card().is_some() {
@@ -513,6 +515,7 @@ impl Shell {
             attempt,
             streamed: false,
         });
+        self.device.code = None;
         if self.prompts_unlock {
             self.console.put_unlock(unlock);
         }
@@ -533,6 +536,7 @@ impl Shell {
             title: intent.title,
             preset: intent.preset,
             profile: intent.profile,
+            take_over: intent.take_over,
         });
     }
 

@@ -125,8 +125,10 @@ pub struct Device {
     /// The name the host stores this client under when pairing.
     #[serde(rename = "device_name")]
     pub name: String,
-    /// This device's code, as [`punktfunk_core::fp::device_code`] spells it, shown while a
-    /// request waits for approval; the host's web console shows the same one.
+    /// The code a host lists this device under, as core reports it with a wait for approval
+    /// (`punktfunk_core::client::ConnectParams::on_pending`). It is shown while the request
+    /// waits; the host's web console shows the same one. `None` until a wait brings it: each new
+    /// dial or request starts without one.
     #[serde(rename = "device_code", default)]
     pub code: Option<String>,
     /// The version Settings and the licenses screen show, verbatim: the app's own, with its
@@ -395,6 +397,8 @@ pub(crate) struct ConnectIntent {
     /// The picked profile's row, for the seat check before the dial (§9.2). `None` dials as it
     /// stands.
     pub seat: Option<Seated>,
+    /// The player said yes to taking the profile over. Cleared once the host answers.
+    pub take_over: bool,
     /// The host is this device's own ([`HostRow::local`]): `launch` starts there, no dial.
     pub local: bool,
     /// The dial goes through the host's invite ([`HostRow::invite_ended`]).
@@ -451,6 +455,7 @@ impl ConnectIntent {
             profile: h.remembered().map(|p| p.id.clone()),
             ask: ProfileAsk::of(h),
             seat: None,
+            take_over: false,
             local: h.local,
             joins: h.invite_ended.is_some(),
         }

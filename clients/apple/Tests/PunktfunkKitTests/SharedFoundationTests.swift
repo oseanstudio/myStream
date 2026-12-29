@@ -223,6 +223,8 @@ final class SharedFoundationTests: XCTestCase {
         let rollover: [Case]
         /// Invite links.
         let invite: [Case]
+        /// Web addresses of an invite.
+        let web: [Case]
         // swiftlint:disable:next identifier_name
         let for_host: [ForHost]
 
@@ -255,9 +257,7 @@ final class SharedFoundationTests: XCTestCase {
             .appendingPathComponent("shared/deeplink-vectors.json")
     }
 
-    /// Every case in the shared vector file — the same ones the Rust suite's `shared_vectors`
-    /// test consumes. Refusal CODES are part of the contract, not just the happy path: a parser
-    /// that rejects the right inputs for the wrong reason has already drifted from the other one.
+    /// Every case in the shared vector file, through the Rust parser this app ships.
     func testDeepLinkSharedVectors() throws {
         let url = Self.vectorFileURL
         XCTAssertTrue(
@@ -269,22 +269,9 @@ final class SharedFoundationTests: XCTestCase {
 
         XCTAssertGreaterThanOrEqual(file.invite.count, 35, "the invite cases are the contract")
 
-        for testCase in file.cases + file.rollover + file.invite { try assertVector(testCase) }
-    }
+        XCTAssertGreaterThanOrEqual(file.web.count, 26, "the web cases are the contract")
 
-    /// The website's address of an invite is one more way to write the app's link: every shared
-    /// case parses, or is refused, the same.
-    func testAnInvitesWebAddressParsesAsTheAppsLink() throws {
-        let file = try JSONDecoder().decode(VectorFile.self, from: Data(contentsOf: Self.vectorFileURL))
-        let app = "punktfunk://invite/"
-        let cases = file.invite.filter { $0.url.hasPrefix(app) }
-        XCTAssertGreaterThanOrEqual(cases.count, 30)
-        for row in cases {
-            try assertVector(VectorFile.Case(
-                name: "web \(row.name)",
-                url: "https://punktfunk.unom.io/invite#" + row.url.dropFirst(app.count),
-                error: row.error, emit: row.emit, expect: row.expect))
-        }
+        for testCase in file.cases + file.rollover + file.invite + file.web { try assertVector(testCase) }
     }
 
     func testDeepLinkForHostVectors() throws {
@@ -1064,6 +1051,34 @@ final class SharedFoundationTests: XCTestCase {
         XCTAssertEqual(ask((1_366, 1_032)), [2_732, 2_064, 120, 1_366, 1_032])
         (s.renderScale, s.matchWindow) = (1, false)
         XCTAssertEqual(ask((1_366, 2_064)), [2_752, 2_064, 120])
+    }
+
+    /// A size stored under Match window never reaches a connect. A preset that turns the switch
+    /// off streams the size.
+    func testMatchWindowConnectsAtNativeNotTheStoredSize() throws {
+        let suite = "match-window-size-tests"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(1_920, forKey: DefaultsKey.streamWidth)
+        defaults.set(1_080, forKey: DefaultsKey.streamHeight)
+        defaults.set(true, forKey: DefaultsKey.matchWindow)
+        var fixed = SettingsOverlay()
+        (fixed.width, fixed.height, fixed.matchWindow) = (1_280, 720, false)
+        let catalog = PresetCatalog(presets: [
+            StreamPreset(name: "Remote", id: "remote", overrides: fixed),
+            StreamPreset(name: "Empty", id: "empty"),
+        ])
+        func size(_ selection: PresetSelection) -> [UInt32] {
+            let mode = EffectiveSettings.resolve(
+                host: nil, selection: selection, catalog: catalog, defaults: defaults
+            ).starting(in: nil).streamMode(native: (width: 2_420, height: 1_668, hz: 120))
+            return [mode.width, mode.height]
+        }
+        XCTAssertEqual(size(.defaults), [2_420, 1_668])
+        XCTAssertEqual(size(.preset("empty")), [2_420, 1_668])
+        XCTAssertEqual(size(.preset("remote")), [1_280, 720])
+        defaults.set(false, forKey: DefaultsKey.matchWindow)
+        XCTAssertEqual(size(.defaults), [1_920, 1_080])
     }
 
     /// A window's points in pixels, a phone's turned to landscape however it is held.

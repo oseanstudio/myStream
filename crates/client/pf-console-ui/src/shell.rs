@@ -619,12 +619,17 @@ impl Shell {
                 self.start = None;
             }
             SessionPhase::Connecting
-            | SessionPhase::AwaitingApproval
+            | SessionPhase::AwaitingApproval(_)
             | SessionPhase::LaunchRefused(_) => {}
         }
         match phase {
             SessionPhase::Connecting => {}
-            SessionPhase::AwaitingApproval => self.session_awaiting_approval(),
+            SessionPhase::AwaitingApproval(code) => {
+                if !code.is_empty() {
+                    self.device.code = Some(code.to_string());
+                }
+                self.session_awaiting_approval()
+            }
             SessionPhase::Streaming => self.session_streaming(),
             SessionPhase::Ended(outcome) => self.session_ended(outcome),
             SessionPhase::Reconnecting(msg) => self.session_reconnecting(msg),
@@ -875,7 +880,7 @@ impl Shell {
                 }
                 self.show_toast(text);
             }
-            Event::DeviceCode(code) => self.device.code = Some(code),
+            Event::DeviceCode(code) => self.device.code = Some(code).filter(|c| !c.is_empty()),
             Event::Update(update) => self.device.update = Some(*update),
             Event::Testing { on, pad } => {
                 self.events.clear(Timer::TestLeave);
@@ -993,6 +998,11 @@ impl Shell {
                 Effect::ReadsFromNow => self.events.reads_from_now(&self.library),
                 Effect::Dial(intent) => self.dial(*intent, None),
                 Effect::Prompt(intent, error) => self.prompt_unlock(*intent, error),
+                Effect::AskTakeOver(intent, body) => {
+                    let ask = crate::screens::prompt::Question::take_over(*intent, &body);
+                    let ask = crate::view::Hosted::of(ask);
+                    self.apply_nav(Nav::Push(Box::new(Screen::Prompt(ask))));
+                }
                 Effect::DropSeatWake => self.events.drop_seat_wake(&self.console),
                 Effect::DropProfiles(fp) => self.events.drop_profiles(&self.console, &fp),
                 Effect::ShowOrder if !order => {
@@ -1141,10 +1151,16 @@ impl Shell {
     }
 
     /// A pairing ended. Its answer reaches the Pair screen on top only when that screen sent the
-    /// request.
+    /// request. A list that waited for this host's pairing is asked for again.
     fn paired(&mut self, answer: PairStatus) {
         let req = &answer.req;
         let asked = matches!(self.stack.last(), Some(Screen::Pair(p)) if p.sent(req));
+        let waiting = Events::wants_pairing(&self.library);
+        let refetch = (self.hosts.iter()).find(|h| {
+            let paired = matches!(&answer.phase, PairPhase::Paired { key } if *key == h.key);
+            paired && waiting.as_ref() == Some(&h.fp_hex)
+        });
+        let refetch = refetch.map(ConsoleCmd::fetch_library);
         self.pair_step(match answer.phase {
             PairPhase::Idle | PairPhase::Busy => return,
             PairPhase::Failed(why) => pair::Event::Failed { why, asked },
@@ -1158,6 +1174,9 @@ impl Shell {
             },
         });
         self.pair_moved();
+        if let Some(fetch) = refetch {
+            self.send_cmd(fetch);
+        }
     }
 
     fn pair_moved(&mut self) {
@@ -2149,6 +2168,7 @@ impl Shell {
             }
             // The service holds the pad session only while this slot names its request.
             ConsoleCmd::PadSession { req, host_name, .. } => {
+                self.device.code = None;
                 let status = PadSessionStatus {
                     req: req.clone(),
                     name: host_name.clone(),
@@ -2158,6 +2178,7 @@ impl Shell {
                 self.console.put_pad_session(Some(status.clone()));
                 self.pad_session = Some(status);
             }
+            ConsoleCmd::RequestAccess { .. } => self.device.code = None,
             _ => {}
         }
         self.bus.send(cmd);
