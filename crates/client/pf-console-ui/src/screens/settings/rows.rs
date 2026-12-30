@@ -37,6 +37,9 @@ pub enum RowId {
     Aspect,
     Refresh,
     RenderScale,
+    Upscale,
+    /// `trust::Settings::sharpen`: the Switch's sharpen pass.
+    Sharpen,
     /// `trust::Settings::video_fit`: bars, crop or stretch when the stream's shape differs.
     VideoFit,
     /// `trust::Settings::screens`: this monitor, or a host screen on each monitor.
@@ -122,6 +125,9 @@ pub enum RowId {
     // (see `Extra`); `RowId::facts` names the platforms that offer each.
     /// The fast pipeline: low-latency decoder and audio, slice parts, DSCP, ALLM. Android-only.
     LowLatency,
+    /// Stereo on AAudio's MMAP output, past the system mixer. Off, it plays through the mixer,
+    /// as surround does. Android-only.
+    LowLatencyAudio,
     /// `trust::Settings::keep_awake`. Off, the stream holds the screen awake only while the
     /// player's input is recent.
     KeepAwake,
@@ -393,6 +399,20 @@ impl RowId {
                 store: flag(|s| s.allow_vrr, |s| &mut s.allow_vrr),
                 ..preset("refresh-cw", "allow_vrr")
             },
+            RowId::Upscale => RowFacts {
+                advanced: true,
+                on: WINDOWED,
+                store: flag(|s| s.upscale, |s| &mut s.upscale),
+                ..preset("maximize", "upscale")
+            },
+            RowId::Sharpen => RowFacts {
+                advanced: true,
+                // The PS5, the Switch and Kodi share this list. `row_applies` keeps the row to
+                // the Switch.
+                on: &[Ps5],
+                store: flag(|s| s.sharpen, |s| &mut s.sharpen),
+                ..setting("maximize", "sharpen")
+            },
             RowId::Audio => preset("volume-2", "audio_channels"),
             RowId::AudioFormat => RowFacts {
                 advanced: true,
@@ -540,6 +560,13 @@ impl RowId {
                 on: &[Android],
                 store: Store::Extra(Extra::Bool(device_keys::LOW_LATENCY, true)),
                 ..setting("clock", "low_latency")
+            },
+            RowId::LowLatencyAudio => RowFacts {
+                advanced: true,
+                // AAudio's two output routes; no other client picks between them.
+                on: &[Android],
+                store: Store::Extra(Extra::Bool(device_keys::LOW_LATENCY_AUDIO, true)),
+                ..setting("volume-2", "low_latency_audio")
             },
             RowId::KeepAwake => RowFacts {
                 advanced: true,
@@ -703,6 +730,7 @@ pub fn advanced(id: RowId) -> bool {
 /// the Apple client reads the same keys from its own document.
 pub(crate) mod device_keys {
     pub const LOW_LATENCY: &str = "android.low_latency";
+    pub const LOW_LATENCY_AUDIO: &str = "android.low_latency_audio";
     pub const SECOND_SCREEN: &str = "android.second_screen";
     pub const PHONE_RUMBLE: &str = "android.rumble_on_phone";
     pub const PHONE_GYRO: &str = "android.gyro_on_phone";
@@ -1045,6 +1073,8 @@ pub(super) const TABS: [(Section, &[RowId]); 7] = [
             RowId::PresentPriority,
             RowId::SmoothBuffer,
             RowId::RenderScale,
+            RowId::Upscale,
+            RowId::Sharpen,
             RowId::Chroma444,
             RowId::TenBitSdr,
             RowId::Vsync,
@@ -1065,6 +1095,7 @@ pub(super) const TABS: [(Section, &[RowId]); 7] = [
             RowId::AudioFormat,
             RowId::AudioOutput,
             RowId::EchoCancel,
+            RowId::LowLatencyAudio,
             RowId::AudioRoute,
         ],
     ),
@@ -1447,6 +1478,8 @@ pub fn row_applies(id: RowId, ctx: &Ctx) -> bool {
         // Hidden while follow_os_theme; sits below the switch that drops it.
         RowId::Palette => !(ctx.settings.follow_os_theme && crate::os_theme::available()),
         RowId::MenuSounds => ctx.device.menu_sounds,
+        // The Switch's presenter alone has the pass. The PS5 and Kodi share its row list.
+        RowId::Sharpen => ctx.device.platform == crate::platform::Platform::Switch,
         // Where the host has an updater, and never over a stream.
         RowId::Update | RowId::UpdateCheck => ctx.device.update.is_some() && !ctx.streaming,
         _ => true,
@@ -1876,6 +1909,8 @@ fn row_spec_base(id: RowId, ctx: &Ctx, presets: &[PresetEntry]) -> RowSpec {
         ),
         RowId::Vsync => (None, "V-Sync", extra()),
         RowId::AllowVrr => (None, m::player_allow_vrr(), extra()),
+        RowId::Upscale => (None, m::player_upscale(), extra()),
+        RowId::Sharpen => (None, m::player_sharpen(), extra()),
         RowId::Audio => (
             None,
             m::player_audio_channels(),
@@ -1990,6 +2025,7 @@ fn row_spec_base(id: RowId, ctx: &Ctx, presets: &[PresetEntry]) -> RowSpec {
         RowId::AutoWake => (None, m::player_auto_wake(), extra()),
         RowId::WifiLock => (None, m::player_wifi_lock(), extra()),
         RowId::LowLatency => (None, m::player_low_latency(), extra()),
+        RowId::LowLatencyAudio => (None, m::player_low_latency_audio(), extra()),
         RowId::KeepAwake => (None, m::player_keep_awake(), extra()),
         RowId::SecondScreen => (None, m::player_second_screen(), extra()),
         RowId::PhoneRumble => (
@@ -2088,6 +2124,8 @@ pub fn detail(id: RowId, ctx: &Ctx) -> Cow<'static, str> {
         RowId::SmoothBuffer => m::player_smooth_buffer_hint().into(),
         RowId::Vsync => m::player_vsync_hint().into(),
         RowId::AllowVrr => m::player_allow_vrr_hint().into(),
+        RowId::Upscale => m::player_upscale_hint().into(),
+        RowId::Sharpen => m::player_sharpen_hint().into(),
         RowId::Audio => m::player_audio_channels_hint().into(),
         // The host answers Opus here; say why beside the pick.
         RowId::AudioFormat
@@ -2180,6 +2218,7 @@ pub fn detail(id: RowId, ctx: &Ctx) -> Cow<'static, str> {
         RowId::AutoWake => m::player_auto_wake_hint().into(),
         RowId::WifiLock => m::player_wifi_lock_hint().into(),
         RowId::LowLatency => m::player_low_latency_hint().into(),
+        RowId::LowLatencyAudio => m::player_low_latency_audio_hint().into(),
         RowId::KeepAwake => m::player_keep_awake_hint().into(),
         RowId::SecondScreen => m::player_second_screen_hint().into(),
         RowId::PhoneRumble => m::player_rumble_on_phone_hint().into(),

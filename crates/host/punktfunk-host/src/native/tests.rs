@@ -5,6 +5,8 @@ use punktfunk_core::quic::v2::msg::V2Message;
 mod invite;
 mod invite_seat;
 mod pad;
+// Windows restarts no seat host for a dial.
+#[cfg(not(windows))]
 mod seat_restart;
 mod takeover;
 #[cfg(target_os = "linux")]
@@ -1606,6 +1608,29 @@ fn a_keyframe_ask_rides_the_feedback_datagram() {
     host.join().unwrap().unwrap();
 }
 
+/// A timer still fires while a task that a timer woke waits for the disk.
+#[test]
+fn a_write_to_a_slow_disk_stops_no_timer() {
+    use std::time::Duration;
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let (fired, fires) = std::sync::mpsc::channel();
+    rt.spawn(async move {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        fired.send(()).unwrap();
+    });
+    let while_it_waited = rt.block_on(rt.spawn(async move {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        let mut met = false;
+        off_worker(&mut || met = fires.recv_timeout(Duration::from_secs(10)).is_ok());
+        met
+    }));
+    assert!(while_it_waited.unwrap());
+}
+
 /// The software H.264 source drains both explicit keyframe requests and RFI asks (which fall
 /// back to an IDR because OpenH264 has no RFI) and emits an IDR marked `FLAG_SOF`.
 #[cfg(target_os = "linux")]
@@ -1615,6 +1640,13 @@ fn software_stream_answers_keyframe_and_rfi_asks() {
     let _serial = SESSION_TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let (client, host) = synthetic_session(19824, Punktfunk1Source::Software, |p| {
         punktfunk_core::client::ConnectParams {
+            // Small, so a busy machine still encodes more than 15 frames between two of the
+            // client's own asks.
+            mode: punktfunk_core::Mode {
+                width: 320,
+                height: 180,
+                ..p.mode
+            },
             video_codecs: punktfunk_core::quic::CODEC_H264,
             bitrate_kbps: 4_000,
             ..p
@@ -3031,7 +3063,8 @@ async fn raw_hello(
     (conn, send, recv, welcome, media)
 }
 
-/// A 720p60 `ClientHello` asking for `profile`, with `features`.
+/// A 720p60 `ClientHello` asking for `profile`, with `features`. It decodes H.264: what a test
+/// source is served as, and all that a host without a hardware encoder offers.
 pub(super) fn plain_hello(
     profile: Option<&str>,
     features: punktfunk_core::quic::v2::features::FeatureSet,
@@ -3050,7 +3083,7 @@ pub(super) fn plain_hello(
         launch: None,
         video_caps: 0,
         audio_channels: 2,
-        video_codecs: 0,
+        video_codecs: punktfunk_core::quic::CODEC_H264,
         preferred_codec: punktfunk_core::quic::CodecPreference::None,
         display_hdr: None,
         client_caps: 0,
