@@ -268,6 +268,30 @@ describe("a server's accounts are the host's profiles", () => {
 	});
 });
 
+describe("a sign-in for a profile", () => {
+	test("starts for someone the host lists who never played", async () => {
+		const stub = stubDeps(undefined, [
+			{ id: "own", display_name: "Owner", owner: true, shared: false },
+			{ id: "mo", display_name: "Mo", owner: false, shared: false },
+		]);
+		const started: unknown[] = [];
+		stub.deps.signIns = {
+			...stub.deps.signIns,
+			start: (_url: string, who?: unknown) =>
+				Effect.sync(() => {
+					started.push(who);
+				}),
+		} as unknown as typeof stub.deps.signIns;
+		await call(
+			"POST",
+			"/api/sources/server:0/accounts/mo/sign-in",
+			undefined,
+			stub,
+		);
+		expect(started).toEqual([{ id: "mo", name: "Mo" }]);
+	});
+});
+
 describe("actions change one thing", () => {
 	test("hiding a game writes only that game's choice", async () => {
 		const stub = stubDeps({

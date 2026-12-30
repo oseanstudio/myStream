@@ -504,16 +504,18 @@ export const makeApi = (
 
 	// ── Sources ──
 
+	const listedPeople = deps.host.request("GET", "/profiles").pipe(
+		Effect.map(peopleOf),
+		Effect.orElseSucceed(() => undefined),
+	);
+
 	const sources = Effect.gen(function* () {
 		const c = yield* config;
 		const cache = yield* deps.cache.get;
 		const all = yield* rows;
 		// Everyone besides the owner, as the host lists them now; the people once seen when it
 		// doesn't answer.
-		const listed = yield* deps.host.request("GET", "/profiles").pipe(
-			Effect.map(peopleOf),
-			Effect.orElseSucceed(() => undefined),
-		);
+		const listed = yield* listedPeople;
 		const people =
 			listed ??
 			Object.entries(cache.profiles ?? {}).map(([id, name]) => ({
@@ -1094,7 +1096,10 @@ export const makeApi = (
 					const at = parseId(params.id);
 					const s =
 						at?.kind === "server" ? (yield* config).sources[at.n] : undefined;
-					const name = (yield* deps.cache.get).profiles?.[params.profile];
+					// Someone who never played is known to the host only.
+					const name =
+						(yield* deps.cache.get).profiles?.[params.profile] ??
+						(yield* listedPeople)?.find((x) => x.id === params.profile)?.name;
 					if (!s || !name) return yield* Effect.fail(nothing("account"));
 					yield* deps.signIns
 						.start(s.url, { id: params.profile, name })
