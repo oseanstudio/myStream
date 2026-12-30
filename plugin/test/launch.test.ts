@@ -38,7 +38,7 @@ const resolve = (
 	});
 
 describe("a launch plan", () => {
-	test("is the emulator, the system, the game, its core and extra arguments", () => {
+	test("is the emulator, the system, the game and its core, without extra arguments", () => {
 		expect(
 			resolve({
 				emulator: "retroarch",
@@ -47,7 +47,9 @@ describe("a launch plan", () => {
 			}),
 		).toEqual({
 			ok: true,
-			warnings: [],
+			warnings: [
+				"extra arguments left out: RetroArch is started by the host, which takes none",
+			],
 			plan: {
 				kind: "emulator",
 				value: "retroarch",
@@ -55,8 +57,6 @@ describe("a launch plan", () => {
 					{ name: "platform", value: "snes" },
 					{ name: "file", value: "/roms/A game.sfc" },
 					{ name: "core", value: "snes9x" },
-					{ name: "extra", value: "--verbose" },
-					{ name: "extra", value: "a b" },
 				],
 			},
 		});
