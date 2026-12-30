@@ -697,7 +697,9 @@ export const makeApi = (
 		)) {
 			const choice = s.emulators.find((e) => e.id === s.emulator);
 			if (!choice?.copy) {
-				const offered = s.emulators.find((e) => e.offered);
+				const offered = choice?.offered
+					? choice
+					: s.emulators.find((e) => e.offered);
 				out.push({
 					id: `emulator:${s.id}`,
 					kind: "emulator",
