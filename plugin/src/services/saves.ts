@@ -380,13 +380,24 @@ const adoptLegacy = (
 		),
 	);
 
-/** Before a launch: the server's newer saves come down, then the session is armed. */
+const arm = (s: SaveSession, units: ReadonlyArray<HostUnit>) =>
+	armed.set(saveKey(s), {
+		session: s,
+		before: new Map(units.map((u) => [keyOf(u), stampOf(u)])),
+		startedAt: new Date(),
+	});
+
+/**
+ * Before a launch: the server's newer saves come down. The session is armed first, so what is
+ * played goes up afterwards even when the server didn't answer or the launch stopped waiting.
+ */
 export const pullSaves = (
 	s: SaveSession,
 	deps: SaveDeps,
 ): Effect.Effect<void> =>
 	Effect.gen(function* () {
 		let units = yield* unitsOf(s, deps);
+		arm(s, units);
 		let own = ownSaves(units);
 		let anchors = (yield* deps.cache.get).saveAnchors?.[saveKey(s)] ?? {};
 		let md5 = yield* hashes(
@@ -490,11 +501,7 @@ export const pullSaves = (
 		units = yield* unitsOf(s, deps);
 		own = ownSaves(units);
 		md5 = new Map();
-		armed.set(saveKey(s), {
-			session: s,
-			before: new Map(units.map((u) => [keyOf(u), stampOf(u)])),
-			startedAt: new Date(),
-		});
+		arm(s, units);
 		yield* Effect.tryPromise(() =>
 			deps.client.playing(deps.deviceId, s.romId, true),
 		).pipe(Effect.ignore);

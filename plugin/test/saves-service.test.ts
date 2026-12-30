@@ -313,6 +313,22 @@ const hostDeps = (
 };
 
 describe("saves between two hosts through RomM", () => {
+	test("a server that didn't answer before the game gets the save after it", async () => {
+		const server = makeServer();
+		const a = hostDeps(server, "A");
+		const down = {
+			...a.deps,
+			client: {
+				...a.deps.client,
+				negotiate: () => Promise.reject(new Error("offline")),
+			} as unknown as SaveDeps["client"],
+		};
+		await Effect.runPromise(pullSaves(session, down));
+		a.h.play("SAVE.tar", "act 1");
+		await Effect.runPromise(pushSaves(session.externalId, a.deps));
+		expect(server.rows.map((r) => r.slot)).toEqual(["SAVE.tar"]);
+	});
+
 	test("a save made on one host is restored on the next, and only changes travel", async () => {
 		const server = makeServer();
 		const a = hostDeps(server, "A");
