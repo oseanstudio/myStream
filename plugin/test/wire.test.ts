@@ -15,6 +15,7 @@ import {
 	type SyncEngine,
 } from "@punktfunk/plugin-kit";
 import {
+	CollectionView,
 	EngineStatus,
 	GamesPage,
 	GameView,
@@ -345,6 +346,41 @@ describe("actions change one thing", () => {
 			allVersions: true,
 			token: "rmm_secret",
 		});
+	});
+
+	test("a server's collections decode, and a choice is stored until it is cleared", async () => {
+		const romm = Bun.serve({
+			port: 0,
+			hostname: "127.0.0.1",
+			fetch: (req) =>
+				new URL(req.url).pathname === "/api/collections"
+					? Response.json([{ id: 7, name: "To finish", rom_count: 2 }])
+					: Response.json([]),
+		});
+		try {
+			const url = `http://127.0.0.1:${romm.port}`;
+			const stub = stubDeps({ sources: [{ kind: "romm", url, token: "t" }] });
+			const path = "/api/sources/server:0";
+			const list = Schema.decodeUnknownSync(Schema.Array(CollectionView))(
+				await call("GET", `${path}/collections`, undefined, stub),
+			);
+			expect(list).toEqual([
+				{ kind: "collection", id: 7, name: "To finish", roms: 2 },
+			]);
+			const collections = [{ kind: "collection", id: 7, name: "To finish" }];
+			await call("PATCH", path, { collections }, stub);
+			expect(stub.file().sources?.[0]?.collections).toEqual([
+				{ kind: "collection", id: 7, name: "To finish" },
+			]);
+			await call("PATCH", path, { collections: [] }, stub);
+			expect(stub.file().sources?.[0]).toEqual({
+				kind: "romm",
+				url,
+				token: "t",
+			});
+		} finally {
+			await romm.stop(true);
+		}
 	});
 
 	test("a system's emulator choice is the system's alone, and back to the host's best", async () => {

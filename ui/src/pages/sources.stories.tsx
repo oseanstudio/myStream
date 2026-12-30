@@ -22,3 +22,4 @@ type Story = StoryObj<typeof meta>;
 export const Healthy: Story = {};
 export const FirstRun: Story = { parameters: { scenario: "firstRun" } };
 export const ServerAway: Story = { parameters: { scenario: "serverAway" } };
+export const Collections: Story = { parameters: { scenario: "collections" } };

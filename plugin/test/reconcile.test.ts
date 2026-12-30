@@ -317,6 +317,10 @@ describe("computeDesired", () => {
 				"settings",
 			],
 		]);
+		expect(libraryNotices(report, undefined, true)[0]).toMatchObject({
+			text: "1 game isn't listed — ROM Manager stops at 1. Choose collections of a RomM server under Sources, or raise sync.maxEntries in the config file.",
+			action: "Sources",
+		});
 	});
 
 	test("a warning titles share is one line with their number; a failed sync comes first", () => {

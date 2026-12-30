@@ -13,6 +13,7 @@ export const SCENARIOS = [
 	"firmware",
 	"downloading",
 	"overLimit",
+	"collections",
 ] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 

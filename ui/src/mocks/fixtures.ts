@@ -3,6 +3,7 @@
 // mock changes every screen it would change on a real host.
 import type {
 	ActivityLine,
+	CollectionView,
 	GameRow,
 	GameView,
 	Problem,
@@ -34,6 +35,8 @@ export interface World {
 	choices: Record<string, { emulator?: string; extraArgs?: string }>;
 	saves: Record<string, GameView["saves"]>;
 	lastSync: number | null;
+	/** What the server has to choose from. */
+	collections: CollectionView[];
 	/** What keeps titles out of the library, on Home and above the games. */
 	notices: Problem[];
 }
@@ -52,6 +55,7 @@ const source = (
 	libraryFolder: null,
 	saves: false,
 	allVersions: false,
+	collections: [],
 	onHost: 0,
 	onHostBytes: 0,
 	freeBytes: null,
@@ -265,6 +269,13 @@ const ACTIVITY: ActivityLine[] = [
 	},
 ];
 
+const COLLECTIONS: CollectionView[] = [
+	{ kind: "collection", id: 1, name: "Best of PlayStation 2", roms: 42 },
+	{ kind: "collection", id: 2, name: "For the living room", roms: 118 },
+	{ kind: "collection", id: 4, name: "To finish", roms: 1 },
+	{ kind: "smart", id: 1, name: "Rated 85 and up", roms: 604 },
+];
+
 const healthy = (): World => {
 	const games = GAMES.map((g) => ({ ...g }));
 	const count = (src: string) => {
@@ -375,6 +386,7 @@ const healthy = (): World => {
 				: {}),
 		},
 		lastSync: min(2),
+		collections: COLLECTIONS,
 		notices: [],
 	};
 };
@@ -390,6 +402,7 @@ export const worldFor = (scenario: Scenario): World => {
 				games: [],
 				systems: [],
 				activity: [],
+				collections: [],
 				saves: {},
 				lastSync: null,
 			};
@@ -444,12 +457,27 @@ export const worldFor = (scenario: Scenario): World => {
 				{
 					id: "limit",
 					kind: "limit",
-					text: "3482 games aren't listed — ROM Manager stops at 20000. Raise sync.maxEntries in the config file, then sync.",
-					action: "Settings",
-					target: "settings",
+					text: "3482 games aren't listed — ROM Manager stops at 20000. Choose collections of a RomM server under Sources, or raise sync.maxEntries in the config file.",
+					action: "Sources",
+					target: "source:",
 				},
 			];
 			return w;
+		case "collections": {
+			const server = w.sources[1];
+			if (server)
+				server.collections = [
+					{ kind: "collection", id: 1, name: "Best of PlayStation 2" },
+					{ kind: "smart", id: 1, name: "Rated 85 and up" },
+					{ kind: "collection", id: 3, name: "Couch co-op" },
+				];
+			const text =
+				'https://romm.lan no longer has the collection "Couch co-op" you chose. The others are listed; choose again under Sources.';
+			w.notices = [
+				{ id: `scan:${text}`, kind: "scan", text, action: null, target: null },
+			];
+			return w;
+		}
 		default:
 			return w;
 	}

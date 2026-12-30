@@ -122,6 +122,8 @@ export const CacheSchema = Schema.Struct({
 				at: Schema.Number,
 				base: Schema.String,
 				roms: Schema.Array(Rom),
+				/** The collections it was taken from (`choiceOf`); absent for the whole library. */
+				choice: Schema.optional(Schema.String),
 				/** RomM's version, from its heartbeat. */
 				version: Schema.optional(Schema.String),
 				/** The last failure, when the last try failed. */

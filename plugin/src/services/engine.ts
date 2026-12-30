@@ -389,13 +389,14 @@ function make(): Effect.Effect<
 				scan.candidates,
 				folderOf,
 			);
-			yield* flush([...scan.lines, ...remote.lines]);
+			yield* flush([...scan.lines, ...remote.lines, ...remote.warnings]);
 			const result = computeDesired({
 				config,
 				scan: [...listedOnly(remote.local, scan.roots), ...remote.candidates],
 				detected: [...detected],
 				registry: reg,
 				skipped: remote.skipped,
+				warnings: remote.warnings,
 			});
 			yield* requestEmulators(
 				result.missing,

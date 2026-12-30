@@ -147,13 +147,14 @@ describe("one entry per game", () => {
 		]);
 	});
 
-	test("a config from before the switch reads as off", () => {
+	test("a config from before these choices reads as off, with the whole library", () => {
 		const config = resolveConfig({ sources: [source()] });
 		expect(config.sources[0]).toEqual({
 			...source(),
 			enabled: true,
 			saves: true,
 			allVersions: false,
+			collections: [],
 		});
 	});
 });

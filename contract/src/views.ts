@@ -2,6 +2,7 @@
 // The plugin is the only writer of `config.json`; the page changes it through the actions in
 // api.ts. Nothing here is `undefined` on the wire (see domain.ts's trap): absent is `null`.
 import { Schema } from "effect";
+import { RommCollection } from "./config.js";
 
 const Nullable = <S extends Schema.Top>(s: S) => Schema.NullOr(s);
 
@@ -55,6 +56,8 @@ export const SourceView = Schema.Struct({
 	saves: Schema.Boolean,
 	/** A server: each version of a game is listed, not one per game. */
 	allVersions: Schema.Boolean,
+	/** A server: the collections it lists from; empty is the whole library. */
+	collections: Schema.Array(RommCollection),
 	/** Games downloaded to this host, and their size. */
 	onHost: Schema.Number,
 	onHostBytes: Schema.Number,
@@ -81,6 +84,16 @@ export const SourceView = Schema.Struct({
 	),
 });
 export type SourceView = typeof SourceView.Type;
+
+/** A collection on a server, to choose from. */
+export const CollectionView = Schema.Struct({
+	kind: RommCollection.fields.kind,
+	id: Schema.Number,
+	name: Schema.String,
+	/** Every version counts here. */
+	roms: Schema.Number,
+});
+export type CollectionView = typeof CollectionView.Type;
 
 export const HomeView = Schema.Struct({
 	problems: Schema.Array(Problem),

@@ -243,6 +243,7 @@ export const mockHttpClientLayer = (
 						libraryFolder: null,
 						saves: p.kind === "server",
 						allVersions: false,
+						collections: [],
 						onHost: 0,
 						onHostBytes: 0,
 						freeBytes: null,
@@ -284,11 +285,17 @@ export const mockHttpClientLayer = (
 					} else set({ signedIn: false, user: null });
 					return json(sourceView(w, s));
 				}
-				const srcm = m(/^\/api\/sources\/([^/]+)(\/test|\/sign-in)?$/);
+				const srcm = m(
+					/^\/api\/sources\/([^/]+)(\/test|\/sign-in|\/collections)?$/,
+				);
 				if (srcm) {
 					const id = decodeURIComponent(srcm[1] ?? "");
 					const s = w.sources.find((x) => x.id === id);
 					if (!s) return missing("source");
+					if (srcm[2] === "/collections")
+						return s.error
+							? json({ _tag: "ActionFailed", message: s.error }, 400)
+							: json(w.collections);
 					if (srcm[2] === "/test")
 						return json(
 							s.error

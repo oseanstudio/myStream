@@ -243,6 +243,8 @@ export const computeDesired = (params: {
 	registry: Registry;
 	/** Titles a source dropped before the scan (a RomM system nothing here plays), for the report. */
 	skipped?: Skipped[];
+	/** What a source has to say about its list, for the report. */
+	warnings?: ReadonlyArray<string>;
 }): DesiredResult => {
 	const { config, scan, detected, registry } = params;
 	const custom = new Map((config.emulators ?? []).map((e) => [e.id, e]));
@@ -420,9 +422,12 @@ export const computeDesired = (params: {
 			included: entries.length,
 			skipped,
 			excluded,
-			warnings: [...warned].map(
-				([w, x]) => `${x.games > 1 ? `${x.games} games` : x.title} — ${w}`,
-			),
+			warnings: [
+				...(params.warnings ?? []),
+				...[...warned].map(
+					([w, x]) => `${x.games > 1 ? `${x.games} games` : x.title} — ${w}`,
+				),
+			],
 			truncated,
 			perPlatform,
 			overWarn: entries.length >= config.sync.warnEntries,

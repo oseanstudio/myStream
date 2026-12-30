@@ -102,6 +102,15 @@ its own folders is listed once and plays from there.
 ]
 ```
 
+**Games to list** on a server is the whole library, or the RomM collections and smart collections
+you check: a game in any of them is listed once. A collection deleted in RomM is left out and
+**Home** says so; with none of them left the server lists nothing, never the whole library. A
+server connected before this choice existed needs **Sign in again** once to read its collections.
+
+```jsonc
+"collections": [{ "kind": "collection", "id": 12 }, { "kind": "smart", "id": 3 }]
+```
+
 **Versions** of one game (other regions, revisions) are one entry: the version you marked as main
 in RomM, else the one RomM ranks best. **List every version** (`"allVersions": true` per server)
 lists each on its own; a game RomM hasn't matched always is. A version you already have stays
@@ -226,7 +235,7 @@ network, no fixtures duplicated per story.
 Two toolbar controls change what every story shows without editing it: **Theme** (dark/light — the
 console pins dark, but the light half of the palette is real and nothing else exercises it) and
 **Scenario** (`healthy` / `firstRun` / `serverAway` / `conflict` / `firmware` / `downloading` /
-`overLimit`, overriding the story's own default).
+`overLimit` / `collections`, overriding the story's own default).
 The **Viewport** control carries the widths that actually exist in the field — the plugin is an
 iframe inside the console, so its viewport is the console's content column, never the window.
 

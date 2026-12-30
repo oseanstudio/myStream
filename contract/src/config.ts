@@ -76,6 +76,15 @@ export const SyncOptions = Schema.Struct({
 });
 export type SyncOptions = typeof SyncOptions.Type;
 
+/** A RomM collection a server's list is taken from: one a person filled, or a smart one. */
+export const RommCollection = Schema.Struct({
+	kind: Schema.Literals(["collection", "smart"]),
+	id: Schema.Number,
+	/** Its name when it was chosen, to say which one is gone. */
+	name: Schema.optionalKey(Schema.String),
+});
+export type RommCollection = typeof RommCollection.Type;
+
 /**
  * A RomM server whose library is listed beside the local roots. A title's files download into
  * `downloadFolder` on its first launch (design: sources seam); nothing is listed until it is set.
@@ -103,6 +112,8 @@ export const RommSource = Schema.Struct({
 	 * game once, as the version RomM names its main one.
 	 */
 	allVersions: withDefault(Schema.Boolean, false),
+	/** List only what these collections hold; empty is the whole library. */
+	collections: withDefault(Schema.Array(RommCollection), []),
 	/** This host as one of the server's devices: what its saves are synced as. */
 	deviceId: Schema.optionalKey(Schema.String),
 	/** The account the sign-in was approved by, for the page to name. */
