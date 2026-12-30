@@ -59,6 +59,7 @@
 			"%ProgramFiles(x86)%/Steam/steamapps",
 			"%ProgramFiles(x86)%/Steam/userdata/*/config",
 			"%ProgramFiles(x86)%/Steam/userdata/*/config/grid",
+			"%ProgramFiles(x86)%/Steam/appcache",
 			"%ProgramFiles(x86)%/Steam/appcache/librarycache/*"
 		],
 		"network": true

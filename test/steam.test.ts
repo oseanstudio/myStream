@@ -407,6 +407,7 @@ test.skipIf(process.platform !== "win32")(
 				"C:\\Users\\seat\\Steam\\steamapps",
 				"C:\\Users\\seat\\Steam\\userdata\\*\\config",
 				"C:\\Users\\seat\\Steam\\userdata\\*\\config\\grid",
+				"C:\\Users\\seat\\Steam\\appcache",
 				"C:\\Users\\seat\\Steam\\appcache\\librarycache\\*",
 			]);
 		} finally {

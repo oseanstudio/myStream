@@ -55,6 +55,7 @@ import {
 	type ProviderEntry,
 } from "@punktfunk/plugin-kit/wire";
 import { Effect, Schema } from "effect";
+import { licensedApps } from "./licences.js";
 
 const SteamConfig = Schema.Struct({
 	/**
@@ -169,9 +170,10 @@ const steamRootCandidates = (): string[] => {
  * What a closed Steam folder hides, including libraries this sandbox cannot stat. Each root's and
  * library's `steamapps` is asked for by its own files: a whole root or library would rewrite every
  * game file on Windows. A root stats through its parent, so its `steamapps` can be closed behind a
- * root that looks fine. Each account's `config` and `grid`, and each title's `librarycache`
- * folder, are asked for as patterns: one yes per root. A host that does not know patterns
- * refuses them, and shortcuts and local art wait for a root grant there.
+ * root that looks fine. `appcache` holds the packages that licences name. Each account's `config`
+ * and `grid`, and each title's `librarycache` folder, are asked for as patterns: one yes per root.
+ * A host that does not know patterns refuses them, and shortcuts and local art wait for a root
+ * grant there.
  */
 export const wantedDirs = (roots = steamRoots()): AccessRequestPath[] => {
 	const candidates = steamRootCandidates();
@@ -186,6 +188,7 @@ export const wantedDirs = (roots = steamRoots()): AccessRequestPath[] => {
 		...candidates.flatMap((root) => [
 			{ path: path.join(root, "userdata", "*", "config"), files: true },
 			{ path: path.join(root, "userdata", "*", "config", "grid"), files: true },
+			{ path: path.join(root, "appcache"), files: true },
 			{ path: path.join(root, "appcache", "librarycache", "*"), files: true },
 		]),
 	];
@@ -546,8 +549,9 @@ const scanLocal = (cfg: Config): ProviderEntry[] => {
 		});
 	}
 
-	// Steam's files don't say which account owns an installed game, so every account has it.
-	const games = out.flatMap((e) => forAccounts(e, accounts, accounts));
+	const games = out.flatMap((e) =>
+		forAccounts(e, playersOf(Number(e.external_id), accounts), accounts),
+	);
 	return cfg.shortcuts === false
 		? games
 		: [...games, ...shortcutEntries(roots, accounts)];
@@ -622,6 +626,8 @@ export interface SteamAccount {
 	readonly shortcuts: ReturnType<typeof parseShortcuts>;
 	/** The appids it hides. */
 	readonly hidden: ReadonlySet<number>;
+	/** The store apps it can play, own and family-shared. Absent when Steam's files don't say. */
+	readonly apps?: ReadonlySet<number>;
 }
 
 /**
@@ -649,6 +655,15 @@ export const steamAccounts = (
 			);
 			return buf ? parseShortcuts(buf) : [];
 		});
+		const licensed = dirs.flatMap((d) => {
+			const appcache = path.join(d, "..", "..", "..", "appcache");
+			const apps = licensedApps(
+				path.join(d, "licensecache"),
+				path.join(appcache, "packageinfo.vdf"),
+				Number(id),
+			);
+			return apps ? [apps] : [];
+		});
 		return {
 			id,
 			name: configs.map(parsePersonaName).find((n) => n !== undefined) ?? id,
@@ -658,6 +673,10 @@ export const steamAccounts = (
 				...configs.flatMap(parseHiddenAppIds),
 				...shortcuts.filter((sc) => sc.hidden).map((sc) => sc.appid),
 			]),
+			// Nobody signed in has no licence.
+			...(licensed.length > 0 || id === "0"
+				? { apps: new Set(licensed.flatMap((apps) => [...apps])) }
+				: {}),
 		};
 	});
 	return all.filter((a) => a.id !== "0" || a.shortcuts.length > 0);
@@ -675,6 +694,18 @@ export const parsePersonaName = (text: string): string | undefined =>
 		.exec(text)?.[1]
 		?.replace(/\\(.)/g, "$1")
 		.trim() || undefined;
+
+/**
+ * The accounts that can play the installed game `appid`. One whose licences are unknown counts,
+ * and a game nobody has a licence for stays on every account: neither may lose a game.
+ */
+export const playersOf = (
+	appid: number,
+	accounts: readonly SteamAccount[],
+): readonly SteamAccount[] => {
+	const has = accounts.filter((a) => a.apps?.has(appid) ?? true);
+	return has.length > 0 ? has : accounts;
+};
 
 /**
  * `e`, which the accounts in `has` have, tagged where `all` of them differ; nothing when every
