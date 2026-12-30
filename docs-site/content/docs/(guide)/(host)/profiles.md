@@ -28,7 +28,7 @@ added.
 |---|---|---|
 | **Shares Alex's desktop** | Your desktop, Steam and games, under another name | Every host. A Mac host has only this one |
 | **Own account (take turns)** | Their own Windows account, Steam and saves. One person plays at a time | [Every edition of Windows](#on-windows) |
-| **Own desktop** | A seat, with their own Steam and controllers, that plays at the same time as the others | [Linux](#on-linux) and [Windows Server](#on-windows-server) |
+| **Own desktop** | A seat, with their own Steam and controllers, that plays at the same time as the others | [Linux](#on-linux) and [Windows Server](#on-windows-server). On Windows 11, only after you [lift Microsoft's limit](/docs/windows-seats#windows-11) yourself |
 
 A host holds up to 8 profiles, and each needs a different name.
 
@@ -62,11 +62,15 @@ Kid's Windows account on the host computer first.`
 - **Each person needs their own Steam account.**
   [Steam Families](https://store.steampowered.com/families) shares the games between them.
 
-## Own desktops on Windows Server [#on-windows-server]
+## Own desktops on Windows [#on-windows-server]
 
 A profile with **Own desktop** signs in to a Windows account of its own beside yours, so two people
 can play at the same time. [Seats on Windows](/docs/windows-seats) has what you need, the setup, and
 Steam on a seat.
+
+The supported way is Windows Server. Microsoft limits Windows 11 to one desktop at a time, and
+Punktfunk doesn't lift that limit. Seats work there if you lift it yourself: see
+[Windows 11](/docs/windows-seats#windows-11).
 
 ## Own desktops on Linux [#on-linux]
 
@@ -144,7 +148,7 @@ profile** refuses another **Own desktop**. Click **Restart Punktfunk** to apply 
 All seats share the one graphics card. The limit says how many seats can exist, not how many can
 play a demanding game smoothly at the same time.
 
-| | Linux | Windows Server |
+| | Linux | Windows |
 |---|---|---|
 | Where to set the limit | The **Host** page. A line in `host.env` doesn't reach the seats | The **Host** page, or `PUNKTFUNK_SEAT_LIMIT` in [`host.env`](/docs/configuration#hostenv) |
 | What counts | Every seat and your own desktop | Every seat. Your own desktop doesn't count |
@@ -166,7 +170,7 @@ On a host with two or more profiles, most apps ask **Who's playing on Living Roo
 | Where you play | When it asks | How to change it |
 |---|---|---|
 | Apple and Android apps, browser client | On every connect, until you turn on **Remember on this device** | **Switch profile…** in the host's menu, which also has **Ask every time** |
-| Controller interface | On every connect, until you turn on **Remember on this device** | The button under the host, **Playing as Kid** or **Who's playing?**, which also has **Always ask** |
+| Controller interface | On every connect, until you turn on **Remember on this device** | The person's name in the bar at the top, which also has **Always ask** |
 | Linux and Windows apps | On the first connect. The app remembers your answer for that host | **Switch profile…** in the host's menu |
 | [Decky plugin](/docs/steam-deck) | It doesn't ask | The **▾** menu of the host lists the profiles. Your pick counts for one stream |
 | [Moonlight](/docs/moonlight) | It doesn't ask. It plays as the owner | It can't be changed |
@@ -174,8 +178,8 @@ On a host with two or more profiles, most apps ask **Who's playing on Living Roo
 An app that names no profile, such as an older version, plays as the **default profile**. That is the
 owner until you choose **Make default** in another profile's menu on **Profiles**.
 
-On **Games** in the controller interface, the button with the host's name opens **Host and
-profile**. There you pick which host's games you see and who plays them.
+In the controller interface, the bar at the top shows the host in use and who plays there. Select
+either one to change it. **Home** and **Games** then show that person's games.
 
 A [`punktfunk://` link](/docs/punktfunk-links) with `as=`, or
 [`--as`](/docs/clients#scripting-the-punktfunk-cli) on the command line, plays as a profile for one

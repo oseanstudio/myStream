@@ -70,7 +70,7 @@ next stream on. Where to find it depends on the app:
 |---|---|
 | Mac, iPhone, iPad, Apple TV, Apple Vision Pro, Windows | The host card's menu, and the host's page |
 | Linux, Android | The host's page: **Host details…** in the host card's menu |
-| Controller interface | **Host details…** in the host card's menu, then the **Screen** tab |
+| Controller interface | **Host details…** in the host's options, then **Stream** |
 | Steam Deck panel | The **▾** beside the host ([Steam Deck](/docs/steam-deck#use-it)) |
 | Browser | The host card's **⋯** menu |
 
@@ -87,7 +87,8 @@ already streaming it.
 
 - **Another device is already streaming.** The first device decides what the monitors do
   ([Two devices at once](/docs/virtual-displays#two-devices-at-once)).
-- **Main screen is missing.** Sway, scroll, Hyprland, niri, Umbriel and mango have no main screen.
+- **Main screen is missing.** Sway, scroll, Hyprland, niri, Umbriel, mango and Aqueous have no main
+  screen.
 - **You see Own screen instead of the first three.** The host is in Steam's Game Mode, has no
   monitors or is an older version, or you stream from a [seat](/docs/profiles#what-a-seat-can-do).
 - **There is nothing to choose.** The host's settings file sets the screen for every device, and the
@@ -151,7 +152,7 @@ the controller interface, only Linux, Windows and the Steam Deck have it.
 | **Render scale** | Native (1×) | Above 1×, the host draws a larger picture and scales it down before it sends it. That is sharper and costs the host's graphics card, not your network. A host that can't scale sends the larger picture, which does cost network speed. Below 1×, the host draws and sends a smaller picture and your device enlarges it, which is lighter on both. Choose a step from 0.5× to 4×, or type 50 to 400 percent. | All |
 | **Upscaling** | Off | Sharpens a stream that is smaller than the screen or window it fills, such as a 1080p stream on a 4K screen. This device's graphics card does the work, so the device uses more power. Nothing changes on the host or the network. On Windows, an NVIDIA or Intel graphics card sharpens an 8-bit SDR stream with its driver's own video upscaler. For NVIDIA's, turn on **Super Resolution** under **RTX Video Enhancement** in the NVIDIA app. | Linux, Windows, Mac, iPhone, iPad, Apple TV, Apple Vision Pro |
 | **Picture fit** | Fit | What you see when the stream and your screen have different shapes. **Fit** adds black bars, **Crop to fill** cuts off the edges and **Stretch to fill** distorts the picture. | All. On Android 9, **Crop to fill** squeezes the picture instead. |
-| **Dual screen** | On | The second screen of a dual-screen handheld, or one half of a half-open foldable, shows statistics, a keyboard and more ([dual-screen handhelds](/docs/input#dual-screen-handhelds)). Turn it off to keep the stream on one screen, for example with a phone connected to a TV. | Android |
+| **Dual screen** | On | The second screen of a dual-screen handheld, or one half of a half-open foldable, shows statistics, a keyboard and more ([dual-screen handhelds](/docs/input#dual-screen-handhelds)). Display glasses or a monitor on a phone take the picture ([glasses and monitors](/docs/input#glasses-and-monitors)). Turn it off to keep the stream on one screen, for example with a phone connected to a TV. | Android |
 | **Screens** | This monitor | With **All monitors**, each monitor of this computer shows a host screen, in the same layout. A monitor you plug in during the stream joins. Close a window to get its monitor back. A host in Steam's Game Mode streams to one monitor only, until it switches to its desktop. | Linux, Windows, Mac |
 | **Video codec** | Automatic | The format the video is sent in. **Automatic** takes the first of HEVC, AV1 and H.264 that the host can encode and this device can decode. Some Android devices take AV1 first. A codec you choose is used if the host can encode it. [PyroWave](/docs/pyrowave) is for a wired network, and you have to choose it yourself. | All. Apple and Android list AV1 and PyroWave only where the device can decode them. |
 | **PyroWave quality** | 1.6 bits per pixel | How sharp a PyroWave stream is. Under the slider you see the network speed it needs, such as `3840×2160 at 120 Hz: 1.6 Gbit/s`, and a warning if this device's connection can't carry that. With **Bitrate** on **Automatic**, a weak network lowers the quality; on **Fixed** it stays. See [Bits per pixel](/docs/pyrowave#bits-per-pixel). | All, while **Video codec** is PyroWave. Apple TV has a list of rates. |
@@ -251,9 +252,9 @@ microphone and so on. It also lists what touch and a TV remote do on this device
 
 | Setting | Default | What it does | Where |
 |---|---|---|---|
-| **Start in** | Host list | What you see when you open the app: the **Host list**, the **Library** of your default host, or its desktop as a **Stream**. With several paired hosts, choose one with **Default host** on its page (controller interface: **Host details…** → **Connection**) or with `punktfunk default-host`. | All |
+| **Start in** | Host list | What you see when you open the app: the **Host list** (controller interface: **Home**), the **Library** of your default host, or its desktop as a **Stream**. With several paired hosts, choose one with **Default host** on its page or with `punktfunk default-host`. In the controller interface it is the host you use in the bar at the top. | All |
 | **Auto-wake on connect** | On | Wakes a sleeping host with [Wake-on-LAN](/docs/wake-on-lan) when you connect, and waits for it. Turn it off if hosts you reach over a VPN show as offline. | All |
-| **Stay on one Wi-Fi access point** | Off | Prevents a stutter every few minutes, which comes from the Wi-Fi scanning for networks. See [below](#stay-on-one-wi-fi-access-point). | Linux and Steam Deck |
+| **Stay on one Wi-Fi access point** | Off | Prevents a stutter of a few seconds, which comes from the Wi-Fi scanning for networks. See [below](#stay-on-one-wi-fi-access-point). | Linux and Steam Deck |
 | **Start streams fullscreen** | On | Streams open fullscreen instead of in a window. **F11** or **Alt+Enter** leaves fullscreen. | Windows. Linux and Mac call it **Fullscreen** and add **Always**, which keeps the app fullscreen between streams. |
 | **Stream in background** | Off | Sound and connection stay when you switch to another app. The video pauses. | iPhone, iPad, Apple TV, Apple Vision Pro, Android phones and tablets |
 | **Disconnect after** | 10 minutes | How long a stream may stay in the background: 1, 5, 10, 30 or 60 minutes. If you come back within 30 minutes of the end, [the app connects again](/docs/when-a-game-ends#switch-apps-on-a-phone-or-tablet). | The same devices, while **Stream in background** is on |
@@ -263,15 +264,15 @@ microphone and so on. It also lists what touch and a TV remote do on this device
 
 On Linux, a device's Wi-Fi can scan for networks while you stream. Until the scan is over, the stream
 stutters and shows **This device's Wi-Fi is scanning for networks. The stream stutters until it
-finishes.** Turn on **Stay on one Wi-Fi access point** under **General** to stop these scans during a
-stream.
+finishes.** After the first such scan the app keeps the device on its access point, and no further scan
+follows. Turn on **Stay on one Wi-Fi access point** under **General** to avoid the first one too.
 
-- Starting a stream then takes about eight seconds longer, because the device reconnects to its Wi-Fi
+- Starting a stream then takes up to eight seconds longer, because the device reconnects to its Wi-Fi
   first.
 - The device stays on the access point it is using until it next connects to Wi-Fi, for example after
   sleep. Your saved network doesn't change.
-- After a stream that stuttered this way, the controller interface asks you once. Choose **Stay on
-  one access point** or **Not now**.
+- If the app couldn't stop the scans by itself, it asks you once after the stream. Choose **Stay on one
+  access point**, or **Not now** to leave the Wi-Fi alone from then on.
 - The setting shows only where NetworkManager runs the device's Wi-Fi and lets the app change it
   without a password. A cable avoids the scans too.
 
@@ -284,11 +285,12 @@ These settings change the app itself, not the stream.
 | **Controller interface** | On | The app switches to the controller interface when you use a controller. When off, you keep the ordinary windows or touch screens. | Linux, Windows, Apple, Android phones and tablets. An Android TV always uses it. |
 | **Show it** | With a controller | **Always** opens the controller interface without a controller too, for example on a tablet in a dock. | The same devices, while **Controller interface** is on |
 | **Background** | Violet | The colors behind the controller interface: 20 dark ones, then 16 light ones. **Eclipse** is true black, for OLED screens. | Controller interface. Apple TV also has it under **Controllers**. |
-| **Menu sounds** | Original | The sounds as you move and select. **Original** ticks quietly on the speaker of a DualSense, and is silent without one. **Tape**, **Chimes**, **Bells**, **Bowls**, **Nebula**, **Eternal** and **Signal** play where your stream plays. | Controller interface, except on Samsung TVs and in the browser |
+| **Menu sounds** | Original | The sounds as you move and select. **Original** ticks quietly on the speaker of a DualSense, and is silent without one. **Click** is the same tick where your stream plays. **Tape**, **Chimes**, **Bells**, **Bowls**, **Nebula**, **Eternal** and **Signal** play there too. | Controller interface, except on Samsung TVs and in the browser |
 | **Reduce motion** | Off | Stops the moving background and replaces animations with simple fades. Apple devices, Windows, GNOME and KDE Plasma have this choice in their own settings; the app follows it and hides the row. | Controller interface |
 | **Reduce interface resolution** | On for a TV, off for a phone or tablet | Draws the menus at 1080p. They move much more smoothly on a 4K TV and look a little softer. The stream isn't affected. | Controller interface on Android and LG TV |
 | **Library view** | Grid (Apple: Shelf) | How your games are shown. **Shelf** is one row of large covers. **Grid** shows more at once. | Controller interface, Apple |
-| **Library sections** | All shown | Which sections the **Games** tab shows, and in what order. | Controller interface |
+| **Home layout** | Rows | **Rows** shows your games in rows. **Picture** fills the screen with the picture of the game you select. | Controller interface |
+| **Home rows** | All shown | Which rows **Home** shows, and in what order. An empty row stays hidden. | Controller interface |
 | **Host order** | Date added | The order of your hosts: **Date added**, **Name** or **Last connected**. | Controller interface |
 | **Group hosts by** | None | Splits your hosts into groups by **Preset**, or by **Status**: online hosts first, then offline ones. | Controller interface |
 | **Follow system theme** | On | The app takes its colors from your Omarchy theme and changes with it. | Linux on Omarchy |
@@ -329,7 +331,7 @@ have fewer settings than the apps above. The ones they have do the same and are 
 | **Statistics position**, **Statistics size** | Yes | — | — | — | Yes |
 | **Exit hint** | Yes | Yes | Yes | — | Yes |
 | **Interface size** | Yes | Yes | Yes | — | — |
-| **Start in**, **Background**, **Reduce motion**, **Library view**, **Library sections**, **Host order**, **Group hosts by** | Yes | Yes | Yes | Yes | ³ |
+| **Start in**, **Background**, **Reduce motion**, **Library view**, **Home layout**, **Home rows**, **Host order**, **Group hosts by** | Yes | Yes | Yes | Yes | ³ |
 | **Menu sounds** | Yes | Yes | Yes | — | — |
 | **Auto-wake on connect** | Yes | Yes | Yes | — | ³ |
 | **Presets** | Yes | Yes | Yes | — | — |
