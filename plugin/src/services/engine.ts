@@ -82,6 +82,8 @@ export interface RomSyncService {
 	readonly detected: Effect.Effect<ReadonlyArray<DetectedEmulator>>;
 	/** The host's answer per emulator the library lacks and this plugin asked it to install. */
 	readonly requests: Effect.Effect<Record<string, string>>;
+	/** The host decided on a request: the next sync asks for each answer again. */
+	readonly forgetAnswers: () => void;
 	/** The emulator a title launches with now. */
 	readonly emulatorOf: (
 		externalId: string,
@@ -500,6 +502,11 @@ function make(): Effect.Effect<
 			registry,
 			detected: emulators.detected,
 			requests: Effect.sync(() => Object.fromEntries(requestOutcomes)),
+			forgetAnswers: () => {
+				askedFor = undefined;
+				askedLaunch = undefined;
+				askedEmulators = undefined;
+			},
 			emulatorOf,
 			status,
 			statusChanges: Stream.concat(

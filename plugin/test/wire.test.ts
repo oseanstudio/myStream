@@ -102,6 +102,7 @@ const stubDeps = (raw: RawConfig = {}, profiles: unknown = []) => {
 			},
 		]),
 		requests: Effect.succeed({}),
+		forgetAnswers: () => {},
 		emulatorOf: () => Effect.succeed("retroarch"),
 		status: Effect.succeed({
 			rootsConfigured: 1,
