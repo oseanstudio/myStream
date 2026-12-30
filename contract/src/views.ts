@@ -53,6 +53,8 @@ export const SourceView = Schema.Struct({
 	downloadFolder: Nullable(Schema.String),
 	libraryFolder: Nullable(Schema.String),
 	saves: Schema.Boolean,
+	/** A server: each version of a game is listed, not one per game. */
+	allVersions: Schema.Boolean,
 	/** Games downloaded to this host, and their size. */
 	onHost: Schema.Number,
 	onHostBytes: Schema.Number,

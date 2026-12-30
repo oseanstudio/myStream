@@ -58,6 +58,7 @@ export const SourcePatch = Schema.Struct({
 	downloadFolder: Schema.optional(Schema.NullOr(Schema.String)),
 	libraryFolder: Schema.optional(Schema.NullOr(Schema.String)),
 	saves: Schema.optional(Schema.Boolean),
+	allVersions: Schema.optional(Schema.Boolean),
 	/** A client API token pasted in; never read back. */
 	token: Schema.optional(Schema.String),
 });

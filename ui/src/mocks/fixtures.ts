@@ -51,6 +51,7 @@ const source = (
 	downloadFolder: null,
 	libraryFolder: null,
 	saves: false,
+	allVersions: false,
 	onHost: 0,
 	onHostBytes: 0,
 	freeBytes: null,

@@ -419,6 +419,20 @@ const ServerCard = ({ source }: { source: SourceView }) => {
 				/>
 			</SettingsRow>
 			<SettingsRow
+				label="List every version"
+				description="Each region and revision on its own. Off lists a game once, as RomM's main version."
+			>
+				<Switch
+					checked={source.allVersions}
+					onCheckedChange={(c) =>
+						void patch({
+							params: { id },
+							payload: { allVersions: c === true },
+						})
+					}
+				/>
+			</SettingsRow>
+			<SettingsRow
 				label="Keep saves on the server"
 				description="Saves, memory cards and save states go up when a game ends and come down before it starts."
 			>

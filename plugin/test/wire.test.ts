@@ -336,12 +336,13 @@ describe("actions change one thing", () => {
 		await call(
 			"PATCH",
 			"/api/sources/server:0",
-			{ downloadFolder: "/dl", saves: false },
+			{ downloadFolder: "/dl", saves: false, allVersions: true },
 			stub,
 		);
 		expect(stub.file().sources?.[0]).toMatchObject({
 			downloadFolder: "/dl",
 			saves: false,
+			allVersions: true,
 			token: "rmm_secret",
 		});
 	});

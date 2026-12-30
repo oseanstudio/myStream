@@ -98,6 +98,11 @@ export const RommSource = Schema.Struct({
 	enabled: withDefault(Schema.Boolean, true),
 	/** Keep a game's saves on the server: pulled before it starts, pushed when it exits. */
 	saves: withDefault(Schema.Boolean, true),
+	/**
+	 * List each version of a game (another region, another revision) as RomM holds it. Off lists a
+	 * game once, as the version RomM names its main one.
+	 */
+	allVersions: withDefault(Schema.Boolean, false),
 	/** This host as one of the server's devices: what its saves are synced as. */
 	deviceId: Schema.optionalKey(Schema.String),
 	/** The account the sign-in was approved by, for the page to name. */

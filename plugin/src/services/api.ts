@@ -581,6 +581,7 @@ export const makeApi = (
 			downloadFolder: null,
 			libraryFolder: null,
 			saves: false,
+			allVersions: false,
 			freeBytes: null,
 			listedAt: nul(cache.lastSync?.at),
 			error: null,
@@ -627,6 +628,7 @@ export const makeApi = (
 				downloadFolder: nul(s.downloadFolder),
 				libraryFolder: nul(s.libraryFolder),
 				saves: s.saves,
+				allVersions: s.allVersions,
 				freeBytes: nul(free[n]),
 				listedAt: seen?.at ? seen.at : null,
 				error:
@@ -1004,8 +1006,9 @@ export const makeApi = (
 							if (v === null || v.trim() === "") delete next[k];
 							else next[k] = v.trim();
 						}
-						if (payload.enabled !== undefined) next.enabled = payload.enabled;
-						if (payload.saves !== undefined) next.saves = payload.saves;
+						for (const k of ["enabled", "saves", "allVersions"] as const) {
+							if (payload[k] !== undefined) next[k] = payload[k];
+						}
 						if (payload.token !== undefined) {
 							next.token = payload.token.trim();
 							delete next.deviceId;

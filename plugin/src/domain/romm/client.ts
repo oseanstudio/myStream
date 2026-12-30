@@ -71,6 +71,15 @@ export const Rom = Schema.Struct({
 	/** Read from the providers' data by `trimRom`; absent while RomM left that data out. */
 	age_ratings: maybe(Schema.Array(Schema.String)),
 	files: maybe(Schema.Array(RomFile)),
+	/** The other versions of the game on its platform, whether the list was grouped or not. */
+	sibling_roms: maybe(
+		Schema.Array(
+			Schema.Struct({
+				id: Schema.Number,
+				fs_name_no_ext: maybe(Schema.String),
+			}),
+		),
+	),
 });
 export type Rom = typeof Rom.Type;
 
@@ -533,10 +542,11 @@ export const makeClient = (
 		 * Every ROM on these platforms, without its files: a folder game lists thousands, and a
 		 * platform of them takes minutes to answer. `romDetail` has one title's files. The
 		 * providers' own data makes the answer many times longer, so it is asked for by name.
+		 * `grouped` lists a game once, as its main version, with the others in `sibling_roms`.
 		 */
 		roms: async (
 			platformIds: ReadonlyArray<number>,
-			providerMetadata = false,
+			opts: { providerMetadata?: boolean; grouped?: boolean } = {},
 		): Promise<Rom[]> => {
 			if (platformIds.length === 0) return [];
 			const out: Rom[] = [];
@@ -549,7 +559,8 @@ export const makeClient = (
 					with_files: "false",
 					with_char_index: "false",
 					with_rom_id_index: "false",
-					with_provider_metadata: String(providerMetadata),
+					with_provider_metadata: String(opts.providerMetadata === true),
+					...(opts.grouped ? { group_by_meta_id: "true" } : {}),
 				});
 				for (const id of platformIds) q.append("platform_ids", String(id));
 				const page = await json<{ items?: unknown[]; total?: number | null }>(

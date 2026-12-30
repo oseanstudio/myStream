@@ -242,6 +242,7 @@ export const mockHttpClientLayer = (
 						downloadFolder: null,
 						libraryFolder: null,
 						saves: p.kind === "server",
+						allVersions: false,
 						onHost: 0,
 						onHostBytes: 0,
 						freeBytes: null,

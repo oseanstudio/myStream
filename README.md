@@ -102,6 +102,12 @@ its own folders is listed once and plays from there.
 ]
 ```
 
+**Versions** of one game (other regions, revisions) are one entry: the version you marked as main
+in RomM, else the one RomM ranks best. **List every version** (`"allVersions": true` per server)
+lists each on its own; a game RomM hasn't matched always is. A version you already have stays
+listed: one in your own folder or in the download folder plays from there, and the main version
+isn't offered beside it. In the server's own library folder only one version per game is listed.
+
 **Updates and DLC** download with their game and go into the emulator the way it takes them:
 Ryujinx registers them, Cemu takes the title folder, RPCS3 installs the package. An emulator that
 can't take them says so on the game's page; the files are still there.
