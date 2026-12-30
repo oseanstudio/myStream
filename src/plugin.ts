@@ -32,6 +32,7 @@ import {
 	findGridArtFile,
 	findLocalArtFile,
 	isDir,
+	isFile,
 	isSteamTool,
 	listDir,
 	MAX_CACHE_BYTES,
@@ -277,6 +278,21 @@ export const installedApps = (
 	}
 	return byAppid;
 };
+
+/**
+ * Whether `app` is one of the runtimes and redistributables that Steam installs as apps. Steam
+ * starts a compatibility tool, such as Proton, by the `toolmanifest.vdf` in its folder, so every one
+ * has it and no game does. The kit's list knows the others, and the tools of a library whose
+ * `common` this sandbox can't open.
+ */
+export const isTool = (app: {
+	appid: number;
+	name: string;
+	installDir?: string;
+}): boolean =>
+	isSteamTool(app.appid, app.name) ||
+	(app.installDir !== undefined &&
+		isFile(path.join(app.installDir, "toolmanifest.vdf")));
 
 /**
  * The launcher tiles (design D4).
@@ -529,10 +545,7 @@ const scanLocal = (cfg: Config): ProviderEntry[] => {
 			? []
 			: installedApps(steamLibraryDirs(roots)).values();
 	for (const app of installed) {
-		// Steam installs runtimes and redistributables as "apps" too; a GAME library must not list
-		// Proton or the Linux Runtime. The parity harness compares entry sets, so a stray tool row
-		// would fail it.
-		if (isSteamTool(app.appid, app.name)) continue;
+		if (isTool(app)) continue;
 		out.push({
 			external_id: String(app.appid),
 			title: app.name,
