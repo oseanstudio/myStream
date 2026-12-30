@@ -8,6 +8,7 @@ import * as path from "node:path";
 import {
 	detectFromExe,
 	installedApps,
+	isTool,
 	launcherEntries,
 	parseHiddenAppIds,
 	parsePersonaName,
@@ -106,6 +107,24 @@ describe("installed apps", () => {
 		const b = steamapps([{ appid: 570, name: "From Library B" }]);
 		expect(installedApps([a, b]).get(570)?.name).toBe("From Library A");
 		expect(installedApps([b, a]).get(570)?.name).toBe("From Library B");
+	});
+
+	test("a compatibility tool is told by Steam's own file, whatever its name", () => {
+		const dir = steamapps(
+			[
+				{ appid: 1, name: "Brand New Runtime", installdir: "NewRuntime" },
+				{ appid: 2, name: "Doom", installdir: "Doom" },
+				{ appid: 3, name: "Proton 12.0", installdir: "gone" },
+			],
+			{ makeInstallDirs: true },
+		);
+		fs.writeFileSync(
+			path.join(dir, "common", "NewRuntime", "toolmanifest.vdf"),
+			'"manifest"\n{\n}\n',
+		);
+		fs.rmdirSync(path.join(dir, "common", "gone"));
+		const tools = [...installedApps([dir]).values()].filter(isTool);
+		expect(tools.map((t) => t.appid).sort()).toEqual([1, 3]);
 	});
 
 	test("non-manifest files, junk and empty dirs are all skipped quietly", () => {
