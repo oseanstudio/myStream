@@ -604,21 +604,28 @@ export const installAddons = (
 				});
 				continue;
 			}
-			const steps = yield* deps.host.installContent(p.emulator, {
-				platform: p.platform,
-				kind,
-				files: todo,
-			});
+			// The host goes on installing past the hold's limit, and what it installed is recorded.
+			const steps = yield* deps.host
+				.installContent(p.emulator, {
+					platform: p.platform,
+					kind,
+					files: todo,
+				})
+				.pipe(
+					Effect.tap(() =>
+						deps.cache
+							.update((c) => ({
+								...c,
+								addons: {
+									...c.addons,
+									...Object.fromEntries(todo.map((f) => [key(f), Date.now()])),
+								},
+							}))
+							.pipe(Effect.ignore),
+					),
+					Effect.uninterruptible,
+				);
 			const failed = steps.filter((s) => s.outcome === "failed");
-			yield* deps.cache
-				.update((c) => ({
-					...c,
-					addons: {
-						...c.addons,
-						...Object.fromEntries(todo.map((f) => [key(f), Date.now()])),
-					},
-				}))
-				.pipe(Effect.ignore);
 			deps.activity.add({
 				level: failed.length > 0 ? "warn" : "info",
 				game: p.externalId,

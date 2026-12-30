@@ -180,7 +180,7 @@ const Emulator = ({ view }: { view: GameView }) => {
 			</SettingsRow>
 			<SettingsRow
 				label="Extra arguments"
-				description="Added after the emulator's own. Advanced."
+				description="For an emulator you added yourself; the host starts its own without them. Advanced."
 			>
 				<CommitInput
 					key={view.extraArgs ?? ""}

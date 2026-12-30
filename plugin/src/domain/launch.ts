@@ -61,7 +61,6 @@ export const resolveLaunch = (params: {
 	catalog: (emulator: string) => boolean;
 }): LaunchResolution => {
 	const { platform, candidate, launch, detected, custom } = params;
-	const extra = splitExtraArgs(launch.extraArgs);
 	const own = custom.get(launch.emulator);
 	if (own && !params.catalog(launch.emulator)) {
 		if (candidate.isArchive && !own.supportsArchives) {
@@ -90,7 +89,8 @@ export const resolveLaunch = (params: {
 			}
 			args.push({ name: "args", value });
 		}
-		for (const value of extra) args.push({ name: "args", value });
+		for (const value of splitExtraArgs(launch.extraArgs))
+			args.push({ name: "args", value });
 		return {
 			ok: true,
 			plan: { kind: "exec", value: "custom", args },
@@ -114,11 +114,16 @@ export const resolveLaunch = (params: {
 	if (launch.core && det.cores && !det.cores.includes(launch.core)) {
 		warnings.push(`core "${launch.core}" is not installed in RetroArch yet`);
 	}
+	// The host builds a catalog emulator's command and drops an entry that adds arguments to it.
+	if (launch.extraArgs?.trim()) {
+		warnings.push(
+			`extra arguments left out: ${det.name} is started by the host, which takes none`,
+		);
+	}
 	const args: LaunchArg[] = [
 		{ name: "platform", value: platform.id },
 		{ name: "file", value: candidate.absPath },
 		...(launch.core ? [{ name: "core", value: launch.core }] : []),
-		...extra.map((value) => ({ name: "extra", value })),
 	];
 	return {
 		ok: true,

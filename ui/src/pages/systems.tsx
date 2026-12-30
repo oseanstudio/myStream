@@ -155,7 +155,7 @@ const Details = ({ s }: { s: SystemView }) => {
 			)}
 			<SettingsRow
 				label="Extra arguments"
-				description="Added for every game of the system. Advanced."
+				description="Added for every game of the system in an emulator you added yourself; the host starts its own without them. Advanced."
 			>
 				<CommitInput
 					key={s.extraArgs ?? ""}

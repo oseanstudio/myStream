@@ -102,6 +102,7 @@ const stubDeps = (raw: RawConfig = {}, profiles: unknown = []) => {
 			},
 		]),
 		requests: Effect.succeed({}),
+		forgetAnswers: () => {},
 		emulatorOf: () => Effect.succeed("retroarch"),
 		status: Effect.succeed({
 			rootsConfigured: 1,
@@ -264,6 +265,30 @@ describe("a server's accounts are the host's profiles", () => {
 			["kid", "Kid", true, false, false],
 			["old", "old", false, true, true],
 		]);
+	});
+});
+
+describe("a sign-in for a profile", () => {
+	test("starts for someone the host lists who never played", async () => {
+		const stub = stubDeps(undefined, [
+			{ id: "own", display_name: "Owner", owner: true, shared: false },
+			{ id: "mo", display_name: "Mo", owner: false, shared: false },
+		]);
+		const started: unknown[] = [];
+		stub.deps.signIns = {
+			...stub.deps.signIns,
+			start: (_url: string, who?: unknown) =>
+				Effect.sync(() => {
+					started.push(who);
+				}),
+		} as unknown as typeof stub.deps.signIns;
+		await call(
+			"POST",
+			"/api/sources/server:0/accounts/mo/sign-in",
+			undefined,
+			stub,
+		);
+		expect(started).toEqual([{ id: "mo", name: "Mo" }]);
 	});
 });
 

@@ -214,6 +214,28 @@ describe("the launch hold", () => {
 		expect(s.calls).toEqual([]);
 	});
 
+	test("an add-on the host finishes after the hold stopped waiting isn't installed again", async () => {
+		const s = setup();
+		const install = s.deps.host.installContent;
+		const gone = new AbortController();
+		s.deps.host = {
+			...s.deps.host,
+			installContent: (...a: Parameters<typeof install>) =>
+				Effect.sync(() => gone.abort()).pipe(
+					Effect.andThen(Effect.sleep("20 millis")),
+					Effect.andThen(Effect.suspend(() => install(...a))),
+				),
+		} as HostEmulators;
+		await Effect.runPromise(rommHold("custom:5", s.deps), {
+			signal: gone.signal,
+		}).catch(() => {});
+		expect(s.calls).toContain("install update Zelda v3.nsp");
+		s.calls.length = 0;
+		s.deps.host = { ...s.deps.host, installContent: install } as HostEmulators;
+		await Effect.runPromise(rommHold("custom:5", s.deps));
+		expect(s.calls).toEqual(["install dlc Zelda DLC.nsp"]);
+	});
+
 	test("syncs saves only where the source keeps them and the emulator's saves are known", async () => {
 		const s = setup(true);
 		await Effect.runPromise(rommHold("custom:5", s.deps));
