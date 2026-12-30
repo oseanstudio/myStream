@@ -5,7 +5,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { type FolderFs, localFolder } from "@punktfunk/plugin-kit";
-import type { Config, Skipped } from "@rom-manager/contract";
+import type { Config, RommCollection, Skipped } from "@rom-manager/contract";
 import { Effect, Result } from "effect";
 import type { Registry } from "../domain/registry.js";
 import {
@@ -33,7 +33,7 @@ import {
 	sizesIn,
 	writePlaylist,
 } from "../domain/romm/layout.js";
-import { localCopies } from "../domain/romm/link.js";
+import { type Links, linksOf, versionsOf } from "../domain/romm/link.js";
 import type { RomCandidate } from "../domain/scanner.js";
 import type { Activity } from "./activity.js";
 import type { Cache } from "./cache.js";
@@ -52,6 +52,8 @@ export interface RommScan {
 	/** The local titles handed in, each one a server lists too marked as its copy. */
 	local: RomCandidate[];
 	skipped: Skipped[];
+	/** A chosen collection its server no longer has, one sentence per server. */
+	warnings: string[];
 	/** Log lines for the caller to flush. */
 	lines: string[];
 }
@@ -81,6 +83,50 @@ export const ready = (
 /** How many titles' file lists are asked for at once. */
 const DETAILS_AT_ONCE = 4;
 
+/** The collections a source's list is taken from, as one word; `""` is the whole library. */
+const choiceOf = (source: Source): string =>
+	source.collections
+		.map((c) => `${c.kind}:${c.id}`)
+		.sort()
+		.join(" ");
+
+/**
+ * How a source is listed: the whole library, or what its chosen collections hold, each ROM once.
+ * `gone` are the chosen ones the server doesn't have; without any of them left the list is empty,
+ * never the whole library.
+ */
+const listingOf = async (client: RommClient, source: Source) => {
+	const grouped = !source.allVersions;
+	const chosen = source.collections;
+	const there = chosen.length > 0 ? await client.collections() : [];
+	const has = (c: RommCollection) =>
+		there.some((x) => x.kind === c.kind && x.id === c.id);
+	const list = async (platforms: ReadonlyArray<number>, ratings = false) => {
+		const opts = { grouped, providerMetadata: ratings };
+		if (chosen.length === 0) return client.roms(platforms, opts);
+		const out = new Map<number, Rom>();
+		for (const collection of chosen.filter(has)) {
+			const had = new Set(out.keys());
+			for (const rom of await client.roms(platforms, { ...opts, collection })) {
+				// Two collections can hold two versions of one game.
+				if (grouped && rom.sibling_roms?.some((s) => had.has(s.id))) continue;
+				out.set(rom.id, rom);
+			}
+		}
+		return [...out.values()];
+	};
+	return { list, gone: chosen.filter((c) => !has(c)) };
+};
+
+const goneText = (
+	base: string,
+	source: Source,
+	gone: ReadonlyArray<RommCollection>,
+): string =>
+	gone.length === source.collections.length
+		? `${base} lists no games — it no longer has any of the collections you chose. Choose others under Sources.`
+		: `${base} no longer has the collection${gone.length > 1 ? "s" : ""} ${gone.map((c) => (c.name ? `"${c.name}"` : c.id)).join(", ")} you chose. The others are listed; choose again under Sources.`;
+
 /** Platforms whose ratings didn't load in this process: asked again after a restart. */
 const ratingsFailed = new Set<string>();
 
@@ -90,7 +136,7 @@ const ratingsFailed = new Set<string>();
  * answers for every other title; `[]` there is a title no known board rated.
  */
 const withAgeRatings = (
-	client: RommClient,
+	list: (platform: number) => Promise<ReadonlyArray<Rom>>,
 	server: string,
 	roms: ReadonlyArray<Rom>,
 	before: ReadonlyMap<number, Rom>,
@@ -111,9 +157,9 @@ const withAgeRatings = (
 		);
 		const ages = new Map<number, ReadonlyArray<string>>();
 		for (const platform of open) {
-			const full = yield* Effect.tryPromise(() =>
-				client.roms([platform], true),
-			).pipe(Effect.orElseSucceed(() => undefined));
+			const full = yield* Effect.tryPromise(() => list(platform)).pipe(
+				Effect.orElseSucceed(() => undefined),
+			);
 			if (!full) ratingsFailed.add(keyOf(platform));
 			for (const rom of full ?? []) ages.set(rom.id, rom.age_ratings ?? []);
 		}
@@ -121,6 +167,72 @@ const withAgeRatings = (
 			const found = ages.get(rom.id);
 			return found ? { ...rom, age_ratings: found } : rom;
 		});
+	});
+
+/**
+ * `roms`, one entry per game, with each version downloaded here listed too: it stays playable, and
+ * the main version is offered only while no other is on this host. `own` are the titles in the
+ * host's own folders, which need no such entry. While the download folder can't be read, a version
+ * listed last time stays.
+ */
+const withDownloaded = (
+	roms: ReadonlyArray<Rom>,
+	before: ReadonlyMap<number, Rom>,
+	own: Links,
+	at: { client: RommClient; root: string; folder: FolderFs },
+): Effect.Effect<ReadonlyArray<Rom>> =>
+	Effect.gen(function* () {
+		const skip = new Set([
+			...roms.map((x) => x.id),
+			...[...own.of.values()].map((x) => x.romId),
+		]);
+		const versions = new Map(
+			roms.map((rom) => [rom.id, versionsOf(rom, skip)]),
+		);
+		const dirs = new Set(
+			roms
+				.filter((rom) => versions.get(rom.id)?.length)
+				.map((rom) => platformDir(rom, at.root)),
+		);
+		if (dirs.size === 0) return roms;
+		// A title downloads into a folder named by its RomM id.
+		const there = yield* Effect.forEach(dirs, (dir) =>
+			at.folder.tree(dir).pipe(
+				Effect.map((t) => t.entries.map((e) => path.join(dir, e.path))),
+				Effect.catch((e) =>
+					e._tag === "FolderUnreachable" ? Effect.fail(e) : Effect.succeed([]),
+				),
+			),
+		).pipe(
+			Effect.map((lists) => new Set(lists.flat())),
+			Effect.orElseSucceed(() => undefined),
+		);
+		const isHere = (rom: Rom, id = rom.id) =>
+			there
+				? there.has(path.join(platformDir(rom, at.root), String(id)))
+				: before.has(id);
+		const out = yield* Effect.forEach(
+			roms,
+			(rom) =>
+				Effect.gen(function* () {
+					const others: Rom[] = [];
+					for (const v of versions.get(rom.id) ?? []) {
+						if (!isHere(rom, v.id)) continue;
+						const kept =
+							before.get(v.id) ??
+							(yield* Effect.tryPromise(() => at.client.romDetail(v.id)).pipe(
+								Effect.orElseSucceed(() => undefined),
+							));
+						if (kept) others.push(kept);
+					}
+					return others.length === 0 || own.here.has(rom.id) || isHere(rom)
+						? [rom, ...others]
+						: others;
+				}),
+			{ concurrency: DETAILS_AT_ONCE },
+		);
+		// Two games can name the same version; it is one entry.
+		return [...new Map(out.flat().map((x) => [x.id, x])).values()];
 	});
 
 export const scanRomm = (
@@ -136,6 +248,7 @@ export const scanRomm = (
 			candidates: [],
 			local: [...local],
 			skipped: [],
+			warnings: [],
 			lines: [],
 		};
 		for (const source of config.sources) {
@@ -145,6 +258,8 @@ export const scanRomm = (
 				continue;
 			}
 			const client = makeClient(r.base, r.token, fetchImpl);
+			const grouped = !source.allVersions;
+			const choice = choiceOf(source);
 			const fetched = yield* Effect.tryPromise({
 				try: async () => {
 					const version = await client.heartbeat().catch(() => "");
@@ -156,23 +271,38 @@ export const scanRomm = (
 								registry.find(p.fs_slug) !== undefined,
 						)
 						.map((p) => p.id);
-					return { version, roms: await client.roms(ids) };
+					const { list: listed, gone } = await listingOf(client, source);
+					return { version, roms: await listed(ids), listed, gone };
 				},
 				catch: (e) => e,
 			}).pipe(Effect.result);
 			let roms: ReadonlyArray<Rom>;
 			const noFiles = new Set<number>();
 			if (Result.isSuccess(fetched)) {
+				const { gone, listed } = fetched.success;
+				if (gone.length > 0) out.warnings.push(goneText(r.base, source, gone));
 				// A title on disk here needs no file list; one that is a single file neither. The rest
 				// ask for theirs once, and keep it until RomM says the title changed.
-				const onDisk = localCopies(fetched.success.roms, out.local, registry);
+				const own = linksOf(fetched.success.roms, out.local, registry, grouped);
 				const before = new Map(
 					((yield* cache.get).romm?.[r.key]?.roms ?? []).map((x) => [x.id, x]),
 				);
+				const rated = yield* withAgeRatings(
+					(platform) => listed([platform], true),
+					r.key,
+					fetched.success.roms,
+					before,
+				);
 				roms = yield* Effect.forEach(
-					yield* withAgeRatings(client, r.key, fetched.success.roms, before),
+					grouped
+						? yield* withDownloaded(rated, before, own, {
+								client,
+								root: r.root,
+								folder: folderOf(r.root),
+							})
+						: rated,
 					(rom) => {
-						if (onDisk.has(rom.id) || rom.has_simple_single_file === true) {
+						if (own.here.has(rom.id) || rom.has_simple_single_file === true) {
 							return Effect.succeed(rom);
 						}
 						const kept = before.get(rom.id);
@@ -197,6 +327,7 @@ export const scanRomm = (
 								at: Date.now(),
 								base: r.base,
 								roms: [...roms],
+								...(choice ? { choice } : {}),
 								...(fetched.success.version
 									? { version: fetched.success.version }
 									: {}),
@@ -206,7 +337,9 @@ export const scanRomm = (
 					.pipe(Effect.ignore);
 			} else {
 				const last = (yield* cache.get).romm?.[r.key];
-				roms = last?.roms ?? [];
+				// A list from before this choice can hold what is not chosen: nothing until RomM answers.
+				const usable = choice === "" || last?.choice === choice;
+				roms = usable ? (last?.roms ?? []) : [];
 				const error = String(fetched.failure);
 				yield* cache
 					.update((c) => ({
@@ -214,10 +347,10 @@ export const scanRomm = (
 						romm: {
 							...c.romm,
 							[r.key]: {
+								...last,
 								at: last?.at ?? 0,
 								base: r.base,
-								roms: [...roms],
-								...(last?.version ? { version: last.version } : {}),
+								roms: last?.roms ?? [],
 								error,
 								failedAt: Date.now(),
 							},
@@ -226,21 +359,27 @@ export const scanRomm = (
 					.pipe(Effect.ignore);
 				out.lines.push(
 					`romm ${r.base}: ${error} — ${
-						last
+						last && usable
 							? `listing the ${roms.length} titles it gave last time`
 							: "nothing listed yet"
 					}`,
 				);
 			}
-			const copies = localCopies(roms, out.local, registry);
+			const { of, here } = linksOf(roms, out.local, registry, grouped);
 			out.local = out.local.map((c) => {
-				const rom = roms.find((x) => copies.get(x.id) === c);
-				return rom
-					? { ...c, linked: { externalId: externalIdFor(r.key, rom.id) } }
+				const link = of.get(c);
+				return link
+					? {
+							...c,
+							linked: {
+								externalId: externalIdFor(r.key, link.romId),
+								...(link.extra ? { extra: true } : {}),
+							},
+						}
 					: c;
 			});
 			for (const rom of roms) {
-				if (noFiles.has(rom.id) && !copies.has(rom.id)) {
+				if (noFiles.has(rom.id) && !here.has(rom.id)) {
 					out.skipped.push({
 						external_id: externalIdFor(r.key, rom.id),
 						title: title(rom),
@@ -248,9 +387,7 @@ export const scanRomm = (
 					});
 				}
 			}
-			const listed = roms.filter(
-				(x) => !copies.has(x.id) && !noFiles.has(x.id),
-			);
+			const listed = roms.filter((x) => !here.has(x.id) && !noFiles.has(x.id));
 			// One listing per platform folder says which titles are downloaded.
 			const sizes = yield* sizesIn(folderOf(r.root), [
 				...new Set(listed.map((rom) => platformDir(rom, r.root))),

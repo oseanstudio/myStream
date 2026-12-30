@@ -67,6 +67,10 @@ bunx punktfunk-plugin-rom-manager preview    # the desired library (no host writ
 bunx punktfunk-plugin-rom-manager sync       # reconcile into the live library
 ```
 
+ROM Manager lists 20000 games at most; `"sync": { "maxEntries": 30000 }` lists more. The host takes
+64 MiB in one sync (an older one 16 MiB), room for about 20000 games with long descriptions. **Home**
+and **Games** say how many games are left out, and why when a sync didn't reach the library.
+
 On a Windows host a folder can be a mapped drive or a share (`Z:\roms`, `\\nas\games\roms`).
 Punktfunk opens it as the person signed in on the host, and games launch from it as you wrote
 it. While nobody is signed in there, or the share doesn't answer, its games stay listed as last
@@ -97,6 +101,21 @@ its own folders is listed once and plays from there.
     "libraryFolder": "/mnt/games/roms", "downloadFolder": "/mnt/games/romm" }
 ]
 ```
+
+**Games to list** on a server is the whole library, or the RomM collections and smart collections
+you check: a game in any of them is listed once. A collection deleted in RomM is left out and
+**Home** says so; with none of them left the server lists nothing, never the whole library. A
+server connected before this choice existed needs **Sign in again** once to read its collections.
+
+```jsonc
+"collections": [{ "kind": "collection", "id": 12 }, { "kind": "smart", "id": 3 }]
+```
+
+**Versions** of one game (other regions, revisions) are one entry: the version you marked as main
+in RomM, else the one RomM ranks best. **List every version** (`"allVersions": true` per server)
+lists each on its own; a game RomM hasn't matched always is. A version you already have stays
+listed: one in your own folder or in the download folder plays from there, and the main version
+isn't offered beside it. In the server's own library folder only one version per game is listed.
 
 **Updates and DLC** download with their game and go into the emulator the way it takes them:
 Ryujinx registers them, Cemu takes the title folder, RPCS3 installs the package. An emulator that
@@ -215,8 +234,8 @@ network, no fixtures duplicated per story.
 
 Two toolbar controls change what every story shows without editing it: **Theme** (dark/light — the
 console pins dark, but the light half of the palette is real and nothing else exercises it) and
-**Scenario** (`healthy` / `firstRun` / `serverAway` / `conflict` / `firmware` / `downloading`,
-overriding the story's own default).
+**Scenario** (`healthy` / `firstRun` / `serverAway` / `conflict` / `firmware` / `downloading` /
+`overLimit` / `collections`, overriding the story's own default).
 The **Viewport** control carries the widths that actually exist in the field — the plugin is an
 iframe inside the console, so its viewport is the console's content column, never the window.
 

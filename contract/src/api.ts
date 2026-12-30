@@ -9,6 +9,7 @@ import {
 	HttpApiGroup,
 	HttpApiSchema,
 } from "effect/http-api";
+import { RommCollection } from "./config.js";
 import { EngineStatus, SyncReport } from "./domain.js";
 import {
 	ActionFailed,
@@ -18,6 +19,7 @@ import {
 } from "./errors.js";
 import {
 	ActivityLine,
+	CollectionView,
 	GamesPage,
 	GameView,
 	HomeView,
@@ -58,6 +60,8 @@ export const SourcePatch = Schema.Struct({
 	downloadFolder: Schema.optional(Schema.NullOr(Schema.String)),
 	libraryFolder: Schema.optional(Schema.NullOr(Schema.String)),
 	saves: Schema.optional(Schema.Boolean),
+	allVersions: Schema.optional(Schema.Boolean),
+	collections: Schema.optional(Schema.Array(RommCollection)),
 	/** A client API token pasted in; never read back. */
 	token: Schema.optional(Schema.String),
 });
@@ -217,6 +221,13 @@ export const RomManagerApi = HttpApi.make("rom-manager")
 					params: id,
 					success: TestResult,
 					error: missing,
+				}),
+			)
+			.add(
+				HttpApiEndpoint.get("collections", "/api/sources/:id/collections", {
+					params: id,
+					success: Schema.Array(CollectionView),
+					error: [missing, failed],
 				}),
 			)
 			.add(

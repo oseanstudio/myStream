@@ -29,6 +29,7 @@ import {
 	type SourceView,
 	SyncFailed,
 	SyncInProgress,
+	type SyncReport,
 	type SystemView,
 } from "@rom-manager/contract";
 import { Effect, Layer, Queue, Stream } from "effect";
@@ -37,7 +38,12 @@ import { HttpApiBuilder } from "effect/http-api";
 import { effectiveLaunch } from "../domain/reconcile.js";
 import type { Registry } from "../domain/registry.js";
 import { romIdOf } from "../domain/romm/candidates.js";
-import { baseUrl, makeClient, serverKey } from "../domain/romm/client.js";
+import {
+	baseUrl,
+	makeClient,
+	RommError,
+	serverKey,
+} from "../domain/romm/client.js";
 import { layoutOf, missing, noSizes, sizesIn } from "../domain/romm/layout.js";
 import type { Activity } from "./activity.js";
 import type { CacheSchema } from "./cache.js";
@@ -169,6 +175,40 @@ export const folderNotices = (
 	return out;
 };
 
+/** What keeps titles out of the library: a failed sync, the entry limit, the scan's warnings. */
+export const libraryNotices = (
+	report: SyncReport,
+	failure: string | undefined,
+	/** A server is listed, so its collections can narrow the list. */
+	server = false,
+): Problem[] => [
+	...(failure
+		? [{ id: "sync", kind: "sync", text: failure, action: null, target: null }]
+		: []),
+	...(report.truncated > 0
+		? [
+				{
+					id: "limit",
+					kind: "limit",
+					text: `${report.truncated} game${report.truncated > 1 ? "s aren't" : " isn't"} listed — ROM Manager stops at ${report.included}. ${
+						server
+							? "Choose collections of a RomM server under Sources, or raise sync.maxEntries in the config file."
+							: "Raise sync.maxEntries in the config file, then sync."
+					}`,
+					action: server ? "Sources" : "Settings",
+					target: server ? "source:" : "settings",
+				},
+			]
+		: []),
+	...report.warnings.map((text) => ({
+		id: `scan:${text}`,
+		kind: "scan",
+		text,
+		action: null,
+		target: null,
+	})),
+];
+
 /** Which folder or server a title came from. */
 const sourceOf = (config: Config, externalId: string, dir: string): string => {
 	const ref = romIdOf(externalId);
@@ -217,6 +257,14 @@ export const makeApi = (
 		),
 	);
 	const resync = Effect.forkDetach(deps.sync.engine.reconfigure);
+	const notices = Effect.gen(function* () {
+		const { report } = yield* computed;
+		return libraryNotices(
+			report,
+			yield* deps.sync.failure,
+			(yield* config).sources.some((s) => s.enabled),
+		);
+	});
 
 	// ── Games ──
 
@@ -548,6 +596,8 @@ export const makeApi = (
 			downloadFolder: null,
 			libraryFolder: null,
 			saves: false,
+			allVersions: false,
+			collections: [],
 			freeBytes: null,
 			listedAt: nul(cache.lastSync?.at),
 			error: null,
@@ -594,6 +644,8 @@ export const makeApi = (
 				downloadFolder: nul(s.downloadFolder),
 				libraryFolder: nul(s.libraryFolder),
 				saves: s.saves,
+				allVersions: s.allVersions,
+				collections: s.collections,
 				freeBytes: nul(free[n]),
 				listedAt: seen?.at ? seen.at : null,
 				error:
@@ -630,7 +682,7 @@ export const makeApi = (
 	// ── Home ──
 
 	const problems = Effect.gen(function* () {
-		const out: Problem[] = [];
+		const out: Problem[] = [...(yield* notices)];
 		const cache = yield* deps.cache.get;
 		for (const x of Object.values(cache.conflicts ?? {})) {
 			out.push({
@@ -819,6 +871,7 @@ export const makeApi = (
 							a.name.localeCompare(b.name),
 						),
 						sources: [...new Set(all.map((r) => r.source))].filter(Boolean),
+						problems: yield* notices,
 					};
 				}),
 			)
@@ -970,8 +1023,12 @@ export const makeApi = (
 							if (v === null || v.trim() === "") delete next[k];
 							else next[k] = v.trim();
 						}
-						if (payload.enabled !== undefined) next.enabled = payload.enabled;
-						if (payload.saves !== undefined) next.saves = payload.saves;
+						for (const k of ["enabled", "saves", "allVersions"] as const) {
+							if (payload[k] !== undefined) next[k] = payload[k];
+						}
+						if (payload.collections?.length)
+							next.collections = payload.collections;
+						else if (payload.collections) delete next.collections;
 						if (payload.token !== undefined) {
 							next.token = payload.token.trim();
 							delete next.deviceId;
@@ -1077,6 +1134,24 @@ export const makeApi = (
 								version: version.success || null,
 								text: "RomM answers but didn't accept this host's sign-in. Sign in again.",
 							};
+				}),
+			)
+			.handle("collections", ({ params }) =>
+				Effect.gen(function* () {
+					const at = parseId(params.id);
+					const s =
+						at?.kind === "server" ? (yield* config).sources[at.n] : undefined;
+					const b = s ? baseUrl(s.url) : undefined;
+					if (!s || !b) return yield* Effect.fail(nothing("source"));
+					return yield* Effect.tryPromise({
+						try: () => makeClient(b, s.token).collections(),
+						catch: (e) =>
+							fail(
+								e instanceof RommError
+									? e.message
+									: `${b} didn't answer — ${String(e)}`,
+							),
+					});
 				}),
 			)
 			.handle("signIn", ({ params }) =>

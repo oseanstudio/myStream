@@ -5,6 +5,7 @@ import * as path from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { type FolderFs, localFolder } from "@punktfunk/plugin-kit";
+import type { CollectionView, RommCollection } from "@rom-manager/contract";
 import { Effect, Schema } from "effect";
 import { ageRatingsOf } from "./ratings.js";
 
@@ -71,6 +72,15 @@ export const Rom = Schema.Struct({
 	/** Read from the providers' data by `trimRom`; absent while RomM left that data out. */
 	age_ratings: maybe(Schema.Array(Schema.String)),
 	files: maybe(Schema.Array(RomFile)),
+	/** The other versions of the game on its platform, whether the list was grouped or not. */
+	sibling_roms: maybe(
+		Schema.Array(
+			Schema.Struct({
+				id: Schema.Number,
+				fs_name_no_ext: maybe(Schema.String),
+			}),
+		),
+	),
 });
 export type Rom = typeof Rom.Type;
 
@@ -174,6 +184,14 @@ export const RommState = Schema.Struct({
 export type RommState = typeof RommState.Type;
 const trimState = Schema.decodeUnknownSync(RommState);
 
+/** A collection as `/api/collections` and `/api/collections/smart` list it. */
+const RommCollectionRow = Schema.Struct({
+	id: Schema.Number,
+	name: Schema.String,
+	rom_count: maybe(Schema.Number),
+});
+const trimCollection = Schema.decodeUnknownSync(RommCollectionRow);
+
 /** The device-code sign-in RomM starts: show the code, let the person approve it in RomM. */
 export interface DeviceCode {
 	readonly device_code: string;
@@ -188,6 +206,7 @@ export const SCOPES = [
 	"me.read",
 	"roms.read",
 	"platforms.read",
+	"collections.read",
 	"firmware.read",
 	"assets.read",
 	"assets.write",
@@ -509,6 +528,35 @@ export const makeClient = (
 
 		platforms: () => json<RommPlatform[]>("/api/platforms"),
 
+		/** The collections and smart collections the account sees. */
+		collections: async (): Promise<CollectionView[]> => {
+			const list = async (kind: CollectionView["kind"], p: string) =>
+				(await json<unknown[]>(p)).map((row) => {
+					const { id, name, rom_count } = trimCollection(row);
+					return { kind, id, name, roms: rom_count ?? 0 };
+				});
+			try {
+				return [
+					...(await list("collection", "/api/collections")),
+					// A RomM without smart collections reads `smart` as an id.
+					...(await list("smart", "/api/collections/smart").catch((e) => {
+						if (e instanceof RommError && [404, 422].includes(e.status ?? 0))
+							return [];
+						throw e;
+					})),
+				];
+			} catch (e) {
+				// A sign-in from before ROM Manager asked for this right.
+				if (e instanceof RommError && e.status === 403) {
+					throw new RommError(
+						"This host's sign-in can't read RomM's collections. Sign in again under Sources.",
+						403,
+					);
+				}
+				throw e;
+			}
+		},
+
 		/** One ROM with its files. */
 		romDetail: async (id: number): Promise<Rom> =>
 			trimRom(await json<unknown>(`/api/roms/${id}`)),
@@ -533,10 +581,17 @@ export const makeClient = (
 		 * Every ROM on these platforms, without its files: a folder game lists thousands, and a
 		 * platform of them takes minutes to answer. `romDetail` has one title's files. The
 		 * providers' own data makes the answer many times longer, so it is asked for by name.
+		 * `grouped` lists a game once, as its main version, with the others in `sibling_roms`.
+		 * `collection` lists only what it holds. Look it up in `collections` first: a filter the
+		 * server can't apply may answer with the whole library.
 		 */
 		roms: async (
 			platformIds: ReadonlyArray<number>,
-			providerMetadata = false,
+			opts: {
+				providerMetadata?: boolean;
+				grouped?: boolean;
+				collection?: RommCollection;
+			} = {},
 		): Promise<Rom[]> => {
 			if (platformIds.length === 0) return [];
 			const out: Rom[] = [];
@@ -549,8 +604,17 @@ export const makeClient = (
 					with_files: "false",
 					with_char_index: "false",
 					with_rom_id_index: "false",
-					with_provider_metadata: String(providerMetadata),
+					with_provider_metadata: String(opts.providerMetadata === true),
+					...(opts.grouped ? { group_by_meta_id: "true" } : {}),
 				});
+				if (opts.collection) {
+					q.set(
+						opts.collection.kind === "smart"
+							? "smart_collection_id"
+							: "collection_id",
+						String(opts.collection.id),
+					);
+				}
 				for (const id of platformIds) q.append("platform_ids", String(id));
 				const page = await json<{ items?: unknown[]; total?: number | null }>(
 					`/api/roms?${q}`,

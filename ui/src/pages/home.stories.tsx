@@ -25,3 +25,5 @@ export const FirstRun: Story = { parameters: { scenario: "firstRun" } };
 export const ServerAway: Story = { parameters: { scenario: "serverAway" } };
 export const SaveConflict: Story = { parameters: { scenario: "conflict" } };
 export const MissingFirmware: Story = { parameters: { scenario: "firmware" } };
+/** Titles cut at the entry limit, and a sync the host turned down. */
+export const OverLimit: Story = { parameters: { scenario: "overLimit" } };

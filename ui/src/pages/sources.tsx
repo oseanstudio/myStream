@@ -3,12 +3,13 @@
 // the same way, under Accounts. A token never comes back to the page.
 
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
-import type { SourceView } from "@rom-manager/contract";
+import type { RommCollection, SourceView } from "@rom-manager/contract";
 import { ConfirmDialog } from "@unom/app-ui/confirm-dialog";
 import { SettingsRow } from "@unom/app-ui/settings";
 import { Badge } from "@unom/ui/badge";
 import { Button } from "@unom/ui/button";
 import Card from "@unom/ui/card";
+import { Checkbox } from "@unom/ui/form/checkbox";
 import { InputText } from "@unom/ui/form/input-text";
 import {
 	Select,
@@ -27,6 +28,7 @@ import { CommitInput } from "@/components/commit-input";
 import { Gate } from "@/components/gate";
 import {
 	addSource,
+	collectionsAtom,
 	patchSource,
 	platformsAtom,
 	removeSource,
@@ -328,6 +330,130 @@ const Accounts = ({ source }: { source: SourceView }) => {
 	);
 };
 
+const refOf = (c: RommCollection) => `${c.kind}:${c.id}`;
+
+/** The server's collections to check; saved together, so half a choice never syncs. */
+const CollectionList = ({ source }: { source: SourceView }) => {
+	const atom = collectionsAtom(source.id);
+	const result = useAtomValue(atom);
+	const retry = useAtomRefresh(atom);
+	const save = useAction(patchSource, "Couldn't save the collections.");
+	const saved = source.collections;
+	const [draft, setDraft] = useState([...saved]);
+	const dirty =
+		draft.map(refOf).sort().join() !== saved.map(refOf).sort().join();
+	return (
+		<Gate
+			result={result}
+			skeleton={<Skeleton className="h-32" />}
+			retry={retry}
+		>
+			{(there) => {
+				const known = new Set(there.map(refOf));
+				const gone = saved.filter((c) => !known.has(refOf(c)));
+				if (there.length + gone.length === 0)
+					return (
+						<p className="text-sm text-muted-foreground">
+							No collections on this server yet. Make one in RomM and it shows
+							here.
+						</p>
+					);
+				const rows = [...gone.map((c) => ({ ...c, roms: null })), ...there];
+				return (
+					<div className="space-y-2">
+						<ul className="max-h-96 divide-y divide-border overflow-y-auto rounded-md border border-border">
+							{rows.map(({ kind, id, name = `Collection ${id}`, roms }) => {
+								const ref = refOf({ kind, id });
+								return (
+									<li key={ref}>
+										<label className="flex flex-wrap items-center gap-2 px-3 py-2 text-sm">
+											<Checkbox
+												checked={draft.some((c) => refOf(c) === ref)}
+												onCheckedChange={(c) =>
+													setDraft((d) => [
+														...d.filter((x) => refOf(x) !== ref),
+														...(c === true ? [{ kind, id, name }] : []),
+													])
+												}
+											/>
+											<span className="font-medium">{name}</span>
+											{kind === "smart" && (
+												<Badge variant="outline" size="sm">
+													Smart
+												</Badge>
+											)}
+											<span className="text-muted-foreground">
+												{roms === null
+													? "No longer on the server"
+													: plural(roms, "ROM")}
+											</span>
+										</label>
+									</li>
+								);
+							})}
+						</ul>
+						<Button
+							size="sm"
+							disabled={!dirty || draft.length === 0}
+							onClick={() =>
+								void save({
+									params: { id: source.id },
+									payload: { collections: draft },
+								})
+							}
+						>
+							Save
+						</Button>
+					</div>
+				);
+			}}
+		</Gate>
+	);
+};
+
+/** What of the server is listed: all of it, or what the checked collections hold. */
+const Listed = ({ source }: { source: SourceView }) => {
+	const patch = useAction(patchSource, "Couldn't change what is listed.");
+	const chosen = source.collections.length > 0;
+	const [choosing, setChoosing] = useState(chosen);
+	return (
+		<>
+			<SettingsRow
+				label="Games to list"
+				description="Everything on the server, or only what the RomM collections you check hold."
+			>
+				<Select
+					value={choosing ? "chosen" : "all"}
+					onValueChange={(v) => {
+						setChoosing(v === "chosen");
+						if (v === "all" && chosen)
+							void patch({
+								params: { id: source.id },
+								payload: { collections: [] },
+							}).then((r) => {
+								if (!r) setChoosing(true);
+							});
+					}}
+				>
+					<SelectTrigger className="w-64" aria-label="Games to list">
+						<SelectValue />
+					</SelectTrigger>
+					<SelectContent>
+						<SelectItem value="all">Whole library</SelectItem>
+						<SelectItem value="chosen">Chosen collections</SelectItem>
+					</SelectContent>
+				</Select>
+			</SettingsRow>
+			{choosing && (
+				<CollectionList
+					key={source.collections.map(refOf).join()}
+					source={source}
+				/>
+			)}
+		</>
+	);
+};
+
 const ServerCard = ({ source }: { source: SourceView }) => {
 	const patch = useAction(patchSource, "Couldn't change the server.");
 	const start = useAction(signIn, "Couldn't start the sign-in.");
@@ -415,6 +541,21 @@ const ServerCard = ({ source }: { source: SourceView }) => {
 					value={source.libraryFolder}
 					onCommit={(libraryFolder) =>
 						void patch({ params: { id }, payload: { libraryFolder } })
+					}
+				/>
+			</SettingsRow>
+			{source.signedIn && <Listed key={source.name} source={source} />}
+			<SettingsRow
+				label="List every version"
+				description="Each region and revision on its own. Off lists a game once, as RomM's main version."
+			>
+				<Switch
+					checked={source.allVersions}
+					onCheckedChange={(c) =>
+						void patch({
+							params: { id },
+							payload: { allVersions: c === true },
+						})
 					}
 				/>
 			</SettingsRow>

@@ -37,6 +37,12 @@ export const platformsAtom = Api.query("systems", "platforms", {
 export const sourcesAtom = Api.query("sources", "list", {
 	reactivityKeys: LIVE,
 });
+export const collectionsAtom = Atom.family((id: string) =>
+	Api.query("sources", "collections", {
+		params: { id },
+		reactivityKeys: LIVE,
+	}),
+);
 export const settingsAtom = Api.query("settings", "get", {
 	reactivityKeys: LIVE,
 });

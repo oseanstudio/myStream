@@ -3,6 +3,7 @@ import { resolveConfig } from "@rom-manager/contract";
 import type { DetectedEmulator } from "../src/domain/emulators.js";
 import { computeDesired } from "../src/domain/reconcile.js";
 import type { RomCandidate } from "../src/domain/scanner.js";
+import { libraryNotices } from "../src/services/api.js";
 import { registryWith } from "./registry.js";
 
 const RA: DetectedEmulator = {
@@ -308,6 +309,39 @@ describe("computeDesired", () => {
 		]);
 		expect(entries.map((e) => e.external_id)).toEqual(["snes/A.sfc"]); // sorted, first kept
 		expect(report.truncated).toBe(1);
+		expect(
+			libraryNotices(report, undefined).map((p) => [p.text, p.target]),
+		).toEqual([
+			[
+				"1 game isn't listed — ROM Manager stops at 1. Raise sync.maxEntries in the config file, then sync.",
+				"settings",
+			],
+		]);
+		expect(libraryNotices(report, undefined, true)[0]).toMatchObject({
+			text: "1 game isn't listed — ROM Manager stops at 1. Choose collections of a RomM server under Sources, or raise sync.maxEntries in the config file.",
+			action: "Sources",
+		});
+	});
+
+	test("a warning titles share is one line with their number; a failed sync comes first", () => {
+		const extra = { emulator: "retroarch", extraArgs: "--verbose" };
+		const one = run({ gameOverrides: { "snes/A.sfc": extra } }, [
+			cand("A.sfc"),
+			cand("B.sfc"),
+		]);
+		expect(one.report.warnings).toEqual([
+			"A — extra arguments left out: RetroArch is started by the host, which takes none",
+		]);
+		const both = run({ platformLaunch: { snes: extra } }, [
+			cand("A.sfc"),
+			cand("B.sfc"),
+		]);
+		expect(
+			libraryNotices(both.report, "It failed.").map((p) => p.text),
+		).toEqual([
+			"It failed.",
+			"2 games — extra arguments left out: RetroArch is started by the host, which takes none",
+		]);
 	});
 });
 

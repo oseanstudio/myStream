@@ -23,3 +23,5 @@ export const Healthy: Story = {};
 export const Empty: Story = { parameters: { scenario: "firstRun" } };
 export const Downloading: Story = { parameters: { scenario: "downloading" } };
 export const SaveConflict: Story = { parameters: { scenario: "conflict" } };
+/** More titles than the entry limit: how many are left out stands above the grid. */
+export const OverLimit: Story = { parameters: { scenario: "overLimit" } };

@@ -2,19 +2,20 @@
 // The plugin is the only writer of `config.json`; the page changes it through the actions in
 // api.ts. Nothing here is `undefined` on the wire (see domain.ts's trap): absent is `null`.
 import { Schema } from "effect";
+import { RommCollection } from "./config.js";
 
 const Nullable = <S extends Schema.Top>(s: S) => Schema.NullOr(s);
 
 /** Something that needs the person, with the one thing to do about it. */
 export const Problem = Schema.Struct({
 	id: Schema.String,
-	/** `conflict`, `emulator`, `firmware`, `source`, `access`, `signin`, `scan`. */
+	/** `conflict`, `emulator`, `firmware`, `source`, `access`, `signin`, `scan`, `limit`, `sync`. */
 	kind: Schema.String,
 	/** One plain sentence. */
 	text: Schema.String,
 	/** The action's label, when there is one. */
 	action: Nullable(Schema.String),
-	/** What the action opens or does: `game:<id>`, `system:<id>`, `source:<id>`, `install:<system>:<emulator>`. */
+	/** What the action opens or does: `game:<id>`, `system:<id>`, `source:<id>`, `settings`, `install:<system>:<emulator>`. */
 	target: Nullable(Schema.String),
 });
 export type Problem = typeof Problem.Type;
@@ -53,6 +54,10 @@ export const SourceView = Schema.Struct({
 	downloadFolder: Nullable(Schema.String),
 	libraryFolder: Nullable(Schema.String),
 	saves: Schema.Boolean,
+	/** A server: each version of a game is listed, not one per game. */
+	allVersions: Schema.Boolean,
+	/** A server: the collections it lists from; empty is the whole library. */
+	collections: Schema.Array(RommCollection),
 	/** Games downloaded to this host, and their size. */
 	onHost: Schema.Number,
 	onHostBytes: Schema.Number,
@@ -79,6 +84,16 @@ export const SourceView = Schema.Struct({
 	),
 });
 export type SourceView = typeof SourceView.Type;
+
+/** A collection on a server, to choose from. */
+export const CollectionView = Schema.Struct({
+	kind: RommCollection.fields.kind,
+	id: Schema.Number,
+	name: Schema.String,
+	/** Every version counts here. */
+	roms: Schema.Number,
+});
+export type CollectionView = typeof CollectionView.Type;
 
 export const HomeView = Schema.Struct({
 	problems: Schema.Array(Problem),
@@ -127,6 +142,8 @@ export const GamesPage = Schema.Struct({
 		}),
 	),
 	sources: Schema.Array(Schema.String),
+	/** What keeps titles out of the library, as Home shows it too. */
+	problems: Schema.Array(Problem),
 });
 export type GamesPage = typeof GamesPage.Type;
 

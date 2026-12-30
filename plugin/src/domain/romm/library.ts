@@ -12,14 +12,17 @@ import { platformOfSlug } from "./candidates.js";
 
 /**
  * Local titles, less those a RomM server's library folder holds that no RomM title links to: what
- * the server does not list there (an update, a DLC folder) is no game.
+ * the server does not list there (an update, a DLC folder) is no game. A game's further versions
+ * there stay out too: that folder holds them all, and the server lists the game once.
  */
 export const listedOnly = (
 	local: ReadonlyArray<RomCandidate>,
 	fromLibrary: ReadonlyArray<RomRoot & { listed?: boolean }>,
 ): RomCandidate[] => {
 	const dirs = new Set(fromLibrary.filter((r) => r.listed).map((r) => r.dir));
-	return local.filter((c) => !dirs.has(c.rootDir) || c.linked !== undefined);
+	return local.filter(
+		(c) => !dirs.has(c.rootDir) || (c.linked && !c.linked.extra),
+	);
 };
 
 /**
