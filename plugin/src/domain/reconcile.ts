@@ -40,8 +40,9 @@ export interface SyncReport {
 	skipped: Skipped[];
 	/** Titles the operator explicitly excluded (per-game override) — surfaced so the UI can re-include. */
 	excluded: { external_id: string; title: string }[];
+	/** One sentence each; a warning several titles share is one, with their number. */
 	warnings: string[];
-	/** Entries dropped by the hard `maxEntries` cap. */
+	/** Entries dropped by the hard `maxEntries` cap; `included` is then that cap. */
 	truncated: number;
 	/** Included-entry count per platform. */
 	perPlatform: Record<string, number>;
@@ -255,7 +256,8 @@ export const computeDesired = (params: {
 		registry,
 	);
 	skipped.unshift(...(params.skipped ?? []));
-	const warnings: string[] = [];
+	/** Each launch warning, with the first title it is about and how many share it. */
+	const warned = new Map<string, { title: string; games: number }>();
 
 	const entries: ProviderEntry[] = [];
 	const perPlatform: Record<string, number> = {};
@@ -299,7 +301,11 @@ export const computeDesired = (params: {
 			});
 			continue;
 		}
-		for (const w of resolution.warnings) warnings.push(`${title}: ${w}`);
+		for (const w of resolution.warnings) {
+			const seen = warned.get(w);
+			if (seen) seen.games++;
+			else warned.set(w, { title, games: 1 });
+		}
 
 		// Built mutable, collected as the (readonly) wire type.
 		const entry: {
@@ -370,9 +376,6 @@ export const computeDesired = (params: {
 	if (entries.length > config.sync.maxEntries) {
 		truncated = entries.length - config.sync.maxEntries;
 		entries.length = config.sync.maxEntries;
-		warnings.push(
-			`entry count ${truncated + config.sync.maxEntries} exceeds maxEntries=${config.sync.maxEntries}; ${truncated} dropped`,
-		);
 	}
 
 	// Keep the two in lockstep past the cap: a command for a tile the host was never given would be
@@ -417,7 +420,9 @@ export const computeDesired = (params: {
 			included: entries.length,
 			skipped,
 			excluded,
-			warnings,
+			warnings: [...warned].map(
+				([w, x]) => `${x.games > 1 ? `${x.games} games` : x.title} — ${w}`,
+			),
 			truncated,
 			perPlatform,
 			overWarn: entries.length >= config.sync.warnEntries,

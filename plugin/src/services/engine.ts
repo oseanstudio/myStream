@@ -11,6 +11,7 @@ import {
 	type FolderFs,
 	folderFor,
 	HostClient,
+	HostRequestError,
 	type LastSync,
 	localFolder,
 	makeSyncEngine,
@@ -28,7 +29,15 @@ import {
 	resolveConfig,
 	type SyncReport,
 } from "@rom-manager/contract";
-import { Context, Duration, Effect, Layer, type Scope, Stream } from "effect";
+import {
+	Cause,
+	Context,
+	Duration,
+	Effect,
+	Layer,
+	type Scope,
+	Stream,
+} from "effect";
 import { currentOs } from "../domain/quote.js";
 import { computeDesired, effectiveLaunch } from "../domain/reconcile.js";
 import { makeRegistry, type Registry } from "../domain/registry.js";
@@ -53,6 +62,16 @@ export const PROVIDER_ID = "rom-manager";
 export const overLimit = (outcome: string) =>
 	outcome.startsWith("refused:") && outcome.endsWith("_limit");
 
+/** Why a sync didn't reach the library, for the page: `games` were sent. */
+export const syncFailure = (e: unknown, games?: number): string => {
+	const cause = e instanceof HostRequestError ? e.cause : e;
+	if ((cause as { status?: unknown } | null)?.status === 413) {
+		return `The library didn't sync — ${games} games are more than this host takes at once. Update Punktfunk on the host, or lower sync.maxEntries in the config file.`;
+	}
+	const why = cause instanceof Error ? cause.message : String(cause);
+	return `The library didn't sync — ${why.replace(/\.$/, "")}. Your games stay as they were until a sync gets through.`;
+};
+
 export interface Computed {
 	readonly entries: ReadonlyArray<ProviderEntry>;
 	readonly report: SyncReport;
@@ -70,6 +89,8 @@ export interface RomSyncService {
 	readonly engine: SyncEngine<SyncReport>;
 	/** The last compute's entries, report and titles; a compute when there is none yet. */
 	readonly preview: Effect.Effect<Computed, unknown>;
+	/** Why the last sync didn't reach the library; `undefined` once one did. */
+	readonly failure: Effect.Effect<string | undefined>;
 	/** The host's answer for each folder this plugin asked to reach, by folder as configured. */
 	readonly access: Effect.Effect<Record<string, string>>;
 	/** The way to a path under a configured folder: the host's for a network folder. */
@@ -337,6 +358,13 @@ function make(): Effect.Effect<
 		let links: Record<string, { remote: string; dir: string }> = {};
 		let last: Computed | undefined;
 		let unread: Record<string, Unread> = {};
+		// The kit only logs a failed sync that no person asked for: kept here for the page.
+		let failure: string | undefined;
+		const noteFailure = (games?: number) => (cause: Cause.Cause<unknown>) =>
+			Effect.sync(() => {
+				if (!Cause.hasInterruptsOnly(cause))
+					failure = syncFailure(Cause.squash(cause), games);
+			});
 		const texts = new Map<string, { stamp: string; text: string }>();
 
 		const compute = Effect.gen(function* () {
@@ -412,8 +440,10 @@ function make(): Effect.Effect<
 				report: result.report,
 				titles: result.titles,
 			};
+			// An apply that fails says so again; one the fingerprint skips has nothing to say.
+			failure = undefined;
 			return { entries: result.entries, report: result.report };
-		});
+		}).pipe(Effect.tapCause(noteFailure()));
 
 		const engine = yield* makeSyncEngine<
 			SyncReport,
@@ -433,6 +463,7 @@ function make(): Effect.Effect<
 							}))
 							.pipe(Effect.ignore),
 					),
+					Effect.tapCause(noteFailure(entries.length)),
 					Effect.asVoid,
 				),
 			fingerprint: (entries) =>
@@ -492,6 +523,7 @@ function make(): Effect.Effect<
 					? Effect.succeed(last)
 					: compute.pipe(Effect.map(() => last as Computed)),
 			),
+			failure: Effect.sync(() => failure),
 			access: Effect.sync(() =>
 				Object.fromEntries(
 					[...access].map(([dir, a]) => [dir, a.outcome.outcome]),

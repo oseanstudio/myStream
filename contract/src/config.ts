@@ -67,8 +67,12 @@ export const SyncOptions = Schema.Struct({
 		"Europe",
 		"Japan",
 	]),
-	warnEntries: withDefault(Schema.Number, 2000),
-	maxEntries: withDefault(Schema.Number, 5000),
+	warnEntries: withDefault(Schema.Number, 8000),
+	/**
+	 * Titles listed at most. The host takes 64 MiB in one reconcile, and an entry with its
+	 * description and art is about 2.4 KB at the 95th percentile.
+	 */
+	maxEntries: withDefault(Schema.Number, 20_000),
 });
 export type SyncOptions = typeof SyncOptions.Type;
 

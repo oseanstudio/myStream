@@ -151,6 +151,7 @@ export const mockHttpClientLayer = (
 							a.name.localeCompare(b.name),
 						),
 						sources: [...new Set(w.games.map((g) => g.source))],
+						problems: w.notices,
 					});
 				}
 				const gm = m(/^\/api\/games\/(.+)$/);

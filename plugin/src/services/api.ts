@@ -29,6 +29,7 @@ import {
 	type SourceView,
 	SyncFailed,
 	SyncInProgress,
+	type SyncReport,
 	type SystemView,
 } from "@rom-manager/contract";
 import { Effect, Layer, Queue, Stream } from "effect";
@@ -169,6 +170,34 @@ export const folderNotices = (
 	return out;
 };
 
+/** What keeps titles out of the library: a failed sync, the entry limit, the scan's warnings. */
+export const libraryNotices = (
+	report: SyncReport,
+	failure: string | undefined,
+): Problem[] => [
+	...(failure
+		? [{ id: "sync", kind: "sync", text: failure, action: null, target: null }]
+		: []),
+	...(report.truncated > 0
+		? [
+				{
+					id: "limit",
+					kind: "limit",
+					text: `${report.truncated} game${report.truncated > 1 ? "s aren't" : " isn't"} listed — ROM Manager stops at ${report.included}. Raise sync.maxEntries in the config file, then sync.`,
+					action: "Settings",
+					target: "settings",
+				},
+			]
+		: []),
+	...report.warnings.map((text) => ({
+		id: `scan:${text}`,
+		kind: "scan",
+		text,
+		action: null,
+		target: null,
+	})),
+];
+
 /** Which folder or server a title came from. */
 const sourceOf = (config: Config, externalId: string, dir: string): string => {
 	const ref = romIdOf(externalId);
@@ -217,6 +246,10 @@ export const makeApi = (
 		),
 	);
 	const resync = Effect.forkDetach(deps.sync.engine.reconfigure);
+	const notices = Effect.gen(function* () {
+		const { report } = yield* computed;
+		return libraryNotices(report, yield* deps.sync.failure);
+	});
 
 	// ── Games ──
 
@@ -630,7 +663,7 @@ export const makeApi = (
 	// ── Home ──
 
 	const problems = Effect.gen(function* () {
-		const out: Problem[] = [];
+		const out: Problem[] = [...(yield* notices)];
 		const cache = yield* deps.cache.get;
 		for (const x of Object.values(cache.conflicts ?? {})) {
 			out.push({
@@ -819,6 +852,7 @@ export const makeApi = (
 							a.name.localeCompare(b.name),
 						),
 						sources: [...new Set(all.map((r) => r.source))].filter(Boolean),
+						problems: yield* notices,
 					};
 				}),
 			)

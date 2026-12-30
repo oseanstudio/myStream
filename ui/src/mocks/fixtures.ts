@@ -34,6 +34,8 @@ export interface World {
 	choices: Record<string, { emulator?: string; extraArgs?: string }>;
 	saves: Record<string, GameView["saves"]>;
 	lastSync: number | null;
+	/** What keeps titles out of the library, on Home and above the games. */
+	notices: Problem[];
 }
 
 const source = (
@@ -372,6 +374,7 @@ const healthy = (): World => {
 				: {}),
 		},
 		lastSync: min(2),
+		notices: [],
 	};
 };
 
@@ -428,6 +431,24 @@ export const worldFor = (scenario: Scenario): World => {
 					: g,
 			);
 			return w;
+		case "overLimit":
+			w.notices = [
+				{
+					id: "sync",
+					kind: "sync",
+					text: "The library didn't sync — 20000 games are more than this host takes at once. Update Punktfunk on the host, or lower sync.maxEntries in the config file.",
+					action: null,
+					target: null,
+				},
+				{
+					id: "limit",
+					kind: "limit",
+					text: "3482 games aren't listed — ROM Manager stops at 20000. Raise sync.maxEntries in the config file, then sync.",
+					action: "Settings",
+					target: "settings",
+				},
+			];
+			return w;
 		default:
 			return w;
 	}
@@ -435,7 +456,7 @@ export const worldFor = (scenario: Scenario): World => {
 
 /** Home's problems, as the plugin derives them. */
 export const problemsOf = (w: World): Problem[] => {
-	const out: Problem[] = [];
+	const out: Problem[] = [...w.notices];
 	for (const g of w.games) {
 		for (const s of w.saves[g.id] ?? []) {
 			if (s.conflict)

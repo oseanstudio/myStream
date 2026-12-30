@@ -89,6 +89,7 @@ const stubDeps = (raw: RawConfig = {}, profiles: unknown = []) => {
 				},
 			},
 		}),
+		failure: Effect.succeed(undefined),
 		access: Effect.succeed({ "/roms/snes": "pending" }),
 		folderOf: () => localFolder(),
 		unread: Effect.succeed({}),

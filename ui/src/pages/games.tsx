@@ -20,6 +20,7 @@ import { AsyncResult } from "effect/reactivity";
 import { Gamepad2, Search } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Gate } from "@/components/gate";
+import { ProblemList } from "@/components/problem-list";
 import { type GamesFilter, gamesAtom, sourcesAtom } from "@/data/atoms";
 import { bytes } from "@/lib/format";
 import { gameRoute, type PageProps } from "@/routes";
@@ -211,6 +212,11 @@ export const GamesPage = ({ navigate }: PageProps) => {
 					items={STATES}
 				/>
 			</div>
+			{last.current && last.current.problems.length > 0 && (
+				<Card>
+					<ProblemList problems={last.current.problems} navigate={navigate} />
+				</Card>
+			)}
 			<Gate result={shown} skeleton={<GridSkeleton />} retry={retry}>
 				{(page) =>
 					page.items.length === 0 ? (

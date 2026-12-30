@@ -67,6 +67,10 @@ bunx punktfunk-plugin-rom-manager preview    # the desired library (no host writ
 bunx punktfunk-plugin-rom-manager sync       # reconcile into the live library
 ```
 
+ROM Manager lists 20000 games at most; `"sync": { "maxEntries": 30000 }` lists more. The host takes
+64 MiB in one sync (an older one 16 MiB), room for about 20000 games with long descriptions. **Home**
+and **Games** say how many games are left out, and why when a sync didn't reach the library.
+
 On a Windows host a folder can be a mapped drive or a share (`Z:\roms`, `\\nas\games\roms`).
 Punktfunk opens it as the person signed in on the host, and games launch from it as you wrote
 it. While nobody is signed in there, or the share doesn't answer, its games stay listed as last
@@ -215,8 +219,8 @@ network, no fixtures duplicated per story.
 
 Two toolbar controls change what every story shows without editing it: **Theme** (dark/light — the
 console pins dark, but the light half of the palette is real and nothing else exercises it) and
-**Scenario** (`healthy` / `firstRun` / `serverAway` / `conflict` / `firmware` / `downloading`,
-overriding the story's own default).
+**Scenario** (`healthy` / `firstRun` / `serverAway` / `conflict` / `firmware` / `downloading` /
+`overLimit`, overriding the story's own default).
 The **Viewport** control carries the widths that actually exist in the field — the plugin is an
 iframe inside the console, so its viewport is the console's content column, never the window.
 

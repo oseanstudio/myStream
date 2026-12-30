@@ -8,13 +8,13 @@ const Nullable = <S extends Schema.Top>(s: S) => Schema.NullOr(s);
 /** Something that needs the person, with the one thing to do about it. */
 export const Problem = Schema.Struct({
 	id: Schema.String,
-	/** `conflict`, `emulator`, `firmware`, `source`, `access`, `signin`, `scan`. */
+	/** `conflict`, `emulator`, `firmware`, `source`, `access`, `signin`, `scan`, `limit`, `sync`. */
 	kind: Schema.String,
 	/** One plain sentence. */
 	text: Schema.String,
 	/** The action's label, when there is one. */
 	action: Nullable(Schema.String),
-	/** What the action opens or does: `game:<id>`, `system:<id>`, `source:<id>`, `install:<system>:<emulator>`. */
+	/** What the action opens or does: `game:<id>`, `system:<id>`, `source:<id>`, `settings`, `install:<system>:<emulator>`. */
 	target: Nullable(Schema.String),
 });
 export type Problem = typeof Problem.Type;
@@ -127,6 +127,8 @@ export const GamesPage = Schema.Struct({
 		}),
 	),
 	sources: Schema.Array(Schema.String),
+	/** What keeps titles out of the library, as Home shows it too. */
+	problems: Schema.Array(Problem),
 });
 export type GamesPage = typeof GamesPage.Type;
 
