@@ -213,3 +213,8 @@
 	url = https://git.unom.io/unom/translate.git
 	branch = main
 	shallow = true
+[submodule "plugins/punktfunk-menu-sounds"]
+	path = plugins/punktfunk-menu-sounds
+	url = https://git.unom.io/unom/punktfunk-menu-sounds.git
+	branch = main
+	shallow = true

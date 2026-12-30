@@ -42,6 +42,13 @@
     "status": "upstream link"
   },
   {
+    "name": "punktfunk-menu-sounds",
+    "upstream": "https://git.unom.io/unom/punktfunk-menu-sounds.git",
+    "branch": "main",
+    "revision": "6457ce1b0ce69d91067293dd1b729a1ffa0a9d8a",
+    "status": "upstream link"
+  },
+  {
     "name": "punktfunk-plugin-amazon",
     "upstream": "https://git.unom.io/unom/punktfunk-plugin-amazon.git",
     "branch": "main",
@@ -135,7 +142,7 @@
     "name": "punktfunk-plugin-index",
     "upstream": "https://git.unom.io/unom/punktfunk-plugin-index.git",
     "branch": "main",
-    "revision": "90eaac42ffd7b9ef45bf08c45df52e6dec967295",
+    "revision": "de04ad6ca35afaed79a6c2a3455a26c893eb073a",
     "status": "upstream link"
   },
   {
@@ -184,7 +191,7 @@
     "name": "punktfunk-plugin-rom-manager",
     "upstream": "https://git.unom.io/unom/punktfunk-plugin-rom-manager.git",
     "branch": "main",
-    "revision": "d913e987acbe8bea7eaa3272cb580df0487a6b4c",
+    "revision": "5ac62949c1bbf3883a3c105ccf413d6fb544a6f7",
     "status": "mirror"
   },
   {
@@ -212,7 +219,7 @@
     "name": "punktfunk-plugin-steam",
     "upstream": "https://git.unom.io/unom/punktfunk-plugin-steam.git",
     "branch": "main",
-    "revision": "08a773fc612600d0f3c64e70781ff639bfb2a92c",
+    "revision": "69d4745120ad58de79a4dd782a0b36c944703580",
     "status": "mirror"
   },
   {
