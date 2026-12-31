@@ -10,7 +10,7 @@
 //! node's rectangle lies in the content of the scroll around it, so scrolling moves no
 //! rectangle and needs no layout.
 
-use super::flight::Flights;
+use super::flight::{Flights, Lends};
 use super::motion::{laid_out, Absent, Enter, Motion, Moved, Moves, Numbers, Recoil, To};
 use super::move_children::Noted;
 use super::places::Places;
@@ -413,9 +413,10 @@ pub(crate) enum Attr {
     /// A gesture has it this far in, 0–1, for as long as it lasts: it neither comes nor leaves by
     /// itself. After that it goes on from there, in, or out where it is not [`Attr::Shown`] any more.
     Held(Option<f64>),
-    /// It is the node with this [`Attr::Id`], lifted out of its place, and as large as that one. As it
-    /// comes it sets out from where that one stands, as it leaves it goes back there, and until it is
-    /// gone that one is not drawn. How it comes and leaves ([`Enter::From`]) says how fast.
+    /// It is the node with this [`Attr::Id`], lifted out of its place. As it comes it sets out from where
+    /// that one stands and as large as that, as it leaves it goes back there, and until it is gone that
+    /// one is not drawn. How it comes and leaves ([`Enter::From`]) says how fast. The focus plate does not
+    /// follow it: it draws its own ([`super::Painter::ground`]).
     Lifts(Option<String>),
     Recoil(Option<Recoil>),
     /// What it holds goes along as one row. A value given to it or to what it holds is on its way
@@ -489,6 +490,13 @@ pub(crate) enum Attr {
     /// The key of the picture that stands in this node's place, for what belongs to that picture: its
     /// shadow, its edge, the words on it. While the picture flies, this shows as far as it is there.
     LandsWith(Option<String>),
+    /// The words of a title that fly from page to page ([`Attr::FliesAs`]) do not pass over it: where their
+    /// straight way would, they fade out in the one page and in on the other.
+    KeepsClear(bool),
+    /// The painter has the name and the line of a title among other things, and the shade on its picture. It
+    /// leaves out what of those is in the air ([`super::Look::lent`]): another node keeps the place of each
+    /// ([`Attr::FliesAs`]).
+    Lends(Option<Lends>),
 }
 
 pub(super) struct Node {
@@ -540,6 +548,10 @@ pub(super) struct Node {
     pub(super) flies_as: Option<String>,
     /// [`Attr::LandsWith`]
     pub(super) lands_with: Option<String>,
+    /// [`Attr::KeepsClear`]
+    pub(super) keeps_clear: bool,
+    /// [`Attr::Lends`]
+    pub(super) lends: Option<Lends>,
     /// [`Attr::Aims`]
     pub(super) aims: bool,
     /// [`Attr::Whole`]
@@ -1080,6 +1092,8 @@ pub(super) fn leaf(nodes: &mut TaffyTree<Node>, kind: Kind) -> NodeId {
         crossfades: false,
         flies_as: None,
         lands_with: None,
+        keeps_clear: false,
+        lends: None,
         aims: false,
         whole: None,
         modal: false,
@@ -1187,11 +1201,16 @@ impl Tree {
     }
 
     /// Removes `node` and all it holds. What in it has a way out ([`Attr::Exit`]) and is in view
-    /// leaves first, in the place where it was, and the rest of the tree closes up at once.
+    /// leaves first, in the place where it was, and the rest of the tree closes up at once. A focus plate
+    /// in it goes with it where neither is in view, as on a tray that has not risen yet.
     pub(crate) fn remove(&mut self, node: NodeId) {
         self.note_around(node);
         self.work.edits += 1;
         self.touched();
+        let plate = (self.under_plate()).filter(|on| self.up(*on).any(|n| n == node));
+        if plate.is_some_and(|on| !self.in_view(on)) {
+            self.plate.hide();
+        }
         if self.up(node).any(|n| self.node(n).gone()) || !self.see_out(node) {
             return self.forget(node);
         }
@@ -1508,6 +1527,8 @@ impl Tree {
             Attr::Crossfades(on) => self.node_mut(node).crossfades = on,
             Attr::FliesAs(key) => self.node_mut(node).flies_as = key,
             Attr::LandsWith(key) => self.node_mut(node).lands_with = key,
+            Attr::KeepsClear(on) => self.node_mut(node).keeps_clear = on,
+            Attr::Lends(keys) => self.node_mut(node).lends = keys,
             Attr::Style(style) => self.reword(node, |s, _| *s = style),
             Attr::Tone(tone) => self.reword(node, |_, t| *t = tone),
         }
@@ -2273,7 +2294,12 @@ impl Tree {
     /// shrinks with what is left to scroll, so that a list is sharp at its start and at its end.
     pub(crate) fn trays(&self) -> (f32, f32) {
         let RunsOn { over, past, leads } = self.runs_on();
-        (over[0] + leads[0] * past[0], over[1] + leads[1] * past[1])
+        // A modal node has the bottom to itself.
+        let free = 1.0 - self.covered() as f32;
+        (
+            over[0] + leads[0] * past[0],
+            over[1] * free + leads[1] * past[1],
+        )
     }
 
     /// How far the shell's trays reach in at the most over the two ends of `list`, past what stands over
@@ -2310,7 +2336,7 @@ impl Tree {
         deep
     }
 
-    /// What of the tree runs on under the shell's trays. A modal node has the bottom to itself.
+    /// What of the tree runs on under the shell's trays.
     pub(crate) fn runs_on(&self) -> RunsOn {
         let list = self
             .scrolls()
@@ -2325,9 +2351,8 @@ impl Tree {
         let free = 1.0 - self.covered() as f32;
         let run_up = under * self.scale() as f32;
         let past = |left: f32| (left / run_up.max(1.0)).clamp(0.0, 1.0) * free;
-        let [above, below] = self.over(*list);
         RunsOn {
-            over: [above, below * free],
+            over: self.over(*list),
             past: [past(offset), past(max - offset)],
             leads: self.leads(*list),
         }

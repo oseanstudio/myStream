@@ -221,7 +221,13 @@ impl Framed {
             wide: self.wide.as_ref().map(|w| w.picture.clone()),
             corners: corners(self.large),
             off: self.off,
+            shade: self.open && self.shades(),
         }
+    }
+
+    /// Its name in type stands on its wide picture.
+    fn shades(&self) -> bool {
+        matches!(&self.wide, Some(w) if w.name == Named::Set)
     }
 
     /// How much of a frame with something in it there is.
@@ -304,14 +310,6 @@ impl Framed {
                 }
             }
             Some(Named::Set) => {
-                let mut shade = shaded();
-                let ends = (Point::new(0.0, rect.top), Point::new(0.0, rect.bottom));
-                let colors = NAME_SHADE.map(|c| Color4f {
-                    a: c.a * ui.opacity,
-                    ..c
-                });
-                shade.set_shader(ramp(ends, &colors, Some(&[SHADE_FROM, 1.0])));
-                canvas.draw_rect(rect, &shade);
                 let light = ui.on_dark();
                 let ink = light.as_ref().unwrap_or(ui).ink(Tone::FULL);
                 let room = f64::from(rect.width() - 2.0 * pad);
@@ -322,7 +320,8 @@ impl Framed {
         }
     }
 
-    /// The name and the facts under it, `shown` of their strength. Without the name the facts are as low.
+    /// The name and the facts under it, `shown` of their strength, without what of them is `lent`
+    /// ([`Look::lent`]). Without the name the facts are as low.
     #[allow(clippy::too_many_arguments)]
     fn words_below(
         &self,
@@ -331,6 +330,7 @@ impl Framed {
         fonts: &Fonts,
         rect: Rect,
         shown: f32,
+        lent: [bool; 3],
         at: Stage,
         k: f64,
     ) {
@@ -340,7 +340,7 @@ impl Framed {
         let ([closed, open], [named, _]) = (at.words(shown), at.named());
         if closed > 0.0 {
             let ui = &ui.dim(closed);
-            if named > 0.0 {
+            if named > 0.0 && !lent[0] {
                 let name = fonts.at(Type::STRONG, k);
                 let base = top + high(Type::STRONG) / 2.0 + name.size() * HALF_CAP;
                 let ink = ui.dim(named).ink(Tone::FULL);
@@ -349,9 +349,11 @@ impl Framed {
             let next = top + high(Type::STRONG) + space::LINE_GAP * k;
             let at = (x, next + high(Type::FINE) / 2.0);
             let ink = ui.ink(Tone::SECOND);
-            draw_facts(canvas, fonts, &self.facts, Type::FINE, ink, at, room, k);
+            if !lent[1] {
+                draw_facts(canvas, fonts, &self.facts, Type::FINE, ink, at, room, k);
+            }
         }
-        if open > 0.0 {
+        if open > 0.0 && !lent[1] {
             let ui = &ui.dim(open);
             let at = (x, top + high(Type::BODY) / 2.0);
             let ink = ui.ink(Tone::SECOND);
@@ -419,6 +421,8 @@ pub(crate) struct Picture {
     /// Its corner, design units: closed and open.
     pub(crate) corners: [f64; 2],
     pub(crate) off: bool,
+    /// A name in type stands on it ([`name_shade`]).
+    pub(crate) shade: bool,
 }
 
 impl Picture {
@@ -429,8 +433,31 @@ impl Picture {
             wide: None,
             corners: [0.0; 2],
             off: false,
+            shade: false,
         }
     }
+
+    /// The shade under its name, on the way from page to page: [`Over`] has it everywhere else.
+    pub(crate) fn shade_aloft(&self, canvas: &Canvas, ui: &Frame, rect: Rect, k: f64) {
+        if self.shade {
+            canvas.save();
+            canvas.clip_rrect(rounded(rect, self.corners, 1.0, k), None, true);
+            name_shade(canvas, ui, rect);
+            canvas.restore();
+        }
+    }
+}
+
+/// A name in type stands on the foot of the picture in `rect`, which is darker there.
+fn name_shade(canvas: &Canvas, ui: &Frame, rect: Rect) {
+    let mut shade = shaded();
+    let ends = (Point::new(0.0, rect.top), Point::new(0.0, rect.bottom));
+    let colors = NAME_SHADE.map(|c| Color4f {
+        a: c.a * ui.opacity,
+        ..c
+    });
+    shade.set_shader(ramp(ends, &colors, Some(&[SHADE_FROM, 1.0])));
+    canvas.draw_rect(rect, &shade);
 }
 
 #[cfg(test)]
@@ -509,9 +536,15 @@ impl Painter for Over {
         let rr = rounded(rect, corners(framed.large), at.open, k);
         let named = at.words(1.0)[1];
         if named > 0.0 {
+            let ui = &ui.dim(named);
             canvas.save();
             canvas.clip_rrect(rr, None, true);
-            framed.name_on_picture(canvas, &ui.dim(named), fonts, rect, at.logo, k);
+            if framed.shades() && !look.lent[2] {
+                name_shade(canvas, ui, rect);
+            }
+            if !look.lent[0] {
+                framed.name_on_picture(canvas, ui, fonts, rect, at.logo, k);
+            }
             canvas.restore();
         }
         let there = framed.there(at);
@@ -527,7 +560,7 @@ impl Painter for Over {
             Words::Focus => look.focus as f32,
             Words::Always => 1.0,
         };
-        framed.words_below(canvas, ui, fonts, rect, shown, at, k);
+        framed.words_below(canvas, ui, fonts, rect, shown, look.lent, at, k);
     }
 }
 
@@ -611,10 +644,30 @@ fn edge(ui: &Frame) -> [f32; 2] {
 }
 
 /// The layout may give a line a hair less than it asked for, px.
-const HAIR: f64 = 0.5;
+pub(crate) const HAIR: f64 = 0.5;
 
-/// `facts` in one line from `at`, its left end and its middle, with a dot between each two. In less
-/// `room`, px, the last ones go first, each as a whole, and the first one is cut.
+/// The leading `facts` that `fit` together, each as a whole and in their order. A line of facts has those
+/// and leaves out the rest: a fact is never cut.
+pub(crate) fn leading(facts: &[String], fit: impl Fn(&[String]) -> bool) -> &[String] {
+    let most = (1..=facts.len()).rev().find(|n| fit(&facts[..*n]));
+    &facts[..most.unwrap_or(0)]
+}
+
+/// The [`leading`] ones that [`draw_facts`] has in `room` px.
+pub(crate) fn drawn_facts<'f>(
+    fonts: &Fonts,
+    facts: &'f [String],
+    style: Type,
+    room: f64,
+    k: f64,
+) -> &'f [String] {
+    leading(facts, |some| {
+        facts_width(fonts, some, style, k) <= room + HAIR
+    })
+}
+
+/// `facts` in one line from `at`, its left end and its middle, with a dot between each two: the
+/// [`leading`] ones that `room` px hold.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_facts(
     canvas: &Canvas,
@@ -626,26 +679,22 @@ pub(crate) fn draw_facts(
     room: f64,
     k: f64,
 ) {
+    let facts = drawn_facts(fonts, facts, style, room, k);
     let style = fonts.at(style, k);
     let (gap, dot) = (space::FACT_GAP * k, size::FACT_DOT * k);
     let base = at.1 + style.size() * HALF_CAP;
-    let end = at.0 + room;
     let mut x = at.0;
     for (i, fact) in facts.iter().enumerate() {
         if i > 0 {
-            let next = x + 2.0 * gap + dot;
-            if next + f64::from(style.measure(fact)) > end + HAIR {
-                return;
-            }
             let mark = Color4f {
                 a: ink.a * DOT,
                 ..ink
             };
             let mid = ((x + gap + dot / 2.0) as f32, at.1 as f32);
             canvas.draw_circle(mid, (dot / 2.0) as f32, &fill(mark));
-            x = next;
+            x += 2.0 * gap + dot;
         }
-        style.draw_clipped(canvas, fact, x, base, ink, end + HAIR - x);
+        style.draw(canvas, fact, x, base, ink);
         x += f64::from(style.measure(fact));
     }
 }

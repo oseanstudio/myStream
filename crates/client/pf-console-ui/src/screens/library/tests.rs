@@ -484,6 +484,35 @@ fn the_pills_at_the_right_open_a_sheet_of_their_choices() {
     assert_eq!(bed.spoken().as_deref(), Some("Age rating, Up to PEGI 3"));
 }
 
+/// The pill of the order says a word that stands before a value. The sheet that it opens, and the sheet of
+/// all choices, have the title of a list of orders. French has two words for these.
+#[test]
+fn the_pill_of_the_order_has_a_word_of_its_own() {
+    pf_l10n::with_language("fr", || {
+        let (pill, title) = (c::lib_sort_chip().to_owned(), c::lib_sort().to_owned());
+        let mut bed = tab(LibraryView::Grid);
+        let words = bed.words();
+        assert!(
+            words.contains(&pill) && !words.contains(&title),
+            "{words:?}"
+        );
+        bed.pill("\0sort");
+        let spoken = bed.spoken().expect("it has focus");
+        assert!(spoken.starts_with(&format!("{pill}, ")), "{spoken}");
+        for choice in [Choice::Sort, Choice::All] {
+            bed.tell(Msg::Sheet(choice));
+            bed.settle();
+            assert!(
+                bed.words().contains(&title),
+                "{choice:?}: {:?}",
+                bed.words()
+            );
+            bed.tell(Msg::Shut);
+            bed.settle();
+        }
+    });
+}
+
 /// The age limit goes along into a collection, and over all filters. One that leaves nothing says which,
 /// and can be lifted from its pill. Without a rated title there is no pill, and no limit applies.
 #[test]
@@ -671,14 +700,23 @@ fn view_and_the_triggers_do_nothing_where_the_legend_has_none() {
 /// A key that the device does not hand on is named neither in the legend nor in the search.
 #[test]
 fn a_key_the_device_keeps_is_not_named() {
-    use crate::platform::Platform;
-    for (platform, view, triggers) in [
-        (Platform::Desktop, true, true),
-        (Platform::Ps5, false, true),
-        (Platform::WebOS, false, false),
+    use crate::platform::{Platform, PlatformFacts};
+    static NEITHER: PlatformFacts = PlatformFacts {
+        pad_view: false,
+        pad_triggers: false,
+        ..*Platform::Desktop.facts()
+    };
+    for (platform, facts, view, triggers) in [
+        (Platform::Desktop, None, true, true),
+        (Platform::Ps5, None, false, true),
+        (Platform::WebOS, None, true, true),
+        (Platform::Web, None, true, true),
+        (Platform::Tizen, None, true, true),
+        (Platform::Desktop, Some(&NEITHER), false, false),
     ] {
         let mut bed = tab(LibraryView::Grid);
         bed.device.platform = platform;
+        bed.device.facts = facts;
         let keys = bed.hints();
         let named = [HintKey::View, HintKey::Triggers].map(|key| keys.contains(&key));
         assert_eq!(named, [view, triggers], "{platform:?}");

@@ -151,6 +151,15 @@ impl Choice {
         }
     }
 
+    /// What its pill says before the choice that applies.
+    fn pill(self) -> &'static str {
+        match self {
+            Choice::Sort => c::lib_sort_chip(),
+            _ => self.label(),
+        }
+    }
+
+    /// What its choices stand under in a sheet.
     fn label(self) -> &'static str {
         match self {
             Choice::Sort => c::lib_sort(),
@@ -742,7 +751,7 @@ impl Library {
         let option = self.options(cut).into_iter().find(|o| o.name() == name)?;
         Some(format!(
             "{}, {}",
-            option.label(),
+            option.pill(),
             self.set_to(cut, option, ctx)
         ))
     }
@@ -1049,7 +1058,7 @@ impl ScreenState for Library {
                     }
                     _ => hint(HintKey::Confirm, common::common_select()),
                 }
-                let pad = ctx.device.platform.facts();
+                let pad = ctx.device.facts();
                 if self.rooted() && pad.pad_view {
                     hint(HintKey::View, m::console_hint_search());
                 }

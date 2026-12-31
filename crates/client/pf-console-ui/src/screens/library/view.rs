@@ -169,7 +169,7 @@ fn Titles(
     let options = finds.then(|| {
         rsx! {
             for set in options {
-                Opens { key: "{set.of.name()}", of: set.of, label: set.of.label(), to: set.to, on: on.clone() }
+                Opens { key: "{set.of.name()}", of: set.of, label: set.of.pill(), to: set.to, on: on.clone() }
             }
         }
     });
@@ -419,7 +419,7 @@ impl Drawn for Library {
             props.find = Some(Query {
                 hint: c::lib_search_titles().into(),
                 text: self.query.clone(),
-                key: (ctx.device.platform.facts().pad_view).then_some(HintKey::View),
+                key: (ctx.device.facts().pad_view).then_some(HintKey::View),
                 glyphs: ctx.ui.glyphs,
                 typing: self.typing,
                 found: m::console_lib_search_found(cut.view.len(), cut.total),

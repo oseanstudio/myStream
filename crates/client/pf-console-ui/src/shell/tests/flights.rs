@@ -65,8 +65,8 @@ pub(super) fn hurry(s: &mut Shell, d: &Dump) {
     s.handle_menu(MenuEvent::Tertiary);
 }
 
-/// All the way to a title's page and back each picture is drawn in its own shape: a cover never in that
-/// of the wide picture, nor the other way round. So it is where Back comes in the middle.
+/// All the way to a title's page and back each picture is drawn in a shape between those of its places: a
+/// cover never in that of the wide picture, nor the other way round. So it is where Back comes in the middle.
 #[test]
 fn a_picture_keeps_its_shape_on_the_way() {
     let d = Dump::blind((1280, 800), None);
@@ -87,12 +87,15 @@ fn a_picture_keeps_its_shape_on_the_way() {
                     let drew = DREW.take();
                     pictures += drew.len();
                     for (own, at) in drew {
-                        let own = own.width as f32 / own.height as f32;
-                        let off = at.width() / at.height() / own - 1.0;
+                        let (least, most) = match own.width > own.height {
+                            true => (16.0 / 9.0, 1280.0 / 600.0),
+                            false => (2.0 / 3.0, 2.0 / 3.0),
+                        };
+                        let shape = at.width() / at.height();
                         let wide = bare.is_empty();
                         assert!(
-                            off.abs() < 0.02,
-                            "{name}, wide {wide}, {key:?}: {off} in frame {frame}, {at:?}"
+                            shape > 0.98 * least && shape < 1.02 * most,
+                            "{name}, wide {wide}, {key:?}: {shape} in frame {frame}, {at:?}"
                         );
                     }
                 }
@@ -142,7 +145,7 @@ fn a_page_waits_for_its_wide_picture_without_another_one() {
 }
 
 /// A page asks for its wide picture once, from its first frame on at the size that it draws it in, whatever
-/// the way of the page itself.
+/// the way of the page itself, with what of it an open cover shows more.
 #[test]
 fn a_page_asks_for_its_wide_picture_once() {
     let d = Dump::blind((1280, 800), None);
@@ -162,7 +165,7 @@ fn a_page_asks_for_its_wide_picture_once() {
         draw(&mut s, &d, &mut d.surface(), 1);
         let drew = DREW.take();
         let (own, _) = drew.last().expect("a picture");
-        assert_eq!((own.width, own.height), (1280, 600));
+        assert_eq!((own.width, own.height), (1280, 720));
     }
 }
 
@@ -212,7 +215,7 @@ fn focus_that_rests_asks_for_the_pictures_of_the_page() {
         s.handle_menu(MenuEvent::Tertiary);
         DREW.take();
         draw(&mut s, &d, &mut d.surface(), 1);
-        let whole = |own: &skia_safe::ISize| (own.width, own.height) == (1280, 600);
+        let whole = |own: &skia_safe::ISize| (own.width, own.height) == (1280, 720);
         assert!(DREW.take().iter().any(|p| whole(&p.0)), "{name}");
         draw(&mut s, &d, &mut d.surface(), 30);
         assert_eq!(s.library.take_picture_asks(), [], "{name}, on the page");
@@ -220,7 +223,8 @@ fn focus_that_rests_asks_for_the_pictures_of_the_page() {
 }
 
 /// From either view of Games the cover in focus flies to its place on the page of a title that has no
-/// wide picture, and Back flies it home. Once it is there nothing is in the air.
+/// wide picture, with its name and its line, and Back flies them home. Once they are there nothing is in the
+/// air.
 #[test]
 fn a_cover_of_games_flies_to_its_page_and_back() {
     let d = Dump::blind((1280, 800), None);
@@ -229,7 +233,7 @@ fn a_cover_of_games_flies_to_its_page_and_back() {
         for key in [MenuEvent::Tertiary, MenuEvent::Back] {
             s.handle_menu(key);
             draw(&mut s, &d, &mut d.surface(), 4);
-            assert_eq!(in_flight(&s), 1, "in a line: {line}, {key:?}");
+            assert_eq!(in_flight(&s), 3, "in a line: {line}, {key:?}");
             settle(&mut s, &d, &mut Pictures::default());
             assert_eq!(in_flight(&s), 0, "in a line: {line}, {key:?}");
         }
@@ -295,7 +299,7 @@ fn cancel(s: &mut Shell) {
 }
 
 /// OK on a cover starts its title: where that has no wide picture the cover flies to its place on the
-/// wait, and back from there, on Home and on Games.
+/// wait with its name, and back from there, on Home and on Games.
 #[test]
 fn a_cover_flies_to_its_wait_and_back() {
     let d = Dump::blind((1280, 800), None);
@@ -305,14 +309,101 @@ fn a_cover_flies_to_its_wait_and_back() {
         ("shelf", on_games(&d, &ALL, true)),
     ] {
         launch(&mut s, &d);
-        assert_eq!(in_flight(&s), 1, "{name}, there");
+        assert_eq!(in_flight(&s), 2, "{name}, there");
         settle(&mut s, &d, &mut Pictures::default());
         assert_eq!(in_flight(&s), 0, "{name}, there");
         cancel(&mut s);
         draw(&mut s, &d, &mut d.surface(), 1);
-        assert_eq!(in_flight(&s), 1, "{name}, back");
+        assert_eq!(in_flight(&s), 2, "{name}, back");
         settle(&mut s, &d, &mut Pictures::default());
         assert_eq!(in_flight(&s), 0, "{name}, back");
+    }
+}
+
+/// What one frame has of the title in focus: each place of its wide picture, and each of its name, in type
+/// or as a logo. A name that turns into another weight is drawn in both, one on the other: the new one counts.
+fn pictured(s: &mut Shell, d: &Dump, title: &str) -> [Vec<Rect>; 2] {
+    DREW.take();
+    LOGOS.take();
+    textprobe::begin();
+    draw(s, d, &mut d.surface(), 1);
+    let typed = textprobe::end().into_iter();
+    let typed = typed.filter(|r| r.text == title).map(|r| (r.on, r.ink));
+    let mut typed: Vec<_> = typed.rev().collect();
+    typed.dedup_by(|old, new| (old.0.left - new.0.left).abs() < 1.0 && old.0.intersects(new.0));
+    let names = typed
+        .into_iter()
+        .rev()
+        .chain(LOGOS.take().into_iter().map(|l| (l.1, l.2)));
+    let names = names.filter(|n| n.1 > 0.02).map(|n| n.0);
+    let wide = DREW.take().into_iter();
+    let wide = wide.filter(|p| p.0.width > p.0.height).map(|p| p.1);
+    [wide.collect(), names.collect()]
+}
+
+/// From an open cover on Home the wide picture and the name on it go to the wait and to the title's page,
+/// and back from both. Until each is there it is in one place, which goes one way. After that Home has its
+/// own under the wait. A tall page has the title's cover for its picture, so only the name goes there.
+#[test]
+fn an_open_cover_goes_to_its_pages_as_one_picture() {
+    const NAME: &str = "Harbour Lights";
+    type Act = fn(&mut Shell, &Dump);
+    let way: [(&str, Act); 4] = [
+        ("to the wait", launch),
+        ("back from the wait", |s, _| cancel(s)),
+        ("to the page", |s, _| _ = s.handle_menu(MenuEvent::Tertiary)),
+        ("back from the page", |s, _| {
+            _ = s.handle_menu(MenuEvent::Back)
+        }),
+    ];
+    // The last is how far its size may be from its way. A phone's page has a name in type in a lighter face,
+    // which is narrower.
+    for (size, scale, logo, goes, near) in [
+        ((1422, 800), None, true, 0..2, 0.05),
+        ((1422, 800), None, false, 0..2, 0.05),
+        ((1280, 800), None, true, 0..2, 0.05),
+        ((780, 1688), Some(2.0), true, 1..2, 0.05),
+        ((780, 1688), Some(2.0), false, 1..2, 0.2),
+    ] {
+        let d = Dump::blind(size, scale);
+        let (mut s, _console) = on_home(&d, &[], false);
+        let mut games = gallery::games(&[]);
+        for game in &mut games {
+            game.art.logo = game.art.logo.take().filter(|_| logo);
+        }
+        s.library.set_games(&s.library.req(), games);
+        settle(&mut s, &d, &mut Pictures::default());
+        let one = |s: &mut Shell, at: &str| {
+            let all = pictured(s, &d, NAME);
+            for all in &all[goes.clone()] {
+                let far = |r: &Rect| (r.left - all[0].left).abs() + (r.top - all[0].top).abs();
+                let same = all.iter().all(|r| far(r) < 1.0);
+                let at = format!("{size:?}, logo {logo}, {at}: {all:?}");
+                assert!(!all.is_empty() && (same || in_flight(s) == 0), "{at}");
+            }
+            all.map(|all| all.last().copied().unwrap_or_default())
+        };
+        for (name, act) in way {
+            let from = one(&mut s, name);
+            act(&mut s, &d);
+            let first = one(&mut s, name);
+            assert!(in_flight(&s) >= goes.len(), "{size:?} {name}");
+            let way: Vec<_> = (0..60)
+                .map(|i| one(&mut s, &format!("{name}, {i}")))
+                .collect();
+            for of in goes.clone() {
+                let (from, to) = (from[of], way[59][of]);
+                let wide = to.width() - from.width();
+                assert!(wide.abs() > 15.0, "{name}: {to:?}");
+                let part = |at: &[Rect; 2]| (at[of].width() - from.width()) / wide;
+                let gone = (first[of].left - from.left) / (to.left - from.left);
+                let at = format!("{size:?}, logo {logo}, {name}, {of}: {from:?} {first:?} {way:?}");
+                // It is as far in its size as on its way: a size of its own there would be a step.
+                assert!(gone < 0.45 && (part(&first) - gone).abs() < near, "{at}");
+                let on = way.windows(2).all(|w| part(&w[1]) > part(&w[0]) - 0.02);
+                assert!(on, "{at}");
+            }
+        }
     }
 }
 
@@ -611,6 +702,123 @@ fn a_name_goes_to_its_page_and_back_as_one() {
                 }
                 let (from, to) = (was[0].0, copies(&s, "name")[0].0);
                 assert!((from.top - to.top).abs() > 20.0, "{from:?} {to:?}");
+            }
+        }
+    }
+}
+
+/// Titles with a wide picture and no logo, so that a page has their name in type.
+fn without_logos(s: &mut Shell, d: &Dump) {
+    let mut games = gallery::games(&[]);
+    games.iter_mut().for_each(|game| game.art.logo = None);
+    s.library.set_games(&s.library.req(), games);
+    settle(s, d, &mut Pictures::default());
+}
+
+/// A cover and the title's page can have its name in two weights. In the air the one turns into the other as
+/// the name goes: neither is ever there at once, and the two are always one whole name in one place.
+#[test]
+fn a_name_changes_its_weight_all_the_way() {
+    let desk = Dump::blind((1280, 800), None);
+    let phone = Dump::blind((780, 1688), Some(2.0));
+    for (d, (mut s, _console)) in [
+        (&desk, on_games(&desk, &[], false)),
+        (&phone, on_home(&phone, &[], false)),
+    ] {
+        without_logos(&mut s, d);
+        for ev in [MenuEvent::Tertiary, MenuEvent::Back] {
+            s.handle_menu(ev);
+            // How strong the new weight is, in each frame.
+            let mut new = vec![0.0];
+            while in_flight(&s) > 0 || new.len() < 3 {
+                draw(&mut s, d, &mut d.surface(), 1);
+                let all = copies(&s, "name");
+                if in_flight(&s) == 0 {
+                    break;
+                }
+                let sum: f32 = all.iter().map(|c| c.1).sum();
+                assert!((sum - 1.0).abs() < 0.01, "{ev:?}: {all:?}");
+                assert!(all.iter().all(|c| c.0 == all[0].0), "{ev:?}: {all:?}");
+                new.push(all.last().unwrap().1);
+            }
+            let steps = new.windows(2).map(|w| w[1] - w[0]);
+            let most = steps.fold(0.0, f32::max);
+            assert!(most < 0.2, "{ev:?}: a step of {most} in {new:?}");
+            for (frame, least, most) in [(1, 0.0, 0.2), (4, 0.3, 0.7), (12, 0.9, 1.0)] {
+                let there = new[frame];
+                assert!((least..=most).contains(&there), "{ev:?}, {frame}: {new:?}");
+            }
+            settle(&mut s, d, &mut Pictures::default());
+        }
+    }
+}
+
+/// Each button of a title's page that shows: where, and how strong.
+fn buttons(s: &Shell) -> Vec<Rect> {
+    let mut tree = s.picture.tree().borrow_mut();
+    let (around, mut all) = (tree.entered(), Vec::new());
+    for key in s.picture.standing() {
+        let page = tree.enter(*key);
+        let shows = |n: &(u64, String, Rect, f32)| n.3 * page.strength() > 0.01;
+        let named = |of: &str| ["Play", "Favorite", "BindPreset", "CopyLink"].contains(&of);
+        let own = page.stand().into_iter().filter(|n| named(&n.1) && shows(n));
+        all.extend(own.map(|n| n.2));
+    }
+    tree.enter(around);
+    all
+}
+
+/// From a cover low on Home the way to the title's page leads over its buttons, and so does the way back. The
+/// name and the line do not take it: they go out together under the cover and come together on the page. No
+/// frame has one of them without the other, in two places, or on a button. Where the page still waits for the
+/// logo that is the name, the line does not set out alone.
+#[test]
+fn words_do_not_fly_over_the_buttons_of_a_page() {
+    for (size, k) in [((1280, 800), 1.0), ((780, 1688), 2.0)] {
+        for (bare, waits) in [(&[][..], false), (&ALL, false), (&[], true)] {
+            let d = Dump::blind(size, Some(k));
+            let (mut s, _console) = on_home(&d, bare, false);
+            for _ in 0..if waits { 0 } else { 14 } {
+                s.handle_menu(MenuEvent::Move(MenuDir::Down));
+                draw(&mut s, &d, &mut d.surface(), 40);
+            }
+            settle(&mut s, &d, &mut Pictures::default());
+            for ev in [MenuEvent::Tertiary, MenuEvent::Back] {
+                let name = format!("{size:?}, {} bare, waits {waits}, {ev:?}", bare.len());
+                match waits && ev == MenuEvent::Tertiary {
+                    true => hurry(&mut s, &d),
+                    false => _ = s.handle_menu(ev),
+                }
+                let mut places: Vec<Rect> = Vec::new();
+                for i in 0..40 {
+                    draw(&mut s, &d, &mut d.surface(), 1);
+                    let there = |of| {
+                        let all = copies(&s, of).into_iter().filter(|c| c.1 > 0.01);
+                        all.collect::<Vec<_>>()
+                    };
+                    let (named, line) = (there("name"), there("line"));
+                    assert!(line.len() < 2, "{name}, {i}: {line:?}");
+                    for (at, _) in named.iter().chain(&line) {
+                        let on = buttons(&s).into_iter().find(|b| b.intersects(*at));
+                        assert!(on.is_none(), "{name}, {i}: {at:?} is on {on:?}");
+                    }
+                    if !waits {
+                        let pair = named.iter().map(|c| c.1).eq(line.iter().map(|c| c.1));
+                        assert!(pair, "{name}, {i}: {named:?} and {line:?}");
+                    }
+                    // Together the two can be anywhere on the way.
+                    let alone = line.first().filter(|_| named.is_empty() || !waits);
+                    places.extend(alone.map(|c| c.0));
+                }
+                // The page itself settles by some pixels.
+                let ends = [places.first(), places.last()].into_iter().flatten();
+                let ends: Vec<f32> = ends.map(|at| at.top).collect();
+                let near = |at: &Rect| {
+                    ends.iter()
+                        .any(|end| (end - at.top).abs() < 14.0 * k as f32)
+                };
+                assert!(places.iter().all(near), "{name}: {places:?}");
+                settle(&mut s, &d, &mut Pictures::default());
             }
         }
     }
@@ -939,21 +1147,18 @@ fn dump_typed_faces() {
 #[ignore]
 fn dump_flights() {
     let d = Dump::from_env((1280, 800));
-    for (name, line) in [("grid", false), ("line", true)] {
-        let (mut s, _console) = on_games(&d.unseen(), &[], line);
+    for (name, (mut s, _console)) in [
+        ("home", on_home(&d.unseen(), &[], false)),
+        ("picture", on_home(&d.unseen(), &[], true)),
+        ("grid", on_games(&d.unseen(), &[], false)),
+        ("line", on_games(&d.unseen(), &[], true)),
+    ] {
         film(&mut s, &d, &format!("{name}-page"), |s| {
             s.handle_menu(MenuEvent::Tertiary);
         });
         film(&mut s, &d, &format!("{name}-back"), |s| {
             s.handle_menu(MenuEvent::Back);
         });
-        film(&mut s, &d, &format!("{name}-wait"), |s| {
-            launch(s, &d.unseen())
-        });
-        film(&mut s, &d, &format!("{name}-waited"), cancel);
-    }
-    for (name, picture) in [("home", false), ("picture", true)] {
-        let (mut s, _console) = on_home(&d.unseen(), &[], picture);
         film(&mut s, &d, &format!("{name}-wait"), |s| {
             launch(s, &d.unseen())
         });

@@ -10,6 +10,7 @@ use crate::view::kit::*;
 use crate::widgets::framed::{Front, Words};
 use crate::widgets::sheet::Shape;
 use crate::widgets::{tray, Size, Tag as Player, Toward, TRAY_LEAD};
+use pf_client_core::library::ArtKind;
 use punktfunk_core::config::GamepadPref;
 use skia_safe::Surface;
 
@@ -238,7 +239,7 @@ fn shelf(id: &str, heading: Option<&str>, height: f64, wide_ones: bool) -> Eleme
 #[component]
 fn Shown(shows: Shows) -> Element {
     let past = [0.0, size::BAR_BAND, 0.0, size::LEGEND_BAND];
-    let behind = Behind::Picture(picture(0, (1280, 720)), None);
+    let behind = Behind::Picture(picture(0, (1280, 720)), None, ArtKind::Wide);
     match shows {
         Shows::Shelves => rsx! {
             BrowsePage {
@@ -486,8 +487,11 @@ pub(crate) fn draw(
     let mut aside = skia_safe::surfaces::raster_n32_premul((1, 1)).unwrap();
     (0..90).for_each(|_| frame(&mut host, aside.canvas()));
     frame(&mut host, surface.canvas());
-    // As the shell has its trays over what a page scrolls.
-    let (top, foot) = host.tree().trays();
+    // As the shell has its trays over what a page scrolls, at the foot only under words.
+    let (top, mut foot) = host.tree().trays();
+    if host.tree().runs_on().over[1] == 0.0 {
+        foot = 0.0;
+    }
     for (at, toward) in [
         (Rect::from_wh(w, top), Toward::Top),
         (Rect::from_ltrb(0.0, h - foot, w, h), Toward::Bottom),

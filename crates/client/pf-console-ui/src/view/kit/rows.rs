@@ -10,7 +10,7 @@
 
 use crate::anim::{springs, EntranceAt};
 use crate::icons::{self, Icon};
-use crate::render::{Look, Painted, Painter, Swap};
+use crate::render::{plate_on, Look, Painted, Painter, Swap};
 use crate::theme::{
     corner, fill, save_layer_alpha, size, space, spinner, surface, wash, Fonts, Frame, Styled,
     Tone, Type, HALF_CAP,
@@ -20,8 +20,7 @@ use crate::widgets::{self, ROW_RISE};
 use pf_client_core::menu_nav::MenuDir;
 use skia_safe::{Canvas, Color4f, RRect, Rect};
 
-/// A row's sides to its words, and between its parts, design units.
-pub(super) const ROW_PAD: f64 = 14.0;
+pub(super) use crate::theme::space::ROW_PAD;
 /// The mark's box at the start of a row.
 const ICON: f64 = 20.0;
 /// An arrow of a stepper, and between it and the value.
@@ -207,7 +206,8 @@ pub(super) struct Line {
     /// Whether the value is this page's own, as a dot at the end. A list with one such row leaves the
     /// room for it on every row.
     pub(super) dot: Option<bool>,
-    /// It is typed into: the caret stands after the value.
+    /// It is typed into: the caret stands after the value, and the row keeps its plate as focus goes to
+    /// the keys.
     pub(super) caret: bool,
 }
 
@@ -259,9 +259,16 @@ impl Painter for Line {
         self.loading
     }
 
+    fn ground(&self, canvas: &Canvas, ui: &Frame, rect: Rect, k: f64, look: &Look) {
+        if self.caret {
+            let corner = row_corner(self.in_sheet);
+            plate_on(canvas, ui, rect, corner, 1.0 - look.focus, k);
+        }
+    }
+
     fn paint(&self, canvas: &Canvas, ui: &Frame, fonts: &Fonts, rect: Rect, k: f64, look: &Look) {
         coming(canvas, rect, k, look, || {
-            if self.chosen || self.caret {
+            if self.chosen {
                 chosen(canvas, ui, rect, row_corner(self.in_sheet), k);
             }
             let ink = |tone| ui.ink(if self.off { Tone::OFF } else { tone });

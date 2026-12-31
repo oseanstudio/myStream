@@ -16,8 +16,9 @@
 //! only for as long as the virtual DOM still uses that id.
 
 use crate::render::{
-    Absent, Attr, Enter, Event as Did, FadesAs, Field, Fire, Follow, Group, Input, Kind, Most,
-    Mounted, Moves, Numbers, Page, Painted, Pin, Recoil, ScopeKey, Span, Tight, To, Touched, Tree,
+    Absent, Attr, Enter, Event as Did, FadesAs, Field, Fire, Follow, Group, Input, Kind, Lends,
+    Most, Mounted, Moves, Numbers, Page, Painted, Pin, Recoil, ScopeKey, Span, Tight, To, Touched,
+    Tree,
 };
 use crate::theme::{Fonts, Frame, Tone, Type};
 use dioxus_core::{
@@ -670,6 +671,8 @@ fn attribute(name: &str, value: &AttributeValue) -> Attr {
         "crossfades" => Attr::Crossfades(on()),
         "flies_as" => Attr::FliesAs(words()),
         "lands_with" => Attr::LandsWith(words()),
+        "keeps_clear" => Attr::KeepsClear(on()),
+        "lends" => Attr::Lends(own(name, value)),
         "number" => Attr::Send(Moves::Number, own(name, value)),
         "numbers" => Attr::Numbers(own(name, value)),
         _ => unreachable!("an attribute without a meaning: {name}"),
@@ -686,7 +689,7 @@ macro_rules! values {
     };
 }
 
-values! { Painted Type Tone To Numbers Enter Absent Recoil Follow Tight Page Pin Most Group Input Mounted FadesAs }
+values! { Painted Type Tone To Numbers Enter Absent Recoil Follow Tight Page Pin Most Group Input Mounted FadesAs Lends }
 
 /// The elements `rsx!` may name, each with the attributes it takes, and their events. `rsx!`
 /// looks for a module of this name where it is used. [`Attr`] says what each attribute does.
@@ -731,11 +734,11 @@ pub(crate) mod dioxus_elements {
         window { count extent gap moves_children }
         scroll {
             width height grow least gap center edge sideways follow page beyond tight hangs still lines led bleed under
-            soft hides_focus id shift_x shift_y scale opacity enter exit shown recoil carousel moves_children
+            soft hides_focus keeps_clear id shift_x shift_y scale opacity enter exit shown recoil carousel moves_children
         }
         paint {
             painter value width max_width most height fill grow least focusable bare outset flush outlined autofocus
-            current aims input label id at pin cut flies_as lands_with
+            current aims input label id at pin cut flies_as lands_with lends
             shift_x shift_y scale opacity number numbers enter exit shown lifts glides crossfades
         }
         mount { scope grow }
