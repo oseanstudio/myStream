@@ -142,7 +142,7 @@
     "name": "punktfunk-plugin-index",
     "upstream": "https://git.unom.io/unom/punktfunk-plugin-index.git",
     "branch": "main",
-    "revision": "de04ad6ca35afaed79a6c2a3455a26c893eb073a",
+    "revision": "89ba21385477723d605ef9825a537058f8d73a09",
     "status": "upstream link"
   },
   {
@@ -191,7 +191,7 @@
     "name": "punktfunk-plugin-rom-manager",
     "upstream": "https://git.unom.io/unom/punktfunk-plugin-rom-manager.git",
     "branch": "main",
-    "revision": "5ac62949c1bbf3883a3c105ccf413d6fb544a6f7",
+    "revision": "a36807fd58a0d18a5474f00903d332b2611258ab",
     "status": "mirror"
   },
   {
