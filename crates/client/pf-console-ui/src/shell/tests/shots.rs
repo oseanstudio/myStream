@@ -1049,10 +1049,16 @@ impl Rig {
         library.set_games(&library.req(), store_games());
     }
 
-    /// Home on Battlestation, the title that runs in focus and its cover open.
+    /// Home on Battlestation, the title that runs in focus and its cover open. On a wide screen
+    /// Not played yet is its last row: the bottom edge cuts the heading of a third.
     fn home(&self) -> Shell {
+        use pf_client_core::library_layout::{stored_home_rows, HomeRow};
         let stack = vec![Screen::Home(HomeScreen::new())];
         let mut s = self.shell(stack, LibraryShared::default());
+        if self.viewport.width * 3 > self.viewport.height * 4 {
+            let rows = HomeRow::ALL.map(|row| (row, row == HomeRow::NotPlayed));
+            s.settings.library_sections = stored_home_rows("", &rows);
+        }
         self.frames(&mut s, 2);
         assert_eq!(s.library.req().host, store_hosts()[2].fp_hex);
         self.answer(&s.library);
@@ -1244,7 +1250,8 @@ fn ps5_shots() {
 /// panel takes the couch k = height / 800: 1.35 at 1080p, 2.7 at 4K. The Deck is twice its
 /// 1280×800 panel: k = 2 draws its 1× layout sharp enough for a close render. The phone is a
 /// Pixel 9 Pro XL at the density floor its client passes (`SkiaConsoleShell.kt`); a tablet's
-/// floor is under the couch k. `mac-1610` is a full screen below a MacBook's notch.
+/// floor is under the couch k. `mac` is 6 px short of its 3024: the next cover shows 4 px there.
+/// `mac-1610` is a full screen below a MacBook's notch.
 #[test]
 #[ignore]
 fn website_shots() {
@@ -1259,7 +1266,7 @@ fn website_shots_in_language() {
     for (device, width, height, scale, platform) in [
         ("iphone", 2868, 1320, Some(3.0 * 0.75), Apple),
         ("ipad", 2752, 2064, Some(2.0 * 1.0), Apple),
-        ("mac", 3024, 1964, Some(1964.0 / 800.0), Apple),
+        ("mac", 3018, 1964, Some(1964.0 / 800.0), Apple),
         ("mac-1610", 3024, 1890, Some(1890.0 / 800.0), Apple),
         ("tv", 1920, 1080, None, WebOS),
         ("tv-4k", 3840, 2160, None, WebOS),
@@ -1281,12 +1288,12 @@ fn website_shots_in_language() {
             rig.pads[0].name = "Steam Deck".into();
             rig.pads[0].pref = GamepadPref::SteamDeck;
         }
-        let mut s = rig.home();
-        rig.save(rig.frames(&mut s, 90), &format!("{device}-console-home"));
-        // The grid keeps clear of the Dynamic Island, 62 pt on each side.
+        // The safe area keeps a page clear of the Dynamic Island, 62 pt on each side.
         if device == "iphone" {
             (rig.viewport.insets.left, rig.viewport.insets.right) = (186.0, 186.0);
         }
+        let mut s = rig.home();
+        rig.save(rig.frames(&mut s, 90), &format!("{device}-console-home"));
         let mut s = rig.shelf();
         rig.save(rig.frames(&mut s, 90), &format!("{device}-console-library"));
     }
@@ -1314,6 +1321,22 @@ fn quest_shots() {
         s.handle_menu(MenuEvent::Confirm);
         rig.save(rig.frames(&mut s, 120), "quest-console-launch");
     });
+}
+
+/// The store titles' pictures as files, for the captures of the apps that draw their own
+/// library: `<dir>/art/<i>.png` is title `i`'s poster, `<i>-wide.png` its wide picture.
+/// `PF_CONSOLE_STORE=<dir> cargo test -p pf-console-ui --lib -- --ignored store_art_files`.
+#[test]
+#[ignore]
+fn store_art_files() {
+    let dir = std::env::var("PF_CONSOLE_STORE").expect("set PF_CONSOLE_STORE to an output dir");
+    let fonts = crate::theme::build_fonts().unwrap();
+    std::fs::create_dir_all(format!("{dir}/art")).unwrap();
+    for (i, (title, ..)) in STORE_TITLES.iter().enumerate() {
+        let poster = store_poster(i, title, &fonts);
+        std::fs::write(format!("{dir}/art/{i}.png"), poster).unwrap();
+        std::fs::write(format!("{dir}/art/{i}-wide.png"), store_art(i, 1600, None)).unwrap();
+    }
 }
 
 /// Battlestation sits third so the focused tile has neighbours on both sides.

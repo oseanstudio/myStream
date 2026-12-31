@@ -579,6 +579,11 @@ impl Presenter {
         let point = match self.vaapi_point(key) {
             Ok(p) => p,
             Err(e) => {
+                if e.chain()
+                    .any(|c| c.downcast_ref::<vk::Result>() == Some(&vk::Result::ERROR_DEVICE_LOST))
+                {
+                    return Outcome::DeviceLost(e);
+                }
                 tracing::warn!(error = %format!("{e:#}"), "native scanout: acquire point");
                 return Outcome::Dropped;
             }
@@ -1212,6 +1217,11 @@ impl Presenter {
     #[cfg(target_os = "linux")]
     pub(crate) fn take_scanout(&mut self) -> Option<(u32, u32)> {
         self.glass.take_scanout()
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn compositor_variable(&self) -> Option<bool> {
+        self.glass.compositor_variable()
     }
 
     /// (zero-copy, presented) the native lane counted since the last call.

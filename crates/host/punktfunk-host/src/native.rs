@@ -2168,7 +2168,7 @@ async fn wire_session(
         shared.record = begin_record(n, device, shared.decided.clone());
     }
     #[cfg(test)]
-    tests::wired(&stream_ends.caps, &shared);
+    tests::wired(&stream_ends.caps, &shared, &n.terms);
     // Shard renegotiation only if `Hello::max_shard_payload` and not PyroWave (PyroWave pins
     // the Welcome value for the session; a mid-stream re-key would desync). Not for a browser
     // either: the driver's targets are UDP-over-IP maths, and a WebTransport datagram also
@@ -2507,13 +2507,18 @@ fn spawn_control(
         client_codecs: punktfunk_core::quic::advertised(hello.video_codecs),
         preferred_codec: hello.preferred_codec,
         // The synthetic source encodes test frames under any codec it is told; the others switch
-        // within what the session's resolution emits.
+        // within what the session's source and resolution emit.
         host_codecs: if source == Punktfunk1Source::Synthetic {
             punktfunk_core::quic::CODEC_H264
                 | punktfunk_core::quic::CODEC_HEVC
                 | punktfunk_core::quic::CODEC_AV1
         } else {
-            terms.encoder.wire_caps()
+            handshake::offered_codecs(
+                source,
+                n.probe_only,
+                n.vr.is_some(),
+                terms.encoder.wire_caps(),
+            )
         },
         format_change_ok: agreed.format_change_ok
             && features.has(punktfunk_core::quic::v2::registry::FEATURE_FORMAT_EPOCH),

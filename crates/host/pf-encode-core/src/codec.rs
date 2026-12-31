@@ -232,6 +232,8 @@ pub struct OpenParams {
     /// The range the session advertised: every conversion this encoder runs writes it and the
     /// bitstream signals it. `false` is studio.
     pub full_range: bool,
+    /// The session's minimum QP. NVENC, Vulkan Video and VideoToolbox read it.
+    pub min_qp: crate::MinQp,
 }
 
 /// Hardware encoder. One per session, on the encode thread.
@@ -338,7 +340,9 @@ pub trait Encoder: Send {
     fn poll(&mut self) -> Result<Option<EncodedFrame>>;
     /// Average quantizer of the access unit last handed out by [`poll`](Self::poll) or by the
     /// final chunk of [`poll_chunk`](Self::poll_chunk), in the codec's own scale. `None` when
-    /// the backend does not report one.
+    /// the backend has no figure for the whole picture. A slice header's QP is that figure only
+    /// when every block of the slice is coded at it; rate control usually moves the QP inside
+    /// the picture.
     fn last_avg_qp(&self) -> Option<u32> {
         None
     }
@@ -435,6 +439,11 @@ pub trait Encoder: Send {
     /// and client controller ack the ASIC target. `None` (default) = backend
     /// does not track an applied rate; caller keeps the requested one.
     fn applied_bitrate_bps(&self) -> Option<u64> {
+        None
+    }
+    /// The minimum QP the open session took, on its codec's scale; 0 is none. `None` (default) =
+    /// the backend can't tell. The display driver reports it to the host, whose log names it.
+    fn min_qp(&self) -> Option<u8> {
         None
     }
     /// Cut AUs at the session's shard payload size (PyroWave datagram-aligned

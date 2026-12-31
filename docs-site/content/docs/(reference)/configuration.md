@@ -397,7 +397,7 @@ starts during the stream, or with PyroWave on the next connect. Moonlight doesn'
 | `RUST_LOG` | `info` · `debug` · `trace` | How much the host logs. Windows logs are in `%ProgramData%\punktfunk\logs\`. |
 | `PUNKTFUNK_VIDEO_DROP` | `1`–`90` (percent) | Loses that share of video packets on purpose, to test error correction. Testing only. |
 | `PUNKTFUNK_PACKET_LOG` | directory | Writes a binary file per session with the time every video packet was sent or received. The host and the native clients both read this variable. Testing only: the files grow by up to a few MB per second. |
-| `PUNKTFUNK_ABR_RECORD` | `0` | Keeps no session records. By default the host writes one for every session: when each video frame left and arrived, its size, and every bitrate change. Records hold no address, name or title. They stay on the host and take at most 200 MB per device and 1 GB in all. [`abr-record`](/docs/host-cli#abr-record) prints one. |
+| `PUNKTFUNK_ABR_RECORD` | `0` | Keeps no session records. By default the host writes one for every session: when each video frame left and arrived, its size, how coarsely it was coded if the encoder reports that, and every bitrate change. Records hold no address, name or title. They stay on the host and take at most 200 MB per device and 1 GB in all. [`abr-record`](/docs/host-cli#abr-record) prints one. |
 
 The host also reads debugging variables that this page doesn't list. They change between releases.
 
@@ -461,6 +461,9 @@ There are two versions of **Automatic**, and a stream uses one of them:
 
 The [advanced statistics](/docs/stats-advanced#what-sets-the-bitrate) show what sets the bitrate. With
 the new Automatic they also say when the network, the encoder or the decoder can't hold a fixed bitrate.
+
+Depending on the graphics card and the stream, the new Automatic stops spending bits on a picture once
+more of them would no longer show. A fixed bitrate spends everything.
 
 ## Multiple devices at once
 
