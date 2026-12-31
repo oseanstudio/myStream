@@ -24,7 +24,7 @@
     },
     "plugin": {
       "name": "@punktfunk/plugin-rom-manager",
-      "version": "1.4.4",
+      "version": "1.5.0",
       "bin": {
         "punktfunk-plugin-rom-manager": "./dist/cli.js",
       },
