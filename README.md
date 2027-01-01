@@ -31,15 +31,15 @@ Two one-time steps.
 
 ### 1 · This plugin (on the host)
 
-```powershell
-cd "$(punktfunk config-dir)\plugins"          # e.g. C:\ProgramData\punktfunk\plugins
-# bunfig.toml points the @punktfunk scope at the registry (once)
-bun add @punktfunk/plugin-playnite
-Enable-ScheduledTask PunktfunkScripting        # enable the scripting runner if it isn't already
-```
+In the Punktfunk web console, open **Plugins** → **Browse** and press **Install** on **Playnite**.
+From a terminal, `punktfunk-host plugins add playnite` in an administrator PowerShell does the same
+([Plugins](https://docs.punktfunk.unom.io/docs/plugins)).
 
-Open the Punktfunk console — a **Playnite** entry appears in the nav. It will say it's waiting for
-Playnite until you do step 2.
+Don't run `bun add` in the plugins folder yourself. The plugin runner can't read files installed
+that way, and the plugin then fails with "Cannot find package".
+
+A **Playnite** entry appears in the console's nav. It says it's waiting for Playnite until you do
+step 2.
 
 ### 2 · The Punktfunk Sync extension (in Playnite)
 
