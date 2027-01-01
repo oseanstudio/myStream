@@ -16,29 +16,18 @@ Think of it as [Steam ROM Manager](https://github.com/SteamGridDB/steam-rom-mana
 - A Punktfunk host **0.44 or newer** (Linux or Windows) with the **scripting runner**
   (`punktfunk-scripting`) enabled: it serves the emulator registry and the `emulator` launch kind.
   An older host keeps 0.13.
-- [Bun](https://bun.sh) (the runner is Bun).
 - `@punktfunk/host` **≥ 0.4.1** and `@punktfunk/plugin-kit` **≥ 0.16.0**, shared with the runner.
 
 ## Install
 
-The plugin is scoped under `@punktfunk`, so one bunfig line points that scope at the Punktfunk registry
-while everything else (like `effect`) resolves from npm — no bundling, and `@punktfunk/host` + `effect`
-are shared across all your plugins:
+In the Punktfunk web console, open **Plugins** → **Browse** and press **Install** on **ROM Manager**.
+From a terminal, `punktfunk-host plugins add rom-manager` does the same; on Windows, run it in an
+administrator PowerShell ([Plugins](https://docs.punktfunk.unom.io/docs/plugins)).
 
-```sh
-mkdir -p "$(punktfunk config-dir)/plugins" && cd "$(punktfunk config-dir)/plugins"
-cat > bunfig.toml <<'EOF'
-[install.scopes]
-"@punktfunk" = "https://git.unom.io/api/packages/unom/npm/"
-EOF
-bun add @punktfunk/plugin-rom-manager
+Don't run `bun add` in the plugins folder yourself. On Windows the plugin runner can't read files
+installed that way, and the plugin then fails with "Cannot find package".
 
-# then enable the runner (opt-in):
-systemctl --user enable --now punktfunk-scripting          # Linux
-Enable-ScheduledTask PunktfunkScripting                    # Windows
-```
-
-Open the Punktfunk console — a **ROM Manager** entry appears in the nav. That's it.
+A **ROM Manager** entry appears in the console's nav. That's it.
 
 > **Headless / host-only boxes** without the console can just drop a `config.json` (below) and use
 > the CLI — the sync engine is fully functional from the file alone.
