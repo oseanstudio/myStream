@@ -28,7 +28,7 @@ import {
 	regQueryValue,
 	regSubKeys,
 } from "@punktfunk/plugin-kit/library";
-import type { ProviderEntry } from "@punktfunk/plugin-kit/wire";
+import { AgeRating, type ProviderEntry } from "@punktfunk/plugin-kit/wire";
 import { Effect, Schema } from "effect";
 
 /**
@@ -224,19 +224,28 @@ export const productFromV2 = (v: unknown): Product => {
 	};
 };
 
+/** Whether a name is a rating the kit lists. The host drops any other name too. */
+const isRating = Schema.is(AgeRating);
+
 /** Lay a cached {@link Product} over an entry from the registry walk. */
 export const withProduct = (
 	e: ProviderEntry,
 	p: Product | undefined,
 ): ProviderEntry => {
 	if (!p) return e;
-	const { portrait, hero, logo, ...meta } = p;
+	const { portrait, hero, logo, age_ratings, ...meta } = p;
+	const ages = age_ratings?.filter(isRating) ?? [];
 	const art = {
 		...(portrait ? { portrait } : {}),
 		...(hero ? { hero } : {}),
 		...(logo ? { logo } : {}),
 	};
-	return { ...e, ...(Object.keys(art).length > 0 ? { art } : {}), ...meta };
+	return {
+		...e,
+		...(Object.keys(art).length > 0 ? { art } : {}),
+		...meta,
+		...(ages.length > 0 ? { age_ratings: ages } : {}),
+	};
 };
 
 /** Ids whose lookup failed in this process: retried after a restart, not on every poll. */
