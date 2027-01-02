@@ -255,7 +255,8 @@ describe("age ratings", () => {
 					"ages_7_and_over",
 					"SIX",
 				],
-				["amzn1.adg.product.bbbb", "rating_pending", "to_be_announced", null],
+				// PEGI gives no 4, so that name is no rating.
+				["amzn1.adg.product.bbbb", "rating_pending", "ages_4_and_over", null],
 			],
 			path.join(path.dirname(db), "GameProductInfo.sqlite"),
 		);
