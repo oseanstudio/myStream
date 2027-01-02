@@ -10,10 +10,15 @@ import {
 	dbDirs,
 	downloadChanges,
 	findDb,
+	type HydraDownload,
+	isNeo,
 	type Launchers,
 	launcherEntries,
+	readableDbs,
 	readDownloads,
 	readLibrary,
+	type Seen,
+	stampOf,
 	startRefusal,
 	toEntries,
 } from "./hydra.js";
@@ -24,6 +29,16 @@ const HydraConfig = Schema.Struct({
 			title: "Hydra data folder",
 			description:
 				"The folder holding Hydra's hydra-db folder. Leave empty to find it automatically.",
+		}),
+	),
+	steamGames: Schema.Boolean.annotate({
+		title: "Include games Steam installed",
+		description:
+			"Hydra lists these beside its own. Turn this off when the Steam plugin already shows them.",
+		default: true,
+	}).pipe(
+		Schema.withDecodingDefaultKey(Effect.succeed(true), {
+			encodingStrategy: "omit",
 		}),
 	),
 	launcher: Schema.Boolean.annotate({
@@ -46,11 +61,19 @@ const HydraConfig = Schema.Struct({
 	),
 });
 
-/** Inside the sandbox `/usr` is bound, so the packaged binary is visible here. */
-const launchers = (): Launchers => ({
+/**
+ * `/usr` is the host's own inside the sandbox, and `/opt` is missing there: a package's program is
+ * a link into it, so the link itself is the sign.
+ */
+const installed = (file: string) =>
+	fs.lstatSync(file, { throwIfNoEntry: false }) !== undefined;
+
+const launchers = (db: string | undefined): Launchers => ({
 	platform: process.platform,
-	packaged:
-		process.platform === "linux" && fs.existsSync("/usr/bin/hydralauncher"),
+	neo: isNeo(db),
+	linkIsOld:
+		installed("/usr/bin/hydra-neo") &&
+		installed("/usr/share/applications/hydralauncher.desktop"),
 });
 
 /** The memory the downloads loop keeps; the install asks read its rows. */
@@ -71,31 +94,37 @@ export const plugin = defineLibraryPlugin({
 	scan: (cfg) =>
 		Effect.sync(() => {
 			const db = findDb(cfg);
-			return db ? toEntries(readLibrary(db), launchers()) : [];
+			return db
+				? toEntries(readLibrary(db), launchers(db), cfg.steamGames)
+				: [];
 		}),
 
-	launchers: (cfg) => launcherEntries(cfg, launchers()),
+	launchers: (cfg) => launcherEntries(cfg, launchers(findDb(cfg))),
 
 	wants: dbDirs,
 
-	watchDirs: (cfg) => {
-		const db = findDb(cfg);
-		return db ? [db] : [];
-	},
+	// Every readable one: a move between Hydra 4 and 5 changes which of them is in use.
+	watchDirs: readableDbs,
 
 	downloads: (reporter, config) =>
 		Effect.gen(function* () {
+			let stamp = "";
+			let downloads: Map<string, Seen<HydraDownload>> | undefined;
 			for (;;) {
 				const cfg = yield* config.pipe(Effect.orElseSucceed(() => ({})));
 				const db = findDb(cfg);
-				if (db) {
-					const downloads = yield* Effect.try(() => readDownloads(db)).pipe(
+				const now = db ? db + stampOf(db) : "";
+				if (db && now !== stamp) {
+					const read = yield* Effect.try(() => readDownloads(db)).pipe(
 						Effect.orElseSucceed(() => undefined),
 					);
-					if (downloads) {
-						for (const row of downloadChanges(downloads, memory, Date.now())) {
-							reporter.set(row);
-						}
+					// A read that failed is tried again on the next turn.
+					if (read) [downloads, stamp] = [read, now];
+				}
+				// Without a write too: a download Hydra stopped writing turns into a paused one.
+				if (downloads) {
+					for (const row of downloadChanges(downloads, memory, Date.now())) {
+						reporter.set(row);
 					}
 				}
 				yield* Effect.sleep("2 seconds");

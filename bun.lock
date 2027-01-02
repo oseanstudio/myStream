@@ -5,8 +5,8 @@
     "": {
       "name": "@punktfunk/plugin-hydra",
       "dependencies": {
-        "@punktfunk/host": "^0.6.0",
-        "@punktfunk/plugin-kit": "^0.16.1",
+        "@punktfunk/host": "^0.8.0",
+        "@punktfunk/plugin-kit": "^0.19.1",
         "effect": "4.0.1",
       },
       "devDependencies": {
@@ -35,9 +35,9 @@
 
     "@biomejs/cli-win32-x64": ["@biomejs/cli-win32-x64@2.5.15", "", { "os": "win32", "cpu": "x64" }, "sha512-yAzh4UqEImV6Hcy0zjUqNfJAsUhoD64FBQCdTG8Md/Z2wQeVP/ZmJ3XRYAs1g8J9fjTFyl2fCtc5FB5til47+g=="],
 
-    "@punktfunk/host": ["@punktfunk/host@0.6.0", "https://git.unom.io/api/packages/unom/npm/@punktfunk/host/-/host-0.6.0.tgz", { "optionalDependencies": { "undici": "^8.12.2" }, "peerDependencies": { "effect": "^4.0.1" }, "bin": { "punktfunk-scripting": "dist/runner-cli.js" } }, "sha512-vxi6W1pdP+meN/0/Noaulzti0fMkVWH2Z9AOkeopH16z1Z3V79LcRKS6tDTeJZHwZO+gpCY85I4IfTnGi9LbGg=="],
+    "@punktfunk/host": ["@punktfunk/host@0.8.0", "https://git.unom.io/api/packages/unom/npm/@punktfunk/host/-/host-0.8.0.tgz", { "optionalDependencies": { "undici": "^8.14.0" }, "peerDependencies": { "effect": "^4.0.1" }, "bin": { "punktfunk-scripting": "dist/runner-cli.js" } }, "sha512-LBdthFYoDOBcYww3NqJtSLq5GX5+TTZWGVePl7XJE42/pKDGcaDeESwjLZOsA1PA8AeCfQJa9CzyUMCElhF1bQ=="],
 
-    "@punktfunk/plugin-kit": ["@punktfunk/plugin-kit@0.16.1", "https://git.unom.io/api/packages/unom/npm/@punktfunk/plugin-kit/-/plugin-kit-0.16.1.tgz", { "peerDependencies": { "@punktfunk/host": "^0.4.0 || ^0.5.0 || ^0.6.0", "effect": "^4.0.1", "react": "^19.2.0" }, "optionalPeers": ["react"] }, "sha512-IlpmrUMP2dtW53jaI598B/6yVgFVkACEW2uxxvUjY1xC2ycwHUKYtwBcld7Im2jnu15lcl8izFRYk3MQy4SqIw=="],
+    "@punktfunk/plugin-kit": ["@punktfunk/plugin-kit@0.19.1", "https://git.unom.io/api/packages/unom/npm/@punktfunk/plugin-kit/-/plugin-kit-0.19.1.tgz", { "peerDependencies": { "@punktfunk/host": "^0.4.0 || ^0.5.0 || ^0.6.0 || ^0.7.0 || ^0.8.0", "effect": "^4.0.1", "react": "^19.2.0" }, "optionalPeers": ["react"] }, "sha512-IO6KRaPGXpRFkXal823LDLFaErrr1qXsFkuRKX6EOmPYnf2Lq7k/5zyDzUFMMSM2oLxduryUQLxFDA2dVBQ43w=="],
 
     "@types/bun": ["@types/bun@1.4.2", "", { "dependencies": { "bun-types": "1.4.2" } }, "sha512-GimotNn7+ZV0uVArItBbriZsR1oNf0+WTzPkdcFrzShI7k2norL0uzEaJT8T33dWr7O/c9ZDuAFQrctKCi72oQ=="],
 

@@ -30,15 +30,17 @@
 		"schema": 1,
 		"id": "hydra",
 		"reads": [
+			"~/.config/hydralauncher-native/hydra-db",
 			"~/.config/hydralauncher/hydra-db",
 			"~/snap/hydralauncher/current/.config/hydralauncher/hydra-db"
 		],
 		"files": [
+			"~/AppData/Roaming/hydralauncher-native/hydra-db",
 			"~/AppData/Roaming/hydralauncher/hydra-db"
 		],
 		"exec": {
 			"run": {
-				"exe": "hydralauncher",
+				"exe": "hydra-neo",
 				"args": [
 					"hydralauncher://run?shop={shop}&objectId={game}"
 				],
@@ -79,11 +81,8 @@
 					"hydralauncher://"
 				]
 			},
-			"big-picture": {
-				"exe": "hydralauncher",
-				"args": [
-					"--big-picture"
-				]
+			"run-window": {
+				"exe": "hydra-neo"
 			}
 		}
 	},
@@ -98,8 +97,8 @@
 		"check": "bunx biome check ."
 	},
 	"dependencies": {
-		"@punktfunk/host": "^0.6.0",
-		"@punktfunk/plugin-kit": "^0.16.1",
+		"@punktfunk/host": "^0.8.0",
+		"@punktfunk/plugin-kit": "^0.19.1",
 		"effect": "4.0.1"
 	},
 	"devDependencies": {

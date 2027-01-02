@@ -1,10 +1,19 @@
 // Hydra's library as the host sees it: where Hydra keeps its data, what its records say, and
-// the entry and download row each one becomes. Hydra 4.x, `src/main/level` in hydralauncher/hydra.
+// the entry and download row each one becomes. Hydra 4 and 5 write the same records: 4's are in
+// `src/main/level` in hydralauncher/hydra, 5's in `crates/hydra-db` and `crates/hydra-core`.
+import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { DownloadRow } from "@punktfunk/plugin-kit";
-import { dirAccess, listDir, steamCdnUrl } from "@punktfunk/plugin-kit/library";
-import type { ProviderEntry } from "@punktfunk/plugin-kit/wire";
+import {
+	type ArtKind,
+	dirAccess,
+	fileUrl,
+	listDir,
+	steamCdnUrl,
+} from "@punktfunk/plugin-kit/library";
+import { AgeRating, type ProviderEntry } from "@punktfunk/plugin-kit/wire";
+import { Schema } from "effect";
 import { readLevelDb } from "./leveldb.js";
 
 export interface HydraGame {
@@ -12,8 +21,17 @@ export interface HydraGame {
 	readonly objectId?: string;
 	readonly shop?: string;
 	readonly isDeleted?: boolean;
+	/** The player hid the title in Hydra; Hydra 4 calls it `isHidden`. */
+	readonly isConcealed?: boolean;
+	readonly isHidden?: boolean;
+	/** The store record Hydra matched the title to, when that isn't its own. */
+	readonly catalogueGame?: {
+		readonly shop?: string;
+		readonly objectId?: string;
+	} | null;
 	readonly executablePath?: string | null;
-	readonly iconUrl?: string | null;
+	readonly coverImageUrl?: string | null;
+	readonly libraryImageUrl?: string | null;
 	readonly libraryHeroImageUrl?: string | null;
 	readonly logoImageUrl?: string | null;
 	readonly customCoverImageUrl?: string | null;
@@ -37,12 +55,20 @@ export interface HydraDownload {
 
 export interface HydraAssets {
 	readonly coverImageUrl?: string | null;
+	/** Wide, unlike the cover. */
 	readonly libraryImageUrl?: string | null;
 	readonly libraryHeroImageUrl?: string | null;
 	readonly logoImageUrl?: string | null;
 }
 
-/** A download record and the sequence of its last write. */
+/** The pictures the player picked for a title in Hydra 5. */
+export interface HydraArtwork {
+	readonly selected?: Partial<
+		Record<"grid" | "hero" | "logo", { readonly url?: string | null }>
+	>;
+}
+
+/** A record and the sequence of its last write. */
 export interface Seen<T> {
 	readonly seq: number;
 	readonly record: T;
@@ -52,13 +78,17 @@ export interface HydraLibrary {
 	readonly games: Map<string, HydraGame>;
 	readonly downloads: Map<string, Seen<HydraDownload>>;
 	readonly assets: Map<string, HydraAssets>;
-	/** Age ratings as the host names them, `PEGI 12`. */
-	readonly ratings: Map<string, string[]>;
+	readonly artwork: Map<string, HydraArtwork>;
+	/** What the store page Hydra last showed of a game says about it. */
+	readonly pages: Map<string, PageMeta>;
 }
 
 /** `[A-Za-z0-9._-]`, the host's `id` parameter class for the run link's values. */
 const ID = /^[A-Za-z0-9._-]{1,128}$/;
 const NOT_A_USER = new Set(["public", "default", "default user", "all users"]);
+
+/** Hydra 5's data folder, then Hydra 4's. */
+const FOLDERS = ["hydralauncher-native", "hydralauncher"] as const;
 
 /** Hydra's data folders: the configured one, then Linux's, then every Windows profile's. */
 export const dataDirs = (cfg: { dataDir?: string }): string[] => {
@@ -66,17 +96,18 @@ export const dataDirs = (cfg: { dataDir?: string }): string[] => {
 	const xdg = process.env.XDG_CONFIG_HOME;
 	const users = `${process.env.SystemDrive ?? "C:"}\\Users`;
 	const configured = cfg.dataDir?.trim();
-	return [
-		...(configured ? [configured] : []),
-		...(process.platform === "win32"
+	const roots =
+		process.platform === "win32"
 			? listDir(users)
 					.filter((name) => !NOT_A_USER.has(name.toLowerCase()))
-					.map((name) =>
-						path.join(users, name, "AppData", "Roaming", "hydralauncher"),
-					)
+					.map((name) => path.join(users, name, "AppData", "Roaming"))
+			: [...(xdg ? [xdg] : []), path.join(home, ".config")];
+	return [
+		...(configured ? [configured] : []),
+		...roots.flatMap((root) => FOLDERS.map((name) => path.join(root, name))),
+		...(process.platform === "win32"
+			? []
 			: [
-					...(xdg ? [path.join(xdg, "hydralauncher")] : []),
-					path.join(home, ".config", "hydralauncher"),
 					path.join(
 						home,
 						"snap",
@@ -94,9 +125,47 @@ export const dbDirs = (cfg: { dataDir?: string }): string[] => [
 	...new Set(dataDirs(cfg).map((dir) => path.join(dir, "hydra-db"))),
 ];
 
-/** The first `hydra-db` this process can read. */
-export const findDb = (cfg: { dataDir?: string }): string | undefined =>
-	dbDirs(cfg).find((dir) => dirAccess(dir) === "ok");
+/** The `hydra-db` folders this process can read. */
+export const readableDbs = (cfg: { dataDir?: string }): string[] =>
+	dbDirs(cfg).filter((dir) => dirAccess(dir) === "ok");
+
+/** The files in `db` as Hydra last left them, without one Hydra is deleting right now. */
+const filesOf = (
+	db: string,
+): Array<{ name: string; size: number; at: number }> =>
+	listDir(db).flatMap((name) => {
+		try {
+			const st = fs.statSync(path.join(db, name));
+			return st.isFile() ? [{ name, size: st.size, at: st.mtimeMs }] : [];
+		} catch {
+			return [];
+		}
+	});
+
+/** Changes with every write to `db`. */
+export const stampOf = (db: string): string => JSON.stringify(filesOf(db));
+
+const lastWrite = (db: string): number =>
+	Math.max(0, ...filesOf(db).map((file) => file.at));
+
+/**
+ * The `hydra-db` in use: the configured one, else the one written last. Hydra 5 copies Hydra 4's
+ * at its first start and leaves the original in place, and a player can go back to Hydra 4.
+ */
+export const findDb = (cfg: { dataDir?: string }): string | undefined => {
+	const readable = readableDbs(cfg);
+	const configured = cfg.dataDir?.trim();
+	if (configured && readable[0] === path.join(configured, "hydra-db")) {
+		return readable[0];
+	}
+	return readable
+		.map((db) => ({ db, at: lastWrite(db) }))
+		.sort((a, b) => b.at - a.at)[0]?.db;
+};
+
+/** Is `db` Hydra 5's? */
+export const isNeo = (db: string | undefined): boolean =>
+	!!db && path.basename(path.dirname(db)) === FOLDERS[0];
 
 const parsed = <T>(value: string): T | undefined => {
 	try {
@@ -127,8 +196,11 @@ const records = <T>(seen: Map<string, Seen<T>>): Map<string, T> =>
 /** The boards the host knows, as Steam's store pages key them. */
 const BOARDS = { esrb: "ESRB", pegi: "PEGI", usk: "USK" } as const;
 
-/** `ratings` of a Steam store page, `{ pegi: { rating: "16" }, … }`, as the host names them. */
-export const ratingsOf = (ratings: unknown): string[] => {
+/**
+ * `ratings` of a Steam store page, `{ pegi: { rating: "16" }, … }`, as the host names them. One
+ * the host has no name for is left out: it would take the whole title with it.
+ */
+export const ratingsOf = (ratings: unknown): AgeRating[] => {
 	const boards = (ratings ?? {}) as Record<
 		string,
 		{ rating?: unknown } | undefined
@@ -137,26 +209,107 @@ export const ratingsOf = (ratings: unknown): string[] => {
 		const said = boards[key]?.rating;
 		if (typeof said !== "string" || !said.trim()) return [];
 		const rating = said.trim().toUpperCase();
-		return [`${board} ${rating === "E10" ? "E10+" : rating}`];
+		return [`${board} ${rating === "E10" ? "E10+" : rating}`].filter(
+			Schema.is(AgeRating),
+		);
 	});
 };
 
+/** What a store page tells of a game. A classics page names the system as `platform`. */
+export type PageMeta = Pick<
+	ProviderEntry,
+	| "platform"
+	| "description"
+	| "developer"
+	| "publisher"
+	| "release_year"
+	| "genres"
+	| "age_ratings"
+>;
+
+const ENTITIES: Record<string, string> = {
+	amp: "&",
+	lt: "<",
+	gt: ">",
+	quot: '"',
+	apos: "'",
+	nbsp: " ",
+};
+
+const text = (v: unknown): string | undefined =>
+	typeof v === "string" && v.trim() ? v.trim() : undefined;
+
+/** A store page's HTML as one line of plain text. */
+const plain = (v: unknown): string | undefined =>
+	text(
+		text(v)
+			?.replace(/<[^>]*>/g, " ")
+			.replace(/&#(\d{1,6});/g, (_, n) => String.fromCodePoint(Number(n)))
+			.replace(/&([a-z]+);/g, (all, name) => ENTITIES[name] ?? all)
+			.replace(/\s+/g, " "),
+	);
+
+const texts = (v: unknown, of: (item: unknown) => unknown = (i) => i) =>
+	(Array.isArray(v) ? v : []).flatMap((item) => plain(of(item)) ?? []);
+
+/** A Steam page keeps its blurb in `short_description`, a classics page in `about_the_game`. */
+export const metaOf = (page: Record<string, unknown>): PageMeta => {
+	const field = (v: unknown, key: string) =>
+		(v as Record<string, unknown> | null | undefined)?.[key];
+	const description =
+		plain(page.short_description) ?? plain(page.about_the_game);
+	const developer = texts(page.developers).join(", ");
+	const publisher = texts(page.publishers).join(", ");
+	// The date is written in the page's language; the year is four digits in each.
+	const year = /(?<!\d)(?:19|20)\d\d(?!\d)/.exec(
+		text(field(page.release_date, "date")) ?? "",
+	)?.[0];
+	// Steam's genres have a `description`, the classics' a `name`.
+	const genres = texts(
+		page.genres,
+		(g) => field(g, "description") ?? field(g, "name"),
+	);
+	const ages = ratingsOf(page.ratings);
+	const platform = text(page.platform);
+	return {
+		...(platform ? { platform } : {}),
+		...(description ? { description } : {}),
+		...(developer ? { developer } : {}),
+		...(publisher ? { publisher } : {}),
+		...(year ? { release_year: Number(year) } : {}),
+		...(genres.length > 0 ? { genres } : {}),
+		// A host that knows no ratings ignores them.
+		...(ages.length > 0 ? { age_ratings: ages } : {}),
+	};
+};
+
+/** Where a title's pictures and store page are filed: under its match, else under itself. */
+const catalogueKey = (key: string, g: HydraGame): string => {
+	const match = g.catalogueGame;
+	return match?.shop && match.objectId
+		? `${match.shop}:${match.objectId}`
+		: key;
+};
+
 /**
- * The ratings of `games` from the Steam store pages Hydra keeps, one per game and language it
- * showed. A page is long, so only a library game's is parsed.
+ * The store pages of `games`. Hydra keeps one per game and language it showed; the one written
+ * last wins, field by field. A page is long, so only a library game's is parsed.
  */
-const storeRatings = (
+const storePages = (
 	rows: ReturnType<typeof readLevelDb>,
 	games: ReadonlyMap<string, HydraGame>,
-): Map<string, string[]> => {
+): Map<string, PageMeta> => {
 	const prefix = "!gameShopCache!";
-	const out = new Map<string, string[]>();
-	for (const [key, row] of rows) {
-		if (!key.startsWith(prefix)) continue;
+	const wanted = new Set([...games].map(([key, g]) => catalogueKey(key, g)));
+	const out = new Map<string, PageMeta>();
+	const pages = [...rows]
+		.filter(([key]) => key.startsWith(prefix))
+		.sort(([, a], [, b]) => a.seq - b.seq);
+	for (const [key, row] of pages) {
 		const game = key.slice(prefix.length).split(":").slice(0, 2).join(":");
-		if (!games.has(game) || out.has(game)) continue;
-		const names = ratingsOf(parsed<{ ratings?: unknown }>(row.value)?.ratings);
-		if (names.length > 0) out.set(game, names);
+		if (!wanted.has(game)) continue;
+		const page = parsed<Record<string, unknown>>(row.value);
+		if (page) out.set(game, { ...out.get(game), ...metaOf(page) });
 	}
 	return out;
 };
@@ -167,21 +320,35 @@ export const readLibrary = (db: string): HydraLibrary => {
 		"!downloads!",
 		"!gameShopAssets!",
 		"!gameShopCache!",
+		"!artworkSelection!",
 	]);
 	const games = records(sublevel<HydraGame>(rows, "games"));
 	return {
 		games,
-		ratings: storeRatings(rows, games),
+		pages: storePages(rows, games),
 		downloads: sublevel<HydraDownload>(rows, "downloads"),
 		assets: records(sublevel<HydraAssets>(rows, "gameShopAssets")),
+		artwork: records(sublevel<HydraArtwork>(rows, "artworkSelection")),
 	};
 };
 
 export const readDownloads = (db: string): Map<string, Seen<HydraDownload>> =>
 	sublevel<HydraDownload>(readLevelDb(db, ["!downloads!"]), "downloads");
 
-const http = (v: string | null | undefined): string | undefined =>
-	v && /^https?:\/\//.test(v) ? v : undefined;
+/** The picture types the host serves. Hydra also takes a video as a cover. */
+const PICTURE = /\.(?:jpe?g|png|webp|gif|bmp|ico|tga)$/i;
+
+/** A picture's address for the host: a URL, or the file Hydra wrote as `local:<path>`. */
+const picture = (v: string | null | undefined): string | undefined => {
+	if (!v) return undefined;
+	if (/^https?:\/\//.test(v)) {
+		return /\.(?:webm|mp4)(?:\?|$)/i.test(v) ? undefined : v;
+	}
+	const file = v.startsWith("local:") ? v.slice("local:".length) : "";
+	return PICTURE.test(file) && path.isAbsolute(file)
+		? fileUrl(file)
+		: undefined;
+};
 
 /** The ROM a classics title starts from, the way Hydra picks it. */
 const romOf = (g: HydraGame): string | undefined =>
@@ -191,15 +358,29 @@ const romOf = (g: HydraGame): string | undefined =>
 export const runnable = (g: HydraGame): string | undefined =>
 	g.shop === "launchbox" ? romOf(g) : g.executablePath || undefined;
 
-/** Which manifest templates this host's install can use. */
+/** What the host's Hydra is, which decides how the host starts it. */
 export interface Launchers {
 	readonly platform: NodeJS.Platform;
-	/** Hydra's own binary is on `PATH`: the deb, rpm and AUR packages. */
-	readonly packaged: boolean;
+	/** Hydra 5 is the one in use. */
+	readonly neo: boolean;
+	/** Linux: Hydra 4's package is still installed beside Hydra 5's and answers Hydra's link. */
+	readonly linkIsOld: boolean;
 }
 
-const gameTemplate = ({ platform, packaged }: Launchers) =>
-	platform === "win32" ? "open-windows" : packaged ? "run" : "open";
+/**
+ * Hydra's link reaches it however it is installed, so only Hydra 5 behind an old link starts by
+ * name. A Hydra that wasn't running then stays the launch's own process, and the host can't tell
+ * that the game ended.
+ */
+const startsByName = ({ platform, neo, linkIsOld }: Launchers): boolean =>
+	platform === "linux" && neo && linkIsOld;
+
+const gameTemplate = (launchers: Launchers) =>
+	launchers.platform === "win32"
+		? "open-windows"
+		: startsByName(launchers)
+			? "run"
+			: "open";
 
 const detectOf = (
 	g: HydraGame,
@@ -207,7 +388,9 @@ const detectOf = (
 	d: HydraDownload | undefined,
 	launchers: Launchers,
 ): ProviderEntry["detect"] => {
-	if (g.shop === "launchbox") return { install_dir: path.dirname(file) };
+	// A Windows host knows an emulator by the ROM on its command line, so the file counts too.
+	if (g.shop === "launchbox")
+		return { install_dir: path.dirname(file), exe: file };
 	// A launcher exe often starts the real game from a subfolder of the download.
 	const folder =
 		d?.downloadPath && d.folderName
@@ -227,29 +410,75 @@ const detectOf = (
 	};
 };
 
+/** A title's pictures, in the order Hydra picks them: the player's own, the store's, Steam's. */
+const artOf = (
+	key: string,
+	g: HydraGame,
+	lib: HydraLibrary,
+): ProviderEntry["art"] => {
+	const store = catalogueKey(key, g);
+	const a = lib.assets.get(store);
+	const picked = lib.artwork.get(key)?.selected;
+	const appid = store.startsWith("steam:")
+		? Number(store.slice(6))
+		: Number.NaN;
+	const steam = (kind: ArtKind) =>
+		Number.isSafeInteger(appid) ? steamCdnUrl(appid, kind) : undefined;
+	const wide = picture(a?.libraryImageUrl) ?? picture(g.libraryImageUrl);
+	return {
+		portrait:
+			picture(g.customCoverImageUrl) ??
+			picture(picked?.grid?.url) ??
+			picture(a?.coverImageUrl) ??
+			picture(g.coverImageUrl) ??
+			steam("portrait") ??
+			wide ??
+			null,
+		hero:
+			picture(g.customHeroImageUrl) ??
+			picture(picked?.hero?.url) ??
+			picture(a?.libraryHeroImageUrl) ??
+			picture(g.libraryHeroImageUrl) ??
+			steam("hero") ??
+			null,
+		logo:
+			picture(g.customLogoImageUrl) ??
+			picture(picked?.logo?.url) ??
+			picture(a?.logoImageUrl) ??
+			picture(g.logoImageUrl) ??
+			steam("logo") ??
+			null,
+		header: wide ?? steam("header") ?? null,
+	};
+};
+
+/** Where Steam puts the games it installs, in every library folder and on every system. */
+const STEAM_LIBRARY = /[\\/]steamapps[\\/]common[\\/]/i;
+
 /**
  * Every title with files on disk, and every one Hydra is still downloading. A title Hydra
- * only lists, with no download, has nothing the host could start or wait for.
+ * only lists, with no download, has nothing the host could start or wait for, and one the
+ * player hid in Hydra stays hidden. Without `steamGames`, a game Steam installed is left out.
  */
 export const toEntries = (
 	lib: HydraLibrary,
 	launchers: Launchers,
+	steamGames = true,
 ): ProviderEntry[] => {
 	const out: ProviderEntry[] = [];
 	for (const [key, g] of lib.games) {
-		if (g.isDeleted || !g.shop || !g.objectId) continue;
+		if (g.isDeleted || (g.isConcealed ?? g.isHidden)) continue;
+		if (!g.shop || !g.objectId) continue;
 		if (!ID.test(g.shop) || !ID.test(g.objectId)) continue;
 		const download = lib.downloads.get(key)?.record;
 		const file = runnable(g);
 		if (!file && (!download || download.status === "removed")) continue;
-		const a = lib.assets.get(key);
-		const ages = lib.ratings.get(key);
-		const appid = g.shop === "steam" ? Number(g.objectId) : Number.NaN;
-		const steam = (kind: "portrait" | "hero" | "logo") =>
-			Number.isSafeInteger(appid) ? steamCdnUrl(appid, kind) : undefined;
+		if (!steamGames && file && STEAM_LIBRARY.test(file)) continue;
+		const page = lib.pages.get(catalogueKey(key, g));
 		out.push({
+			...page,
 			external_id: key,
-			title: g.title?.trim() || g.objectId,
+			title: text(g.title) ?? g.objectId,
 			launch: {
 				kind: "exec",
 				value: gameTemplate(launchers),
@@ -258,30 +487,10 @@ export const toEntries = (
 					{ name: "game", value: g.objectId },
 				],
 			},
-			art: {
-				portrait:
-					http(g.customCoverImageUrl) ??
-					http(a?.coverImageUrl) ??
-					http(a?.libraryImageUrl) ??
-					steam("portrait") ??
-					null,
-				hero:
-					http(g.customHeroImageUrl) ??
-					http(g.libraryHeroImageUrl) ??
-					http(a?.libraryHeroImageUrl) ??
-					steam("hero") ??
-					null,
-				logo:
-					http(g.customLogoImageUrl) ??
-					http(g.logoImageUrl) ??
-					http(a?.logoImageUrl) ??
-					steam("logo") ??
-					null,
-			},
-			platform: g.shop === "launchbox" ? (g.platform ?? null) : "PC",
+			art: artOf(key, g, lib),
+			platform:
+				g.shop === "launchbox" ? (g.platform ?? page?.platform ?? null) : "PC",
 			...(g.shop === "steam" ? { ids: { steam: g.objectId } } : {}),
-			// A host that knows no ratings ignores them.
-			...(ages ? { age_ratings: ages } : {}),
 			...(file
 				? { detect: detectOf(g, file, download, launchers) }
 				: {
@@ -295,54 +504,60 @@ export const toEntries = (
 	return out;
 };
 
-/**
- * Hydra's Big Picture tile: Hydra started with `--big-picture`, the mode's only switch. The
- * packaged Linux binary runs from the manifest; any other install the host finds itself, on
- * Windows in the user's profile, on Linux by the desktop entry that handles Hydra's link.
- */
-const bigPictureTile = ({ platform, packaged }: Launchers): ProviderEntry[] => {
-	const launch =
-		platform === "linux" && packaged
-			? { kind: "exec", value: "big-picture" }
-			: platform === "linux" || platform === "win32"
-				? { kind: "launcher_ui", value: "hydra-big-picture" }
-				: undefined;
-	return launch
-		? [
-				{
-					external_id: "big-picture",
-					title: "Hydra Big Picture",
-					role: "launcher" as const,
-					icon: "hydra",
-					launch,
-					platform: "PC",
-				},
-			]
-		: [];
-};
+/** Hydra's own program, whose window ends the wait a tile's launch shows. */
+const programOf = ({ platform, neo }: Launchers): string =>
+	platform === "win32"
+		? neo
+			? "Hydra Neo.exe"
+			: "Hydra.exe"
+		: neo
+			? "hydra"
+			: "hydralauncher";
 
-/** Hydra's own tiles: its window and its Big Picture mode. */
+/**
+ * Hydra's own tiles: its window and its Big Picture mode. Big Picture opens from Hydra's command
+ * line alone, and the host finds that program itself: on Windows in the user's profile, on Linux
+ * by the desktop entry that handles Hydra's link.
+ */
 export const launcherEntries = (
 	cfg: { launcher?: boolean; bigPicture?: boolean },
-	{ platform, packaged }: Launchers,
-): ProviderEntry[] => [
-	...(cfg.launcher !== false
-		? [
-				{
-					external_id: "launcher",
-					title: "Hydra",
-					role: "launcher" as const,
-					icon: "hydra",
-					launch: {
-						kind: "exec",
-						value: platform === "win32" ? "window-windows" : "window",
-					},
-					platform: "PC",
-				},
-			]
-		: []),
-	...(cfg.bigPicture !== false ? bigPictureTile({ platform, packaged }) : []),
-];
+	launchers: Launchers,
+): ProviderEntry[] => {
+	const { platform } = launchers;
+	const tile = (
+		external_id: string,
+		title: string,
+		launch: NonNullable<ProviderEntry["launch"]>,
+	): ProviderEntry => ({
+		external_id,
+		title,
+		role: "launcher",
+		icon: "hydra",
+		launch,
+		detect: { process_name: programOf(launchers) },
+		platform: "PC",
+	});
+	const window =
+		platform === "win32"
+			? "window-windows"
+			: startsByName(launchers)
+				? "run-window"
+				: "window";
+	return [
+		...(cfg.launcher !== false
+			? [tile("launcher", "Hydra", { kind: "exec", value: window })]
+			: []),
+		...(cfg.bigPicture !== false &&
+		(platform === "linux" || platform === "win32")
+			? [
+					tile("big-picture", "Hydra Big Picture", {
+						kind: "launcher_ui",
+						value: "hydra-big-picture",
+					}),
+				]
+			: []),
+	];
+};
 
 /** Hydra keeps writing an active download every 2 s; this long without a write, it isn't running. */
 export const STALE_MS = 30_000;

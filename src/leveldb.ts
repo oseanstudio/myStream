@@ -210,8 +210,9 @@ const readLog = (file: string, put: Put) => {
 	}
 };
 
-const vanished = (e: unknown) =>
-	(e as NodeJS.ErrnoException | undefined)?.code === "ENOENT";
+/** The system refused a file: compacted away since the listing, or held by another program. */
+const unread = (e: unknown) =>
+	typeof (e as NodeJS.ErrnoException | undefined)?.code === "string";
 
 /** A live value and the sequence number of the write that set it. */
 export interface Row {
@@ -220,8 +221,9 @@ export interface Row {
 }
 
 /**
- * Every live value under one of `prefixes`, by key. Unreadable files are skipped. A file
- * compacted away mid-read restarts the read, so a game never drops out for one scan.
+ * Every live value under one of `prefixes`, by key. A table still being written is skipped: its
+ * rows are in the files it replaces. A file the system refuses restarts the read and then fails
+ * it, because a result without that file would take its games out of the library.
  */
 export const readLevelDb = (
 	dir: string,
@@ -249,7 +251,9 @@ export const readLevelDb = (
 					readLog(file, put);
 				}
 			} catch (e) {
-				if (vanished(e) && attempt < 3) restart = true;
+				if (!unread(e)) continue;
+				if (attempt >= 3) throw e;
+				restart = true;
 			}
 		}
 		if (restart) continue;

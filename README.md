@@ -5,8 +5,7 @@ A [punktfunk](https://git.unom.io/unom/punktfunk) host plugin that adds your
 Games start through Hydra, so its Wine/Proton prefix, launch options, playtime and achievements
 apply exactly as when you click **Play** in Hydra.
 
-Needs Hydra 4.x and host 0.41 or later. Download progress needs host 0.43 or
-later; an older host lists the games and ignores the rest.
+Works with Hydra 5 ("Hydra Neo") and Hydra 4, and needs host 0.49 or later.
 
 ## What gets listed
 
@@ -16,11 +15,15 @@ later; an older host lists the games and ignores the rest.
 - A **Hydra** tile that opens Hydra's window, and a **Hydra Big Picture** tile that opens its
   controller interface. Either can be switched off in the settings.
 
-Age ratings (ESRB, PEGI, USK) come from the Steam store pages Hydra has shown, so a Steam game gets
-its rating once you have opened its page in Hydra.
+Hydra also finds the games Steam installed. They are listed too; switch off **Include games Steam
+installed** when the Steam plugin already shows them.
 
-A game you only added to Hydra's library, with no download, is left out: the host has nothing
-to start or wait for.
+Covers are the ones Hydra shows, a picture you picked yourself included. The description,
+developer, year, genres and age ratings (ESRB, PEGI, USK) come from the store pages Hydra has shown,
+so a game gets them once you have opened its page in Hydra.
+
+Left out are games you hid in Hydra, and games you only added to its library with no download: the
+host has nothing to start or wait for.
 
 ## Downloads
 
@@ -38,14 +41,18 @@ What the host gets:
 
 ## Setup
 
-**Linux:** nothing to set. Hydra's data in `~/.config/hydralauncher` (AppImage, deb, rpm, AUR)
-or the snap's folder is found by itself. Games open through the `hydralauncher://` link; an
-AppImage needs to be integrated (Gear Lever, AppImageLauncher) so the link and the Big Picture
-tile reach it.
+Hydra 5 keeps its data in a folder of its own, `hydralauncher-native`, and leaves Hydra 4's
+`hydralauncher` as it was. The plugin reads the one Hydra wrote last, so an update to Hydra 5, or a
+step back to Hydra 4, needs no change here.
 
-**Windows:** the plugin runner can't read your profile by itself. The manifest names
-`%APPDATA%\hydralauncher\hydra-db` by its own files, so a current host opens it when the plugin
-installs; an older host asks for it under **Library** → **Game sources** → Hydra.
+**Linux:** nothing to set. Both folders in `~/.config` and the Hydra 4 snap's are found by
+themselves. Games open through the `hydralauncher://` link; an AppImage needs to be integrated
+(Gear Lever, AppImageLauncher) so the link and the Big Picture tile reach it. Where Hydra 4's
+package is still installed beside Hydra 5's, the link belongs to Hydra 4, so games start through
+`hydra-neo` itself.
+
+**Windows:** nothing to set. The manifest names both `hydra-db` folders in `%APPDATA%` by their own
+files, so the host opens them for the plugin.
 
 Elsewhere, set **Hydra data folder** to the folder holding `hydra-db`.
 
@@ -60,8 +67,8 @@ bun src/cli.ts scan --preview   # what a sync would send
 ```
 
 The plugin reads Hydra's LevelDB itself (`src/leveldb.ts`), without taking Hydra's lock, so it
-works while Hydra runs. `test/fixtures/hydra-db` was written by classic-level, Hydra's own
-store; `test/fixtures/make-db.mjs` writes it again.
+works while Hydra runs. `test/fixtures/hydra-db` was written by classic-level, Hydra 4's own
+store; `test/fixtures/make-db.mjs` writes it again. Hydra 5 writes the same format.
 
 Licensed MIT OR Apache-2.0.
 

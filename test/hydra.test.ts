@@ -1,22 +1,36 @@
 // Hydra's records against the entries and download rows the host gets.
 import { describe, expect, test } from "bun:test";
+import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import {
 	type DownloadMemory,
 	downloadChanges,
+	findDb,
 	type HydraDownload,
+	type HydraGame,
+	type HydraLibrary,
+	isNeo,
 	type Launchers,
 	launcherEntries,
+	metaOf,
 	ratingsOf,
+	readableDbs,
 	readDownloads,
 	readLibrary,
 	type Seen,
+	stampOf,
 	startRefusal,
 	toEntries,
 } from "../src/hydra.js";
 
 const FIXTURE = path.join(import.meta.dir, "fixtures", "hydra-db");
-const linux: Launchers = { platform: "linux", packaged: false };
+const linux: Launchers = {
+	platform: "linux",
+	neo: false,
+	linkIsOld: false,
+};
+const windows: Launchers = { ...linux, platform: "win32" };
 const byId = (launchers = linux) =>
 	new Map(
 		toEntries(readLibrary(FIXTURE), launchers).map((e) => [e.external_id, e]),
@@ -53,6 +67,7 @@ describe("entries", () => {
 				portrait: "https://cdn.example/1091500/cover.jpg",
 				hero: "https://cdn.example/1091500/hero.jpg",
 				logo: "https://cdn.example/1091500/logo.png",
+				header: "https://cdn.example/1091500/library_600x900.jpg",
 			},
 			platform: "PC",
 			ids: { steam: "1091500" },
@@ -81,48 +96,289 @@ describe("entries", () => {
 		expect(knight?.detect).toBeUndefined();
 	});
 
-	test("a custom game keeps no local art, a classic keeps its system", () => {
+	test("a custom game has no store art, a classic keeps its system", () => {
 		const custom = byId().get("custom:6f1c3d52-8a1e-4f7b-9d2e-1a2b3c4d5e6f");
-		expect(custom?.art).toEqual({ portrait: null, hero: null, logo: null });
+		expect(custom?.art).toEqual({
+			portrait: null,
+			hero: null,
+			logo: null,
+			header: null,
+		});
 		expect(custom?.ids).toBeUndefined();
 		const okami = byId().get("launchbox:okami-ps2");
 		expect(okami?.platform).toBe("Sony PlayStation 2");
-		expect(okami?.detect).toEqual({ install_dir: "/home/deck/ROMs/ps2" });
+		const rom = okami?.detect?.exe ?? "";
+		expect(okami?.detect).toEqual({
+			install_dir: "/home/deck/ROMs/ps2",
+			exe: rom,
+		});
+		expect(path.dirname(rom)).toBe("/home/deck/ROMs/ps2");
 	});
 
 	test("the template follows the install", () => {
-		const windows = byId({ platform: "win32", packaged: false });
-		expect(windows.get("steam:1091500")?.launch?.value).toBe("open-windows");
-		expect(windows.get("steam:1091500")?.detect?.env_marker).toBeUndefined();
-		const packaged = byId({ platform: "linux", packaged: true });
-		expect(packaged.get("steam:620")?.launch?.value).toBe("run");
+		const template = (launchers: Launchers) =>
+			byId(launchers).get("steam:620")?.launch?.value;
+		expect(template(windows)).toBe("open-windows");
+		expect(byId(windows).get("steam:1091500")?.detect?.env_marker).toBe(
+			undefined,
+		);
+		expect(template({ ...linux, neo: true })).toBe("open");
+		expect(template({ ...linux, linkIsOld: true })).toBe("open");
+		expect(template({ ...linux, neo: true, linkIsOld: true })).toBe("run");
+	});
+});
+
+test("games Steam installed can be left out, a Steam title Hydra downloaded stays", () => {
+	const library = libraryOf([
+		{
+			shop: "steam",
+			objectId: "620",
+			executablePath: "/mnt/b/SteamLibrary/steamapps/common/Portal 2/portal2",
+		},
+		{
+			shop: "steam",
+			objectId: "570",
+			executablePath: "D:\\Steam\\SteamApps\\common\\dota 2\\dota2.exe",
+		},
+		{ shop: "steam", objectId: "400", executablePath: "/games/Portal/hl2.exe" },
+	]);
+	const ids = (steamGames?: boolean) =>
+		toEntries(library, linux, steamGames).map((e) => e.external_id);
+	expect(ids()).toEqual(["steam:620", "steam:570", "steam:400"]);
+	expect(ids(false)).toEqual(["steam:400"]);
+});
+
+/** A library of installed games, each `{ shop, objectId, … }`. */
+const libraryOf = (
+	games: HydraGame[],
+	more: Partial<HydraLibrary> = {},
+): HydraLibrary => ({
+	games: new Map(
+		games.map((g) => [
+			`${g.shop}:${g.objectId}`,
+			{ executablePath: "/games/x/x.exe", ...g },
+		]),
+	),
+	downloads: new Map(),
+	assets: new Map(),
+	artwork: new Map(),
+	pages: new Map(),
+	...more,
+});
+
+describe("Hydra 5 records", () => {
+	test("a title hidden in Hydra stays out, under either version's name", () => {
+		const ids = toEntries(
+			libraryOf([
+				{ shop: "steam", objectId: "1", isConcealed: true },
+				{ shop: "steam", objectId: "2", isHidden: true },
+				{ shop: "steam", objectId: "3", isConcealed: false },
+			]),
+			linux,
+		).map((e) => e.external_id);
+		expect(ids).toEqual(["steam:3"]);
+	});
+
+	test("the player's own picture comes before the store's", () => {
+		const assets = new Map([
+			["steam:1", { coverImageUrl: "https://s/c.jpg" }],
+			["steam:2", { coverImageUrl: "https://s/c.jpg" }],
+			["steam:3", { libraryImageUrl: "https://s/wide.jpg" }],
+		]);
+		const art = toEntries(
+			libraryOf(
+				[
+					{
+						shop: "steam",
+						objectId: "1",
+						customCoverImageUrl:
+							"local:/home/deck/.config/hydralauncher-native/Assets/a b.png",
+					},
+					{
+						shop: "steam",
+						objectId: "2",
+						customCoverImageUrl: "local:/home/deck/cover.webm",
+					},
+					{ shop: "steam", objectId: "3" },
+				],
+				{
+					assets,
+					artwork: new Map([
+						["steam:2", { selected: { grid: { url: "https://sgdb/p.png" } } }],
+					]),
+				},
+			),
+			linux,
+		).map((e) => e.art);
+		expect(art[0]?.portrait).toBe(
+			"file:///home/deck/.config/hydralauncher-native/Assets/a%20b.png",
+		);
+		expect(art[1]?.portrait).toBe("https://sgdb/p.png");
+		// A wide picture is the header, never the cover of a game Steam has one for.
+		expect(art[2]?.portrait).toContain("/3/library_600x900.jpg");
+		expect(art[2]?.header).toBe("https://s/wide.jpg");
+	});
+
+	test("an Epic game matched to Steam takes its art and page from there", () => {
+		const [epic] = toEntries(
+			libraryOf(
+				[
+					{
+						shop: "epic",
+						objectId: "Sugar",
+						catalogueGame: { shop: "steam", objectId: "252950" },
+					},
+				],
+				{ pages: new Map([["steam:252950", { developer: "Psyonix" }]]) },
+			),
+			linux,
+		);
+		expect(epic?.external_id).toBe("epic:Sugar");
+		expect(epic?.developer).toBe("Psyonix");
+		expect(epic?.art?.portrait).toContain("/252950/library_600x900.jpg");
+		expect(epic?.ids).toBeUndefined();
+	});
+});
+
+describe("store pages", () => {
+	test("give a blurb, its makers, the year and the genres as plain text", () => {
+		expect(
+			metaOf({
+				short_description: "Fast &amp; loud<br>It&#39;s &quot;fun&quot;",
+				about_the_game: "<h1>Long</h1>",
+				developers: ["A", "B"],
+				publishers: ["C"],
+				release_date: { coming_soon: false, date: "10. Dez. 2020" },
+				genres: [{ id: "1", description: "Action" }],
+			}),
+		).toEqual({
+			description: 'Fast & loud It\'s "fun"',
+			developer: "A, B",
+			publisher: "C",
+			release_year: 2020,
+			genres: ["Action"],
+		});
+	});
+
+	test("a classics page keeps its blurb and genres under other names", () => {
+		expect(
+			metaOf({
+				short_description: "",
+				about_the_game: "A wolf paints.",
+				platform: "Sony Playstation 2",
+				release_date: { date: "2006-04-20T00:00:00" },
+				genres: [{ id: "0", name: "Adventure" }],
+			}),
+		).toEqual({
+			platform: "Sony Playstation 2",
+			description: "A wolf paints.",
+			release_year: 2006,
+			genres: ["Adventure"],
+		});
+	});
+
+	test("a page in any other shape says nothing", () => {
+		expect(
+			metaOf({ developers: "A", genres: [null, 3], release_date: null }),
+		).toEqual({});
+	});
+});
+
+describe("Hydra's data folder", () => {
+	/** A home folder with one `hydra-db` per name, each last written at its time. */
+	const home = (dbs: Record<string, number>) => {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hydra-home-"));
+		for (const [name, at] of Object.entries(dbs)) {
+			const db = path.join(dir, name, "hydra-db");
+			fs.mkdirSync(db, { recursive: true });
+			fs.writeFileSync(path.join(db, "000003.log"), "");
+			fs.utimesSync(path.join(db, "000003.log"), at, at);
+		}
+		const was = process.env.XDG_CONFIG_HOME;
+		process.env.XDG_CONFIG_HOME = dir;
+		return {
+			dir,
+			[Symbol.dispose]() {
+				if (was === undefined) delete process.env.XDG_CONFIG_HOME;
+				else process.env.XDG_CONFIG_HOME = was;
+				fs.rmSync(dir, { recursive: true, force: true });
+			},
+		};
+	};
+	const NOW = Date.now() / 1000 + 3600;
+
+	test("the one written last is in use, either way round", () => {
+		for (const [neo, old] of [
+			[NOW, NOW - 60],
+			[NOW - 60, NOW],
+		] as const) {
+			using box = home({ "hydralauncher-native": neo, hydralauncher: old });
+			const db = findDb({});
+			expect(isNeo(db)).toBe(neo > old);
+			expect(db?.startsWith(box.dir)).toBe(true);
+			expect(readableDbs({}).slice(0, 2)).toHaveLength(2);
+		}
+	});
+
+	test("a configured folder wins over a newer one", () => {
+		using box = home({ "hydralauncher-native": NOW, mine: NOW - 60 });
+		expect(findDb({ dataDir: path.join(box.dir, "mine") })).toBe(
+			path.join(box.dir, "mine", "hydra-db"),
+		);
+	});
+
+	test("the stamp moves with a write", () => {
+		using box = home({ "hydralauncher-native": NOW });
+		const db = path.join(box.dir, "hydralauncher-native", "hydra-db");
+		const before = stampOf(db);
+		expect(stampOf(db)).toBe(before);
+		fs.appendFileSync(path.join(db, "000003.log"), "x");
+		expect(stampOf(db)).not.toBe(before);
 	});
 });
 
 describe("launcher tiles", () => {
-	test("Big Picture from the packaged binary, else through the host", () => {
-		const ids = (platform: NodeJS.Platform, packaged: boolean) =>
-			launcherEntries({}, { platform, packaged }).map(
-				(e) => `${e.external_id}:${e.launch?.value}`,
+	test("the window opens by link, Big Picture through the host", () => {
+		const ids = (launchers: Launchers) =>
+			launcherEntries({}, launchers).map(
+				(e) =>
+					`${e.external_id}:${e.launch?.kind}:${e.launch?.value}:${e.detect?.process_name}`,
 			);
-		expect(ids("linux", true)).toEqual([
-			"launcher:window",
-			"big-picture:big-picture",
+		expect(ids(linux)).toEqual([
+			"launcher:exec:window:hydralauncher",
+			"big-picture:launcher_ui:hydra-big-picture:hydralauncher",
 		]);
-		expect(ids("linux", false)).toEqual([
-			"launcher:window",
-			"big-picture:hydra-big-picture",
+		expect(ids({ ...linux, neo: true, linkIsOld: true })).toEqual([
+			"launcher:exec:run-window:hydra",
+			"big-picture:launcher_ui:hydra-big-picture:hydra",
 		]);
-		expect(ids("win32", false)).toEqual([
-			"launcher:window-windows",
-			"big-picture:hydra-big-picture",
+		expect(ids({ ...windows, neo: true })).toEqual([
+			"launcher:exec:window-windows:Hydra Neo.exe",
+			"big-picture:launcher_ui:hydra-big-picture:Hydra Neo.exe",
 		]);
-		expect(
-			launcherEntries({}, { platform: "win32", packaged: false })[1]?.launch,
-		).toEqual({ kind: "launcher_ui", value: "hydra-big-picture" });
 		expect(
 			launcherEntries({ launcher: false, bigPicture: false }, linux),
 		).toEqual([]);
+	});
+
+	test("every template an entry names is in the manifest", () => {
+		const manifest = JSON.parse(
+			fs.readFileSync(path.join(import.meta.dir, "..", "package.json"), "utf8"),
+		).punktfunk;
+		for (const launchers of [
+			linux,
+			windows,
+			{ ...linux, neo: true, linkIsOld: true },
+		]) {
+			for (const e of [
+				...toEntries(readLibrary(FIXTURE), launchers),
+				...launcherEntries({}, launchers),
+			]) {
+				if (e.launch?.kind === "exec") {
+					expect(manifest.exec).toHaveProperty(e.launch.value);
+				}
+			}
+		}
 	});
 });
 
@@ -201,5 +457,9 @@ describe("age ratings", () => {
 			["ESRB E10+"],
 		);
 		expect(ratingsOf(undefined)).toEqual([]);
+		// "Early childhood", which the host has no name for.
+		expect(
+			ratingsOf({ esrb: { rating: "ec" }, pegi: { rating: "3" } }),
+		).toEqual(["PEGI 3"]);
 	});
 });
