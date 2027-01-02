@@ -1,6 +1,6 @@
 {
 	"name": "@punktfunk/plugin-itch",
-	"version": "0.3.3",
+	"version": "0.3.4",
 	"private": false,
 	"type": "module",
 	"description": "Punktfunk plugin: adds the games the itch.io app installed to the host's library, with their cover art, launched straight from their install folder.",
@@ -37,8 +37,8 @@
 		"check": "bunx biome check ."
 	},
 	"dependencies": {
-		"@punktfunk/host": "^0.6.0",
-		"@punktfunk/plugin-kit": "^0.16.1",
+		"@punktfunk/host": "^0.8.0",
+		"@punktfunk/plugin-kit": "^0.19.1",
 		"effect": "4.0.1"
 	},
 	"devDependencies": {
