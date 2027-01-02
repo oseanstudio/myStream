@@ -13,7 +13,7 @@ import {
 	readJsonCapped,
 	withReadOnlyDb,
 } from "@punktfunk/plugin-kit/library";
-import type { ProviderEntry } from "@punktfunk/plugin-kit/wire";
+import { AgeRating, type ProviderEntry } from "@punktfunk/plugin-kit/wire";
 import { Effect, Schema } from "effect";
 import { ratingName } from "./ratings.js";
 
@@ -125,6 +125,9 @@ interface Row {
 	InstallDirectory?: unknown;
 }
 
+/** Whether a name is a rating the kit lists. The host drops any other name too. */
+const isRating = Schema.is(AgeRating);
+
 /** The app's own catalog of the account's games, beside the install database. */
 const PRODUCTS = "GameProductInfo.sqlite";
 
@@ -187,7 +190,7 @@ export const scanDatabase = (file: string): ProviderEntry[] | undefined =>
 			// only fail to start. Playnite skips these too. One this sandbox may not read stays.
 			if (dirCol && dirAccess(dir) === "missing") continue;
 			const exe = dirCol ? fuelExe(dir) : undefined;
-			const ages = ratings.get(id) ?? [];
+			const ages = (ratings.get(id) ?? []).filter(isRating);
 			out.push({
 				external_id: id,
 				title,
