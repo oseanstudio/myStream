@@ -59,6 +59,18 @@ describe("LevelDB reader", () => {
 		expect(read.has("!downloads!steam:1086940")).toBe(false);
 		fs.rmSync(dir, { recursive: true });
 	});
+
+	test("a table still being written is skipped, a file that can't be opened fails the read", () => {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hydra-db-"));
+		for (const name of fs.readdirSync(FIXTURE)) {
+			fs.copyFileSync(path.join(FIXTURE, name), path.join(dir, name));
+		}
+		fs.writeFileSync(path.join(dir, "000098.ldb"), "half a table");
+		expect(readLevelDb(dir, ["!games!"]).size).toBe(10);
+		fs.symlinkSync(path.join(dir, "gone"), path.join(dir, "000099.ldb"));
+		expect(() => readLevelDb(dir, ["!games!"])).toThrow("ENOENT");
+		fs.rmSync(dir, { recursive: true });
+	});
 });
 
 describe("snappy", () => {
