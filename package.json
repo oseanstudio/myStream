@@ -1,6 +1,6 @@
 {
 	"name": "@punktfunk/plugin-steamgriddb",
-	"version": "0.1.4",
+	"version": "0.1.5",
 	"private": false,
 	"type": "module",
 	"description": "Punktfunk Art & Metadata source: covers, heroes and logos from SteamGridDB for every game in the host library.",
