@@ -1,6 +1,6 @@
 {
 	"name": "@punktfunk/plugin-virtualhere",
-	"version": "0.2.1",
+	"version": "0.2.2",
 	"private": false,
 	"type": "module",
 	"description": "Punktfunk plugin: hands a couch's physical USB device (pad, wheel, HOTAS) to the host for the length of a session over VirtualHere, and gives it back after. Integration only \u2014 VirtualHere is sold separately by VirtualHere Pty. Ltd.",
@@ -38,8 +38,8 @@
 		"build:all": "bun run build && bun run build:ui"
 	},
 	"dependencies": {
-		"@punktfunk/host": "^0.6.0",
-		"@punktfunk/plugin-kit": "^0.16.1",
+		"@punktfunk/host": "^0.8.0",
+		"@punktfunk/plugin-kit": "^0.19.1",
 		"effect": "4.0.1"
 	},
 	"devDependencies": {
