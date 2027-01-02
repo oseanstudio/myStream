@@ -34,7 +34,7 @@ import {
 	regQueryValue,
 	regQueryValues,
 } from "@punktfunk/plugin-kit/library";
-import type { ProviderEntry } from "@punktfunk/plugin-kit/wire";
+import { AgeRating, type ProviderEntry } from "@punktfunk/plugin-kit/wire";
 import { Effect, Schema } from "effect";
 import { XMLParser } from "fast-xml-parser";
 
@@ -454,13 +454,17 @@ export const productFromCatalog = (
 	];
 };
 
+/** Whether a name is a rating the kit lists. The host drops any other name too. */
+const isRating = Schema.is(AgeRating);
+
 /** Lay a cached {@link Product} over an entry from the root walk. */
 export const withProduct = (
 	e: ProviderEntry,
 	p: Product | undefined,
 ): ProviderEntry => {
 	if (!p) return e;
-	const { title, portrait, hero, header, logo, ...meta } = p;
+	const { title, portrait, hero, header, logo, age_ratings, ...meta } = p;
+	const ages = age_ratings?.filter(isRating) ?? [];
 	// The catalog names a title only where the scan fell back to the package Identity.
 	const unnamed = e.title === e.launch?.value.split("!")[0];
 	const art = {
@@ -474,6 +478,7 @@ export const withProduct = (
 		...(unnamed && title ? { title } : {}),
 		...(Object.keys(art).length > 0 ? { art } : {}),
 		...meta,
+		...(ages.length > 0 ? { age_ratings: ages } : {}),
 	};
 };
 
