@@ -38,8 +38,8 @@
 		"check": "bunx biome check ."
 	},
 	"dependencies": {
-		"@punktfunk/host": "^0.6.0",
-		"@punktfunk/plugin-kit": "^0.16.1",
+		"@punktfunk/host": "^0.8.0",
+		"@punktfunk/plugin-kit": "^0.19.1",
 		"effect": "4.0.1",
 		"yaml": "2.9.0"
 	},
