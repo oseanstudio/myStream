@@ -107,7 +107,12 @@ describe("entries", () => {
 		expect(custom?.ids).toBeUndefined();
 		const okami = byId().get("launchbox:okami-ps2");
 		expect(okami?.platform).toBe("Sony PlayStation 2");
-		expect(okami?.detect).toEqual({ install_dir: "/home/deck/ROMs/ps2" });
+		const rom = okami?.detect?.exe ?? "";
+		expect(okami?.detect).toEqual({
+			install_dir: "/home/deck/ROMs/ps2",
+			exe: rom,
+		});
+		expect(path.dirname(rom)).toBe("/home/deck/ROMs/ps2");
 	});
 
 	test("the template follows the install", () => {
@@ -121,6 +126,26 @@ describe("entries", () => {
 		expect(template({ ...linux, linkIsOld: true })).toBe("open");
 		expect(template({ ...linux, neo: true, linkIsOld: true })).toBe("run");
 	});
+});
+
+test("games Steam installed can be left out, a Steam title Hydra downloaded stays", () => {
+	const library = libraryOf([
+		{
+			shop: "steam",
+			objectId: "620",
+			executablePath: "/mnt/b/SteamLibrary/steamapps/common/Portal 2/portal2",
+		},
+		{
+			shop: "steam",
+			objectId: "570",
+			executablePath: "D:\\Steam\\SteamApps\\common\\dota 2\\dota2.exe",
+		},
+		{ shop: "steam", objectId: "400", executablePath: "/games/Portal/hl2.exe" },
+	]);
+	const ids = (steamGames?: boolean) =>
+		toEntries(library, linux, steamGames).map((e) => e.external_id);
+	expect(ids()).toEqual(["steam:620", "steam:570", "steam:400"]);
+	expect(ids(false)).toEqual(["steam:400"]);
 });
 
 /** A library of installed games, each `{ shop, objectId, … }`. */
@@ -432,5 +457,9 @@ describe("age ratings", () => {
 			["ESRB E10+"],
 		);
 		expect(ratingsOf(undefined)).toEqual([]);
+		// "Early childhood", which the host has no name for.
+		expect(
+			ratingsOf({ esrb: { rating: "ec" }, pegi: { rating: "3" } }),
+		).toEqual(["PEGI 3"]);
 	});
 });

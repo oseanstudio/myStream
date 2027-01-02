@@ -31,6 +31,16 @@ const HydraConfig = Schema.Struct({
 				"The folder holding Hydra's hydra-db folder. Leave empty to find it automatically.",
 		}),
 	),
+	steamGames: Schema.Boolean.annotate({
+		title: "Include games Steam installed",
+		description:
+			"Hydra lists these beside its own. Turn this off when the Steam plugin already shows them.",
+		default: true,
+	}).pipe(
+		Schema.withDecodingDefaultKey(Effect.succeed(true), {
+			encodingStrategy: "omit",
+		}),
+	),
 	launcher: Schema.Boolean.annotate({
 		title: "Show a Hydra tile",
 		description: "Add a tile that opens Hydra's window.",
@@ -84,7 +94,9 @@ export const plugin = defineLibraryPlugin({
 	scan: (cfg) =>
 		Effect.sync(() => {
 			const db = findDb(cfg);
-			return db ? toEntries(readLibrary(db), launchers(db)) : [];
+			return db
+				? toEntries(readLibrary(db), launchers(db), cfg.steamGames)
+				: [];
 		}),
 
 	launchers: (cfg) => launcherEntries(cfg, launchers(findDb(cfg))),

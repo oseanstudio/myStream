@@ -12,7 +12,8 @@ import {
 	listDir,
 	steamCdnUrl,
 } from "@punktfunk/plugin-kit/library";
-import type { ProviderEntry } from "@punktfunk/plugin-kit/wire";
+import { AgeRating, type ProviderEntry } from "@punktfunk/plugin-kit/wire";
+import { Schema } from "effect";
 import { readLevelDb } from "./leveldb.js";
 
 export interface HydraGame {
@@ -195,8 +196,11 @@ const records = <T>(seen: Map<string, Seen<T>>): Map<string, T> =>
 /** The boards the host knows, as Steam's store pages key them. */
 const BOARDS = { esrb: "ESRB", pegi: "PEGI", usk: "USK" } as const;
 
-/** `ratings` of a Steam store page, `{ pegi: { rating: "16" }, … }`, as the host names them. */
-export const ratingsOf = (ratings: unknown): string[] => {
+/**
+ * `ratings` of a Steam store page, `{ pegi: { rating: "16" }, … }`, as the host names them. One
+ * the host has no name for is left out: it would take the whole title with it.
+ */
+export const ratingsOf = (ratings: unknown): AgeRating[] => {
 	const boards = (ratings ?? {}) as Record<
 		string,
 		{ rating?: unknown } | undefined
@@ -205,21 +209,23 @@ export const ratingsOf = (ratings: unknown): string[] => {
 		const said = boards[key]?.rating;
 		if (typeof said !== "string" || !said.trim()) return [];
 		const rating = said.trim().toUpperCase();
-		return [`${board} ${rating === "E10" ? "E10+" : rating}`];
+		return [`${board} ${rating === "E10" ? "E10+" : rating}`].filter(
+			Schema.is(AgeRating),
+		);
 	});
 };
 
-/** What a store page tells of a game, under the wire's names. */
-export interface PageMeta {
-	/** A classics page's system. */
-	readonly platform?: string;
-	readonly description?: string;
-	readonly developer?: string;
-	readonly publisher?: string;
-	readonly release_year?: number;
-	readonly genres?: string[];
-	readonly age_ratings?: string[];
-}
+/** What a store page tells of a game. A classics page names the system as `platform`. */
+export type PageMeta = Pick<
+	ProviderEntry,
+	| "platform"
+	| "description"
+	| "developer"
+	| "publisher"
+	| "release_year"
+	| "genres"
+	| "age_ratings"
+>;
 
 const ENTITIES: Record<string, string> = {
 	amp: "&",
@@ -382,7 +388,9 @@ const detectOf = (
 	d: HydraDownload | undefined,
 	launchers: Launchers,
 ): ProviderEntry["detect"] => {
-	if (g.shop === "launchbox") return { install_dir: path.dirname(file) };
+	// A Windows host knows an emulator by the ROM on its command line, so the file counts too.
+	if (g.shop === "launchbox")
+		return { install_dir: path.dirname(file), exe: file };
 	// A launcher exe often starts the real game from a subfolder of the download.
 	const folder =
 		d?.downloadPath && d.folderName
@@ -444,14 +452,18 @@ const artOf = (
 	};
 };
 
+/** Where Steam puts the games it installs, in every library folder and on every system. */
+const STEAM_LIBRARY = /[\\/]steamapps[\\/]common[\\/]/i;
+
 /**
  * Every title with files on disk, and every one Hydra is still downloading. A title Hydra
  * only lists, with no download, has nothing the host could start or wait for, and one the
- * player hid in Hydra stays hidden.
+ * player hid in Hydra stays hidden. Without `steamGames`, a game Steam installed is left out.
  */
 export const toEntries = (
 	lib: HydraLibrary,
 	launchers: Launchers,
+	steamGames = true,
 ): ProviderEntry[] => {
 	const out: ProviderEntry[] = [];
 	for (const [key, g] of lib.games) {
@@ -461,6 +473,7 @@ export const toEntries = (
 		const download = lib.downloads.get(key)?.record;
 		const file = runnable(g);
 		if (!file && (!download || download.status === "removed")) continue;
+		if (!steamGames && file && STEAM_LIBRARY.test(file)) continue;
 		const page = lib.pages.get(catalogueKey(key, g));
 		out.push({
 			...page,

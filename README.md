@@ -5,7 +5,7 @@ A [punktfunk](https://git.unom.io/unom/punktfunk) host plugin that adds your
 Games start through Hydra, so its Wine/Proton prefix, launch options, playtime and achievements
 apply exactly as when you click **Play** in Hydra.
 
-Works with Hydra 5 ("Hydra Neo") and Hydra 4, and needs host 0.47 or later.
+Works with Hydra 5 ("Hydra Neo") and Hydra 4, and needs host 0.49 or later.
 
 ## What gets listed
 
@@ -14,6 +14,9 @@ Works with Hydra 5 ("Hydra Neo") and Hydra 4, and needs host 0.47 or later.
 - Every game Hydra is downloading, marked as not installed.
 - A **Hydra** tile that opens Hydra's window, and a **Hydra Big Picture** tile that opens its
   controller interface. Either can be switched off in the settings.
+
+Hydra also finds the games Steam installed. They are listed too; switch off **Include games Steam
+installed** when the Steam plugin already shows them.
 
 Covers are the ones Hydra shows, a picture you picked yourself included. The description,
 developer, year, genres and age ratings (ESRB, PEGI, USK) come from the store pages Hydra has shown,
