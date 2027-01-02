@@ -168,6 +168,19 @@ describe("computeDesired", () => {
 		}
 	});
 
+	test("a remote title keeps the age ratings the kit lists", () => {
+		const { entries } = run({}, [
+			cand("Chrono Trigger (USA).sfc", {
+				remote: {
+					externalId: "romm/romm.lan/1",
+					title: "Chrono Trigger",
+					ageRatings: ["ESRB E", "CERO A"],
+				},
+			}),
+		]);
+		expect(entries[0]?.age_ratings).toEqual(["ESRB E"]);
+	});
+
 	test("every entry carries a detect hint, with the emulator binary when it is known", () => {
 		// Why this matters: the dominant launch shape is `flatpak run <emulator>`, whose child exits
 		// immediately — without a hint the host loses the game and both lifetime behaviours go quiet.

@@ -2,8 +2,9 @@
 // ProviderEntry[]`, unit-testable with no host and no filesystem. The engine orchestrator (index.ts /
 // cli.ts) does the I/O (scan, detect) and hands the results here.
 
-import type { ProviderEntry } from "@punktfunk/plugin-kit/wire";
+import { AgeRating, type ProviderEntry } from "@punktfunk/plugin-kit/wire";
 import type { Config, GameOverride, Platform } from "@rom-manager/contract";
+import { Schema } from "effect";
 import type { DetectedEmulator } from "./emulators.js";
 import { type EffectiveLaunch, resolveLaunch } from "./launch.js";
 import { idSpelling, type Registry } from "./registry.js";
@@ -64,6 +65,9 @@ export interface DesiredResult {
 	/** Folders the entries launch from: each title's root and each custom program's folder. Sorted. */
 	folders: string[];
 }
+
+/** Whether a name is a rating the kit lists. The host drops any other name too. */
+const isRating = Schema.is(AgeRating);
 
 /** Last path segment, for either separator — the host may be Windows and the paths are its own. */
 const baseName = (p: string): string =>
@@ -312,7 +316,7 @@ export const computeDesired = (params: {
 		// Built mutable, collected as the (readonly) wire type.
 		const entry: {
 			-readonly [K in keyof ProviderEntry]: ProviderEntry[K];
-		} & { age_ratings?: ReadonlyArray<string> } = {
+		} = {
 			external_id: p.externalId,
 			title,
 			// The entry names an emulator and a game (or the `custom` template); the host checks
@@ -341,7 +345,8 @@ export const computeDesired = (params: {
 		if (remote?.genres) entry.genres = [...remote.genres];
 		if (remote?.players) entry.players = remote.players;
 		// A host that knows no ratings ignores them.
-		if (remote?.ageRatings) entry.age_ratings = remote.ageRatings;
+		const ages = remote?.ageRatings?.filter(isRating);
+		if (ages?.length) entry.age_ratings = ages;
 
 		const ids = { ...matchIds(p), ...remote?.ids };
 		if (Object.keys(ids).length > 0) entry.ids = ids;
