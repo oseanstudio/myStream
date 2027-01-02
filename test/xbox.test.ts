@@ -167,6 +167,10 @@ describe("the store catalog", () => {
 	test("a cached product is laid over the walked entry", () => {
 		const e = { external_id: "9NKX70BBCDRN", title: "FH5", platform: "PC" };
 		expect(withProduct(e, undefined)).toEqual(e);
+		// CERO is a board the kit does not list.
+		expect(
+			withProduct(e, { age_ratings: ["PEGI 12", "CERO A"] }).age_ratings,
+		).toEqual(["PEGI 12"]);
 		expect(withProduct(e, { hero: "https://c/h", publisher: "P" })).toEqual({
 			...e,
 			art: { hero: "https://c/h" },
