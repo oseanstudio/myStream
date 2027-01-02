@@ -1,6 +1,6 @@
 {
 	"name": "@punktfunk/plugin-libretro",
-	"version": "0.1.4",
+	"version": "0.1.5",
 	"private": false,
 	"type": "module",
 	"description": "Punktfunk Art & Metadata source: libretro box art and libretro-database details for ROM Manager's games.",
@@ -37,8 +37,8 @@
 		"check": "bunx biome check ."
 	},
 	"dependencies": {
-		"@punktfunk/host": "^0.6.0",
-		"@punktfunk/plugin-kit": "^0.18.0",
+		"@punktfunk/host": "^0.8.0",
+		"@punktfunk/plugin-kit": "^0.19.1",
 		"effect": "4.0.1"
 	},
 	"devDependencies": {
