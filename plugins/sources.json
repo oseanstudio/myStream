@@ -52,70 +52,70 @@
     "name": "punktfunk-plugin-amazon",
     "upstream": "https://git.unom.io/unom/punktfunk-plugin-amazon.git",
     "branch": "main",
-    "revision": "b888773a0a2bda5b1cbce89175c42b5208920469",
+    "revision": "46a98e2053b11b8cf13304d699e9aa692d3e73f0",
     "status": "mirror"
   },
   {
     "name": "punktfunk-plugin-battlenet",
     "upstream": "https://git.unom.io/unom/punktfunk-plugin-battlenet.git",
     "branch": "main",
-    "revision": "7355d58168c5c2e68ee1bd5e47557890b2a6d843",
+    "revision": "808437793685fdc24b69747f0fe73d39297d4ce8",
     "status": "mirror"
   },
   {
     "name": "punktfunk-plugin-bottles",
     "upstream": "https://git.unom.io/unom/punktfunk-plugin-bottles.git",
     "branch": "main",
-    "revision": "63325be457cedc53d306f20ce9f863dc1994b3c0",
+    "revision": "b06c4005a6e63e8a6d71d2b231b649e234e06259",
     "status": "mirror"
   },
   {
     "name": "punktfunk-plugin-desktop",
     "upstream": "https://git.unom.io/unom/punktfunk-plugin-desktop.git",
     "branch": "main",
-    "revision": "e5cabdd33cec50dec0c9d90ea764bf6582017c6d",
+    "revision": "784cb921f3a1fc8b0ab7674fb2559f94f7e0db4b",
     "status": "mirror"
   },
   {
     "name": "punktfunk-plugin-ea",
     "upstream": "https://git.unom.io/unom/punktfunk-plugin-ea.git",
     "branch": "main",
-    "revision": "02fc88d53b27eae30fd5c4098a7f22df15601510",
+    "revision": "b2a33d4cdda29ed759deed1ce5726259d41b785f",
     "status": "mirror"
   },
   {
     "name": "punktfunk-plugin-epic",
     "upstream": "https://git.unom.io/unom/punktfunk-plugin-epic.git",
     "branch": "main",
-    "revision": "cd6ba473b49f2f59e6bae0343d1183059c5e637a",
+    "revision": "544af95a23343b80f1ac3a83bb8830ba1062b274",
     "status": "mirror"
   },
   {
     "name": "punktfunk-plugin-faugus",
     "upstream": "https://git.unom.io/unom/punktfunk-plugin-faugus.git",
     "branch": "main",
-    "revision": "e168400f71b9231a6cd22658023661f745ccd443",
+    "revision": "a2dbaff8bfef01dbf0e6ac2c8fa9085269cd8019",
     "status": "upstream link"
   },
   {
     "name": "punktfunk-plugin-game-slots",
     "upstream": "https://git.unom.io/unom/punktfunk-plugin-game-slots.git",
     "branch": "main",
-    "revision": "5f89c5a9f55d818bbb8c237880b1a6487823e0d5",
+    "revision": "d1080ea956db9e86ae27fbc6b0df66ea5841c136",
     "status": "mirror"
   },
   {
     "name": "punktfunk-plugin-gog",
     "upstream": "https://git.unom.io/unom/punktfunk-plugin-gog.git",
     "branch": "main",
-    "revision": "9f2ae568c13f8391dc28383ac1e3237d8b998829",
+    "revision": "193f1a76c7c01d1dc03a5c45dcc7491fdec67717",
     "status": "mirror"
   },
   {
     "name": "punktfunk-plugin-heroic",
     "upstream": "https://git.unom.io/unom/punktfunk-plugin-heroic.git",
     "branch": "main",
-    "revision": "56c744379298c29129a280f81461e9869c15e462",
+    "revision": "28ed026082a832c98eee9d7cc925dcf42c2b4a3c",
     "status": "mirror"
   },
   {
@@ -128,70 +128,77 @@
     "name": "punktfunk-plugin-hydra",
     "upstream": "https://git.unom.io/unom/punktfunk-plugin-hydra.git",
     "branch": "main",
-    "revision": "f348b7050ee97ba265b689776234cd72ca08af72",
+    "revision": "640b46320bdbf7b1952752e87bc06f4c98d7208a",
     "status": "mirror"
   },
   {
     "name": "punktfunk-plugin-igdb",
     "upstream": "https://git.unom.io/unom/punktfunk-plugin-igdb.git",
     "branch": "main",
-    "revision": "e724c3298f2d91fc007814de6d6717fce8f77cc7",
+    "revision": "6af1d025fe4f093d3b79fdc309ab7a87123bffaf",
     "status": "mirror"
   },
   {
     "name": "punktfunk-plugin-index",
     "upstream": "https://git.unom.io/unom/punktfunk-plugin-index.git",
     "branch": "main",
-    "revision": "89ba21385477723d605ef9825a537058f8d73a09",
+    "revision": "8039f807926d6293c958e73092769c5fd68dcf1d",
     "status": "upstream link"
   },
   {
     "name": "punktfunk-plugin-itch",
     "upstream": "https://git.unom.io/unom/punktfunk-plugin-itch.git",
     "branch": "main",
-    "revision": "e4a92e7085c4e5a9a649ff92e4ec4a33c5fd0d86",
+    "revision": "2d339a67154b5f074231552a9aaa23ee34490277",
     "status": "mirror"
   },
   {
     "name": "punktfunk-plugin-libretro",
     "upstream": "https://git.unom.io/unom/punktfunk-plugin-libretro.git",
     "branch": "main",
-    "revision": "84a0c3c1fdc15d2aae59d3b189411b76cf0182fb",
+    "revision": "1c922e1c6c81df403c94951c67e69af3fab6c604",
     "status": "mirror"
   },
   {
     "name": "punktfunk-plugin-lutris",
     "upstream": "https://git.unom.io/unom/punktfunk-plugin-lutris.git",
     "branch": "main",
-    "revision": "3e3ca739736ceee21a15437d8ffb017e9bdaee4f",
+    "revision": "dafaa859501424f0f614fdef48a2e214d3916e72",
     "status": "mirror"
   },
   {
     "name": "punktfunk-plugin-play-history",
     "upstream": "https://git.unom.io/unom/punktfunk-plugin-play-history.git",
     "branch": "main",
-    "revision": "37ebb2a7f7a2e989cd5c0a1a85145486761fa121",
+    "revision": "221b863f05ad0a573b3c5cbcdb7018e3935b1004",
     "status": "mirror"
   },
   {
     "name": "punktfunk-plugin-playnite",
     "upstream": "https://git.unom.io/unom/punktfunk-plugin-playnite.git",
     "branch": "main",
-    "revision": "a3024ac1b0d8dcca600a83c5b60068500083afe8",
+    "revision": "6d3893edf86d17f7bb2c9cc990be1d65a22b2948",
     "status": "mirror"
+  },
+  {
+    "name": "punktfunk-plugin-retrodeck",
+    "upstream": "https://git.unom.io/unom/punktfunk-plugin-retrodeck.git",
+    "branch": "main",
+    "revision": "77d9c7eab99cc4fdaf0fb4a8461c21aaccd2281f",
+    "status": "upstream link"
   },
   {
     "name": "punktfunk-plugin-rockstar",
     "upstream": "https://git.unom.io/unom/punktfunk-plugin-rockstar.git",
     "branch": "main",
-    "revision": "9646ad426615a5ac42c83a5a2e2c9b748af723ce",
+    "revision": "d2826b1def18ea5eb96d3a66d45dbfa6403c1422",
     "status": "mirror"
   },
   {
     "name": "punktfunk-plugin-rom-manager",
     "upstream": "https://git.unom.io/unom/punktfunk-plugin-rom-manager.git",
     "branch": "main",
-    "revision": "a36807fd58a0d18a5474f00903d332b2611258ab",
+    "revision": "7b0c2e5db0e34d607b076a1a390555435346e86b",
     "status": "mirror"
   },
   {
@@ -205,63 +212,63 @@
     "name": "punktfunk-plugin-rtss",
     "upstream": "https://git.unom.io/unom/punktfunk-plugin-rtss.git",
     "branch": "main",
-    "revision": "230d7bb39279518a5e41c5c2a7989ee5014f4c0f",
+    "revision": "37b188b34a32cd0cd7f4f25c818b1a6917cd85f6",
     "status": "mirror"
   },
   {
     "name": "punktfunk-plugin-stats-black-box",
     "upstream": "https://git.unom.io/unom/punktfunk-plugin-stats-black-box.git",
     "branch": "main",
-    "revision": "a01d1bd78375548ee135b72f64a452721f8ceb34",
+    "revision": "35ef73e0eae983686f9201a5030d5d95e0c64e6b",
     "status": "mirror"
   },
   {
     "name": "punktfunk-plugin-steam",
     "upstream": "https://git.unom.io/unom/punktfunk-plugin-steam.git",
     "branch": "main",
-    "revision": "69d4745120ad58de79a4dd782a0b36c944703580",
+    "revision": "505c98c254561ee81f7cbd4ea51b70ceef7c4547",
     "status": "mirror"
   },
   {
     "name": "punktfunk-plugin-steamgriddb",
     "upstream": "https://git.unom.io/unom/punktfunk-plugin-steamgriddb.git",
     "branch": "main",
-    "revision": "fe6709c980390f66ad39a05240f7d8f7678b8b64",
+    "revision": "597feb5e2027d126a66865801540d1498444642d",
     "status": "mirror"
   },
   {
     "name": "punktfunk-plugin-ubisoft",
     "upstream": "https://git.unom.io/unom/punktfunk-plugin-ubisoft.git",
     "branch": "main",
-    "revision": "abcf205c5860caeeb1bd4b2aeb1630f59de205c4",
+    "revision": "9d0c9e472b7b6f4d7b40a0fc0cd9c19b6835dd78",
     "status": "mirror"
   },
   {
     "name": "punktfunk-plugin-virtualhere",
     "upstream": "https://git.unom.io/unom/punktfunk-plugin-virtualhere.git",
     "branch": "main",
-    "revision": "d98f9fa2eb0901b87a58a48ce823a4dcff5dea72",
+    "revision": "bd8b4b3a9889d8be1c35fd4602f35a9426202817",
     "status": "mirror"
   },
   {
     "name": "punktfunk-plugin-waydroid",
     "upstream": "https://git.unom.io/unom/punktfunk-plugin-waydroid.git",
     "branch": "main",
-    "revision": "de671a947050f9580faaa562034da26724693339",
+    "revision": "834c951a2316489aba489f3d1dd0b2abfdd60922",
     "status": "mirror"
   },
   {
     "name": "punktfunk-plugin-windows-games",
     "upstream": "https://git.unom.io/unom/punktfunk-plugin-windows-games.git",
     "branch": "main",
-    "revision": "5f64aad9d15ee91ac5988707ea47a0bb47a67ac6",
+    "revision": "b056a0bfa1a9dbf3e73490af16ff31bf2c7a0c3a",
     "status": "mirror"
   },
   {
     "name": "punktfunk-plugin-xbox",
     "upstream": "https://git.unom.io/unom/punktfunk-plugin-xbox.git",
     "branch": "main",
-    "revision": "7743488e689954c2e99d29a7aad00e9864b91794",
+    "revision": "7f5d91d43a1a58ff5f8902ae1f95d6ea95a57047",
     "status": "mirror"
   },
   {

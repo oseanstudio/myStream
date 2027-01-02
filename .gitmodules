@@ -218,3 +218,8 @@
 	url = https://git.unom.io/unom/punktfunk-menu-sounds.git
 	branch = main
 	shallow = true
+[submodule "plugins/punktfunk-plugin-retrodeck"]
+	path = plugins/punktfunk-plugin-retrodeck
+	url = https://git.unom.io/unom/punktfunk-plugin-retrodeck.git
+	branch = main
+	shallow = true
