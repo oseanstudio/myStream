@@ -1,6 +1,6 @@
 {
 	"name": "@punktfunk/plugin-rtss",
-	"version": "0.1.4",
+	"version": "0.1.5",
 	"private": false,
 	"type": "module",
 	"description": "Punktfunk plugin: caps the game at the client's negotiated refresh through RivaTuner Statistics Server for the length of a stream, and puts the old limit back after.",
@@ -37,8 +37,8 @@
 		"prepublishOnly": "bun run build"
 	},
 	"dependencies": {
-		"@punktfunk/host": "^0.6.0",
-		"@punktfunk/plugin-kit": "^0.16.1",
+		"@punktfunk/host": "^0.8.0",
+		"@punktfunk/plugin-kit": "^0.19.1",
 		"effect": "4.0.1"
 	},
 	"devDependencies": {
