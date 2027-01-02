@@ -200,6 +200,10 @@ describe("the product lookup", () => {
 			platform: "PC",
 		};
 		expect(withProduct(e, undefined)).toEqual(e);
+		// CERO is a board the kit does not list.
+		expect(
+			withProduct(e, { age_ratings: ["PEGI 12", "CERO A"] }).age_ratings,
+		).toEqual(["PEGI 12"]);
 		expect(
 			withProduct(e, { portrait: "https://c/p.jpg", release_year: 2015 }),
 		).toEqual({
